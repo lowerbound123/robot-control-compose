@@ -14,9 +14,20 @@ snapshot/
 /.env
 /.env.local
 /.env.llm
+/.env.qwen
 ros_ws/build/
 ros_ws/install/
 ros_ws/log/
+
+# Local configuration and generated deployment artifacts
+/rc*.json
+/configs/**/*.json
+/policy/**/*.json
+/policy/**/.env
+/.setup/
+
+/policy/**/.runtime/
+/policy/**/deployment.env
 
 # Acceptance records and generated reports stay local.
 # Place new run output under dist/verification/<run>/.
