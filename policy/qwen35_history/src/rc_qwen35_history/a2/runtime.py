@@ -1,5 +1,6 @@
-"""Schedule language work after the action future becomes available."""
+"""Track initial language generation and schedule periodic background refreshes."""
 from collections import deque
+from contextlib import contextmanager
 import logging
 
 from rc_policy_sdk.actions import ActionChunk
@@ -22,12 +23,23 @@ class OptimizedPolicy(HistoryPolicy):
     def __init__(self, config, *, backend=None, **kwargs):
         if backend is None:
             from .backend import OptimizedBackend
-            backend = OptimizedBackend(config, robot_type=self.robot_type)
+            backend = OptimizedBackend(config, robot_type=self.robot_type, initial_language_scope=self._initial_language)
         self._chunks = 0
         self._refreshes = deque()
         super().__init__(config, backend=backend, **kwargs)
         self._record(language_refresh_chunks=REFRESH_CHUNKS, language_refresh_completed=0,
                      language_refresh_pending=0, language_refresh_error='')
+
+    @contextmanager
+    def _initial_language(self):
+        self._record(language_refresh_pending=1)
+        try:
+            yield
+        except Exception as exc:
+            self._record(language_refresh_pending=0, language_refresh_error=f'{type(exc).__name__}: {exc}'[:512])
+            raise
+        else:
+            self._record(language_refresh_pending=0, language_refresh_completed=1, language_refresh_error='')
 
     def monitor(self):
         snapshot = super().monitor()

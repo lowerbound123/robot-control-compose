@@ -1,21 +1,24 @@
 """Exercise the deployed prompt/feature path using small deterministic CPU weights."""
 import importlib
+import threading
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from test_a2_optimized import entrypoint
 from test_a2_optimized_load import checkpoint
 from test_qwen35_history_backend import isolated_vendor
 from test_qwen35_history_language_backend import tiny_language_model
+from test_qwen35_history_runtime import config, step
 
 
 @pytest.mark.usefixtures('isolated_vendor')
 @pytest.mark.parametrize('has_history', [False, True])
 @pytest.mark.parametrize('fields', [('Memory', 'Scene', 'Subtask'), ('Subtask',)])
-def test_refresh_reuses_visual_features_and_actions_receive_exact_cached_tokens(has_history, fields):
+def test_refresh_reuses_visual_features_and_actions_receive_exact_cached_tokens(has_history, fields, monkeypatch, request):
     torch = pytest.importorskip('torch')
-    entrypoint()
+    entry = entrypoint()
     module = importlib.import_module('lerobot.policies.qwen3_5_context_video_ki.modeling_qwen3_5_context_video_ki')
     backend_cls = importlib.import_module('_a2_test.backend').OptimizedBackend
     model, _, calls = tiny_language_model(module)
@@ -37,10 +40,6 @@ def test_refresh_reuses_visual_features_and_actions_receive_exact_cached_tokens(
     model._build_position_ids = positions
     decoded = ['Memory: found cable\nScene: cable on table\nSubtask: pull cable']
     model.__dict__['_tokenizer'] = SimpleNamespace(batch_decode=lambda *args, **kwargs: decoded)
-    backend = backend_cls({'model': {'checkpoint': '/unused'}, 'inference': {'generate_language': fields}})
-    backend.model, backend.device = model, torch.device('cpu')
-    backend._encode_view = encode_view
-    backend.prepare_sample = lambda *args: {}
     tokens = model.special_tokens
     headers = []
     def process(sample, *, generate, **kwargs):
@@ -55,47 +54,95 @@ def test_refresh_reuses_visual_features_and_actions_receive_exact_cached_tokens(
             batch[module.PIXEL_VALUES_VIDEOS_KEY] = torch.full((1, 3), 2.)
             batch[module.VIDEO_GRID_THW_KEY] = torch.ones(1, 3, dtype=torch.long)
         return batch
-    backend.processor = SimpleNamespace(build_inference=process)
+    def load(backend):
+        backend.model, backend.device = model, torch.device('cpu')
+        backend.chunk_size, backend.history_slot_count, backend.history_slot_stride = 50, 2, 1
+        backend.processor = SimpleNamespace(build_inference=process)
+        backend._encode_view = encode_view
+        backend.resize_history = lambda image: image.copy()
+        backend.prepare_sample = lambda *args: {}
+        backend.sampler = SimpleNamespace(sample=lambda *args: np.zeros((50, 14), np.float32))
+        backend.finalize_actions = lambda actions, qpos: actions
+
+    from rc_qwen35_history.backend import HistoryBackend
+    monkeypatch.setattr(backend_cls, 'load', load)
+    monkeypatch.setattr(HistoryBackend, 'warmup', lambda b: b.eager_prefix(b.build_input(None, {}, 'warmup', ())))
+    monkeypatch.setattr(backend_cls, '_warm_language', lambda *args: None)
+    monkeypatch.setattr(torch.cuda, 'synchronize', lambda *args: None)
+    settings = {**config(timeout=10), 'model': {'checkpoint': '/unused'}, 'inference': {'generate_language': fields}}
+    policy = entry.OptimizedPolicy(settings)
+    request.addfinalizer(policy.close)
+    backend = policy.backend
+    assert headers == [()] and not backend.language_ids
+    headers.clear()
+    encoded.clear()
+    rows.clear()
+    calls.clear()
     encoders = ['image', 'video'] if has_history else ['image']
-    # Cold fourth action, then its refresh with the proper language header.
-    backend.capture_refresh = True
-    backend.eager_prefix(backend.build_input(None, {}, 'task', ()))
-    action_prefix = calls[-1]['inputs_embeds'].clone()
-    assert encoded == encoders and not backend.language_ids and headers == [()]
-    initial = backend.monitor()
+    initial = policy.monitor()
     assert initial['memory'] == initial['scene'] == initial['subtask'] == ''
-    list(backend.refresh_language())
+    assert step(policy, [], 0).shape == (50, 14)
     assert backend.language_ids == (9, 100, 101)
-    cold = backend.monitor()
+    assert rows[0][-2:] == [tokens.subtask_start, 9]
+    assert rows[-1] == [*rows[0], 100, 101, tokens.subtask_end]
+    lang_prefix = calls[0]['inputs_embeds']
+    torch.testing.assert_close(calls[-1]['inputs_embeds'][:, :lang_prefix.shape[1]], lang_prefix)
+    cold = policy.monitor()
+    assert cold['language_refresh_completed'] == 1 and cold['language_refresh_pending'] == 0
     assert cold['subtask'] == 'pull cable'
     assert cold['memory'] == ('found cable' if 'Memory' in fields else '')
     assert cold['scene'] == ('cable on table' if 'Scene' in fields else '')
-    assert cold['subtask_prepare_ms'] > 0
     assert cold['subtask_prefill_ms'] > 0 and cold['subtask_decode_ms'] > 0
     assert cold['subtask_ms'] >= sum(cold[key] for key in (
         'subtask_queue_ms', 'subtask_prepare_ms', 'subtask_prefill_ms', 'subtask_decode_ms', 'subtask_post_ms'))
-    assert encoded == encoders and headers == [(), fields]
-    torch.testing.assert_close(action_prefix[:, 1:], calls[1]['inputs_embeds'][:, 1:action_prefix.shape[1]])
-    # Warm refresh uses the same processor result for both prompts and the cached closed segment for the action.
-    backend.eager_prefix(backend.build_input(None, {}, 'task', ()))
+    assert encoded == encoders and headers == [fields]
+    policy.resume()
+    for count in (1, 2):
+        step(policy, [], count)
+    assert policy.monitor()['language_refresh_completed'] == 1
     assert rows[-1][-5:] == [tokens.subtask_start, 9, 100, 101, tokens.subtask_end]
-    decoded[0] = 'Scene: cable in gripper\nSubtask: lift cable'
-    refresh = backend.refresh_language()
-    next(refresh)
-    pending = backend.monitor()
-    for key in ('memory', 'scene', 'subtask'):
-        assert pending[key] == cold[key]
-    list(refresh)
-    warm = backend.monitor()
+    # Hold the fourth chunk's background refresh before publication.
+    entered, release = threading.Event(), threading.Event()
+    def decode_refresh(*args, **kwargs):
+        entered.set()
+        assert release.wait(5)
+        return ['Scene: cable in gripper\nSubtask: lift cable']
+    with monkeypatch.context() as patch:
+        patch.setattr(model._tokenizer, 'batch_decode', decode_refresh)
+        try:
+            assert step(policy, [], 3).shape == (50, 14)
+            assert entered.wait(5)
+            pending = policy.monitor()
+            assert pending['language_refresh_pending'] == 1
+            for key in ('memory', 'scene', 'subtask'):
+                assert pending[key] == cold[key]
+        finally:
+            release.set()
+        policy._executor.submit(lambda: None).result()
+    warm = policy.monitor()
+    assert warm['language_refresh_completed'] == 2 and warm['language_refresh_pending'] == 0
     assert warm['memory'] == ''  # The new segment omitted Memory.
     assert warm['scene'] == ('cable in gripper' if 'Scene' in fields else '')
     assert warm['subtask'] == 'lift cable'
-    assert encoded == encoders * 2 and headers == [(), fields, fields]
+    assert encoded == encoders * 4 and headers == [fields] * 4
     assert warm['subtask_prepare_ms'] == 0
-    backend.reset_context()
-    reset = backend.monitor()
+    policy.resume()
+    assert policy.monitor()['subtask'] == 'lift cable'
+    policy.reset()
+    reset = policy.monitor()
     assert backend.language_ids == () and reset['subtask_ms'] == 0
     assert reset['memory'] == reset['scene'] == reset['subtask'] == ''
+
+    # An unusable first segment must not reach the closed action prefix.
+    rows.clear()
+    decoded[0] = 'Subtask: '
+    with pytest.raises(ValueError, match='language'):
+        step(policy, [], 0)
+    assert len(rows) == 1 and rows[0][-2:] == [tokens.subtask_start, 9]
+    assert not backend.language_ids
+    failed = policy.monitor()
+    assert failed['language_refresh_pending'] == failed['language_refresh_completed'] == 0
+    assert 'no text' in failed['language_refresh_error'] and failed['context_state'] == 'failed'
 
 
 @pytest.mark.usefixtures('isolated_vendor')
@@ -356,7 +403,7 @@ def test_graph_leases_are_exclusive_and_release_on_cancel_or_error(monkeypatch):
     original = Graph(None, prefix, 20)
     backend.decode_runtime.idle.append(original)
     def start_batch():
-        refresh = backend._decode_language(None, [], [], None, prefix, submitted=time.perf_counter())
+        refresh = backend._decode_language(None, [], [], prefix, submitted=time.perf_counter())
         next(refresh)  # prefill boundary
         next(refresh)  # four ongoing tokens
         return refresh

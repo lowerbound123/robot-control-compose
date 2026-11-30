@@ -48,8 +48,9 @@ class PrefixObservation:
 class OptimizedBackend(HistoryBackend):
     capture_refresh = False
 
-    def __init__(self, config, **kwargs):
+    def __init__(self, config, *, initial_language_scope=nullcontext, **kwargs):
         super().__init__(config, **kwargs)
+        self._initial_language_scope = initial_language_scope
         self._clear_language()
         self._vision_layouts = {}
         self.decode_runtime = DecodeRuntime()
@@ -79,9 +80,8 @@ class OptimizedBackend(HistoryBackend):
         observation = (qpos, images, instruction, contexts)
         if self._warming:
             self._warmup_observation = observation
-        # With an empty cache the action prompt must announce only actions.
-        self._cold_observation = observation if self.capture_refresh and not self.language_ids else None
-        return super().build_input(*observation, generate=self.generate_language if self.language_ids else ())
+            return super().build_input(*observation, generate=())
+        return super().build_input(*observation)
 
     def _time_stage(self, name):
         if self._stage_samples is None:
@@ -184,9 +184,16 @@ class OptimizedBackend(HistoryBackend):
         opened = None
         with _inference_autocast(model):
             observation = self._encode_observation(model_input)
-            if self.capture_refresh:
+            initial_language = self.generate_language and not self.language_ids and not self._warming
+            if initial_language or self.capture_refresh:
                 forced = model._language_request(model_input, 1)[0][0]
-                if self.language_ids and self.prefix_share_ready:
+                if initial_language:
+                    self._monitor_update(model_stage='initial_language')
+                    with self._initial_language_scope():
+                        for _ in self._decode_language(observation, prompt, forced, None, submitted=time.perf_counter()):
+                            pass
+                    self._monitor_update(model_stage='prefix')
+                elif self.prefix_share_ready:
                     opened = [*prompt, model.special_tokens.subtask_start, *forced]
             action_ids = prompt
             if self.language_ids:
@@ -198,9 +205,7 @@ class OptimizedBackend(HistoryBackend):
                 action, branch = self._fork_action(observation, action_ids, opened)
             _, kv, mask, deltas = action
             if self.capture_refresh:
-                self._refresh = (None if branch is not None else observation, prompt, forced,
-                                 self._cold_observation, branch)
-                self._cold_observation = None
+                self._refresh = (None if branch is not None else observation, prompt, forced, branch)
             anchor = model._cache_tail_positions(mask, deltas)
         self._pending_subtask = self.subtask
         return kv, mask, anchor, observation.state.float()
@@ -303,23 +308,13 @@ class OptimizedBackend(HistoryBackend):
             raise RuntimeError('language refresh has no action observation')
         return self._decode_language(*refresh, submitted=time.perf_counter())
 
-    def _decode_language(self, prepared, prompt, forced, cold_observation, branch, *, submitted):
+    def _decode_language(self, prepared, prompt, forced, branch, *, submitted):
         started = time.perf_counter()
-        prepare_ms = 0.
         prefill, decode = [], []
         cuda = self.device.type == 'cuda'
         from lerobot.policies.qwen3_5_context_video.tokenization_qwen3_5_context_video import parse_language_segment
         from lerobot.policies.qwen3_5_context_video_ki.modeling_qwen3_5_context_video_ki import _inference_autocast
         model = self.model
-        if cold_observation is not None:
-            # The cold action prompt had a different Output header. Build the language
-            # header on the worker after the action, keeping the pooled vision tensors.
-            inputs = super().build_input(*cold_observation, generate=self.generate_language)
-            prompt = semantic_prompt(model, inputs)
-            forced = model._language_request(inputs, 1)[0][0]
-            del inputs, cold_observation
-            prepare_ms = (time.perf_counter() - started) * 1000
-            yield
         shared = branch is not None
         if shared:
             prefix = branch
@@ -366,11 +361,13 @@ class OptimizedBackend(HistoryBackend):
         fields = parse_language_segment(model.decode_subtasks([torch.tensor(tokens)])[0])
         language = {name.lower(): fields.get(name, '')[:512] if name in self.generate_language else ''
                     for name in LANGUAGE_FIELDS}
+        if not any(language.values()):
+            raise ValueError('A2 generated no text for the requested language fields')
         self.language_ids = tuple(tokens)
         self.subtask = language['subtask']
         finished = time.perf_counter()
         self._monitor_update(**language, subtask_ms=(finished - submitted) * 1000,
-                             subtask_queue_ms=(started - submitted) * 1000, subtask_prepare_ms=prepare_ms,
+                             subtask_queue_ms=(started - submitted) * 1000, subtask_prepare_ms=0.,
                              subtask_prefill_ms=prefill_ms, subtask_decode_ms=decode_ms,
                              subtask_post_ms=(finished - post_started) * 1000,
                              subtask_prefix_shared=int(shared), subtask_decode_batches=len(decode),
@@ -379,7 +376,7 @@ class OptimizedBackend(HistoryBackend):
     def _clear_language(self):
         self.language_ids = ()
         self.subtask = ''
-        self._cold_observation = self._refresh = None
+        self._refresh = None
         self._monitor_update(memory='', scene='', subtask='')
 
     def reset_context(self):

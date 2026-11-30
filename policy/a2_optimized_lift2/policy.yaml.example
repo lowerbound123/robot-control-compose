@@ -3,7 +3,7 @@ id: a2_optimized_lift2
 help: 使用 LIFT2 关节统计量和夹爪规则的 A2 视觉历史策略
 help_details:
   group: 模型策略
-  description: 每轮使用三路当前相机、头相机历史和关节状态生成 50 步动作，每四个新动作块后台刷新语言。
+  description: 首次预测先根据任务和观测生成语言，再预测 50 步动作。此后每四个新动作块后台刷新语言。
   sections:
   - title: 模型配置
     body: 在本来源的 model.json 指定 checkpoint。stats.json 需要包含 arx_lift2。

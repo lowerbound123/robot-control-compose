@@ -28,6 +28,9 @@ import time
 import numpy as np
 
 class HeldLanguage(Model):
+    def monitor(self):
+        return {'subtask': 'initial subtask' if self.calls else ''}
+
     def predict(self, *args):
         actions, timings = super().predict(*args)
         actions[:, 0] = self.calls / 8
@@ -102,7 +105,8 @@ def test_fourth_result_crosses_worker_socket_before_language_finishes(tmp_path, 
         monitor = wait(worker.poll_monitor)
         assert monitor['type'] == 'monitor_result', monitor
         values = monitor['result']
-        assert values['memory'] == values['scene'] == values['subtask'] == ''
+        assert values['memory'] == values['scene'] == ''
+        assert values['subtask'] == 'initial subtask'
         (directory / 'continue').touch()
         wait(lambda: 'language_end' in journal.read_text())
     finally:
