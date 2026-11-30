@@ -109,13 +109,9 @@ def run_headless(controller, *, stdin=None, stdout=None, router=None) -> None:
 
 
 def run_tui(controller, *, router=None) -> None:
-    from .graphics import probe_graphics
-    from .tui_config import tui_settings
-    from .tui import RobotControlApp
+    from .tui_process import run_tui_process
 
-    settings = tui_settings(getattr(controller, "config", {}).get("tui"))
-    graphics = probe_graphics(settings["camera"]["protocol"])
-    RobotControlApp(controller, start_controller=False, router=router, graphics=graphics).run()
+    run_tui_process(controller, router or TerminalCommandRouter(controller))
 
 
 def make_mcp_service(controller, override=None):

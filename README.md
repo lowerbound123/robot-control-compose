@@ -141,6 +141,7 @@ mcp get_policy_result {"operation_id":"<operation_id>"}
 - [Qwen 策略](policy/qwen35_single/README.md)
 - [Qwen 视觉历史策略](policy/qwen35_history/README.md)
 - A2 动作推理与后台语言刷新按机型选择。[ACOne](policy/a2_optimized/README.md) · [LIFT2](policy/a2_optimized_lift2/README.md)
+- ACOne 和 LIFT2 也可通过 CPU 策略 `a2_maas` 连接独立 GPU 服务。多个实例共享模型权重，每个实例单独保留任务和视觉历史。[A2 MaaS 部署与策略配置](policy/a2_maas/README.md)
 - [π0.5 LIFT2 策略](policy/pi05_lift2/README.md)：独立 LeRobot checkpoint、配置及 LIFT2 四参数夹爪规则，复用 pi05 依赖镜像。
 - [InternVLA MaaS 网络策略](policy/internvla_maas/README.md)：独立 Python 3.11 轻量容器，复用 Qwen 单阶段动作处理，通过 WebSocket 获取 action chunk。
 - OpenWAM MaaS 网络策略按机型选择，默认在 32 步动作耗尽后请求下一块。[ACOne](policy/openwam_maas_acone/README.md) · [LIFT2](policy/openwam_maas_lift2/README.md)

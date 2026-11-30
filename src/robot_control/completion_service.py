@@ -12,6 +12,8 @@ def worker_binding(worker):
     """Only in-memory identity fields; no RPC, locks, or lifecycle transitions."""
     if worker is None:
         return None
+    if hasattr(worker, 'completion_binding'):
+        return worker.completion_binding
     return (id(worker), getattr(worker, 'session_id', None), getattr(worker, 'runtime_id', None),
             getattr(getattr(worker, 'host', None), 'instance_id', None),
             getattr(worker, 'context_id', None), getattr(worker, 'config_version', None),

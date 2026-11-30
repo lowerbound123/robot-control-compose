@@ -2,6 +2,14 @@
 
 当前命令树与 configure 配置契约见 [统一命令树](commands.md)；下文按时间记录的旧 set/show/switch 等拼写只代表当时验收接口，现已移除。当前默认只做改动相关的定向验收；完整接口回归、整套 Docker smoke 等全量验收须获得用户对本轮的明确允许，不能因公共契约变化或阶段结束自动执行。跳过不计通过。
 
+## ACOne 命令发布与本地终端进程隔离（2026-11-30）
+
+ACOne 在隔离的 ROS 2 Humble 容器中通过 10 项定向用例。覆盖 DDS 仅匹配一臂时的启动等待、双臂发布前的订阅检查、混合 qpos/epos 与夹爪消息、反馈失效、部分发布回执、子进程丢失和正常排空。使用 ROS 2 模拟反馈和命令订阅端，未连接真实设备。
+
+Linux 自由线程 Python 3.14t 的 TUI、IPC、命令与接管、预览租约、补全、PTY 和退出定向用例通过 111 项，example 和 example 自链另通过 3 项。镜像内 Textual 8.2.8 的 `Strip.divide` 全宽分割不再缓存自身。
+
+infer-2 在 30 Hz DEBUG、mock 双臂反馈和真实 GPU `a2_optimized` 异步配置下，通过 PTY 输入 `monitor a2_optimized`。最终运行窗口 101.100 秒，记录到 3030 次定时唤醒，晚醒 P99 为 0.135 ms、最大为 0.167 ms。3033 次动作提交均有成功回执，最长发送间隔 34.081 ms，跳过周期数为 0。RC 自动 GC 0 次，TUI 自动 GC 2 次。随后暂停 31.031 秒，最大晚醒 0.169 ms；接管、归还和退出成功。此前同机同配置、同进程渲染时，监控窗口内 GC 间隔中位数为 4.501 秒。
+
 ## Record Auto 成功后自动换段（2026-11-14）
 
 新增本次运行有效、默认关闭的 `record auto [on|off]`。开启确保录制，关闭保留当前会话；手动 stop 保留 auto，但使旧操作／待处理换段失效。成功的 reset、姿态恢复、策略切换／链 apply、reload／reinitialize、配置重置及冷重试后台串行换段；原操作回执不等待，失败或取消不触发，resume／return 的内部 reset 不触发。connector 原有边界共用转移锁并去重。
@@ -318,7 +326,7 @@ Linux / OrbStack arm64、三路 640×480、开启录制时，各测量约 30 秒
 | 改动 | 命令 | 验证范围 |
 | --- | --- | --- |
 | RC 内部、TUI、录制等改动，策略看到的契约不变；或只改 example | `python3 scripts/test_scope.py` | 运行完整 example 基线；具体模块改动另补对应 RC 单测。链只启动两个 example，其他业务策略不参与。 |
-| 只改某个策略的实现、manifest、镜像或依赖 | `python3 scripts/test_scope.py --policy llm_failure` | example 基线加该来源的策略套件。支持 hold、llm_direction、llm_failure、pi05、pi05_lift2、qwen35_single、qwen35_twostage、qwen35_history、qwen35_history_lift2、a2_optimized、a2_optimized_lift2、internvla_maas、openwam_maas_acone、openwam_maas_lift2；可同时列多个来源。 |
+| 只改某个策略的实现、manifest、镜像或依赖 | `python3 scripts/test_scope.py --policy llm_failure` | example 基线加该来源的策略套件。支持 hold、llm_direction、llm_failure、pi05、pi05_lift2、qwen35_single、qwen35_twostage、qwen35_history、qwen35_history_lift2、a2_optimized、a2_optimized_lift2、a2_maas、internvla_maas、openwam_maas_acone、openwam_maas_lift2，可同时列多个来源。 |
 | 同时修改多个策略的实现或依赖 | 例如 `python3 scripts/test_scope.py --policy qwen35_single qwen35_twostage` | 单选 Qwen 测该入口、部署和 worker；两个都选时再加配置、调度、后端和 CUDA 用例。每个策略独立持有业务实现；若同时修改两个 LLM 的 provider 读取逻辑，选 llm_direction 和 llm_failure。 |
 | RC↔policy/SDK 公共契约改变 | `python3 scripts/test_scope.py --interface` | 整个 pytest 套件，含 RC、SDK、example、业务策略和跨策略对照；按所需环境追加 Docker/模型兼容性验证。 |
 
@@ -327,6 +335,18 @@ Linux / OrbStack arm64、三路 640×480、开启录制时，各测量约 30 秒
 **example 基线的证据**来自 [策略回调](../tests/test_example_policy.py)、[真实 worker 和重复实例](../tests/test_example_worker.py)、[RC/TUI/MCP 闭环](../tests/test_example_controller.py)、[独立外部读者](../tests/test_example_reader.py) 和 [ROS 仿真](../tests/test_example_ros.py)。它覆盖 sync/async、qpos/epos/mixed、慢推理缓存、观测/图像、监控、录制/快照、姿态存取、配置、全局状态、暂停/完成/终止/故障与控制权。RC 故障注入、部分发布、超时清理等专项仍保留原有单测。
 
 容器生命周期、IPC 或部署改动的独立 example 验收使用 `python3 tests/example_docker_smoke.py --evidence-dir /tmp/example-evidence`。跨容器 ROS 仿真使用 `python3 tests/example_docker_smoke.py --ros --evidence-dir /tmp/connector-ros`。RC 在自己的镜像中运行，ACOne connector 和模拟器使用 ACOne 的 runtime 镜像，运行在独立容器中，通过隔离的 namespace/domain 通信并共享 anchor IPC。准备镜像与设备配置见 [connector 说明](connectors.md)。
+
+### A2 MaaS 跨端联调
+
+安装客户端与 RC 测试依赖后，在仓库根目录运行下列两份定向用例。将 `A2_MAAS_SERVICE_ROOT` 指向独立服务目录，还可使用复制后的服务目录验证可移植部署。
+
+```sh
+A2_MAAS_SERVICE_ROOT=../a2_maas \
+PYTHONPATH=src:packages/policy-sdk/src:packages/connector-sdk/src \
+python -m pytest -q tests/test_a2_maas_client.py tests/test_a2_maas_worker.py
+```
+
+跨端用例通过真实 WebSocket 和 SDK 进程验证 ACOne、LIFT2 共用服务时的会话隔离、共享图像释放和异步融合。它使用合成模型。真实权重的动作及语言数值对照入口位于独立服务的 `tests/gpu_parity.py`，运行条件和命令见服务端 README。
 
 ### 0.13 同进程重初始化、实例与整链重载
 

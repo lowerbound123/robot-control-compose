@@ -67,7 +67,7 @@ class OptimizedPolicy(HistoryPolicy):
 
     def _advance_refresh(self, refresh):
         # All model work uses the inherited single GPU worker. A queued action can
-        # run between the language prefill and every subsequent token.
+        # run after prefill and between batches of up to four language tokens.
         if not self._refreshes or self._refreshes[0] is not refresh:
             return
         try:

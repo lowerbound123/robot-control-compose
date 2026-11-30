@@ -72,3 +72,5 @@ prompts. Both paths retain the same placeholder count checks and embedding layou
 A2 opts into batching its owned uint8 history frames before normalization and
 batching independent, equal-length visual slices for SDPA. The shared Qwen
 vision patch supports this layout in both eager inference and prefix graph capture.
+
+A2 optionally snapshots convolution and gated-delta states at the language branch inside an ordinary action prefill. Its private one-token decode path supplies the unpadded attention mask and supports indexed static cache writes during CUDA graph replay.

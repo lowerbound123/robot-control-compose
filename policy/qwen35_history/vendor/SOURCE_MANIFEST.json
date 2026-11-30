@@ -115,7 +115,7 @@
       "file": "lerobot/policies/qwen3_5vla/transformers_replace/models/qwen3_5/modeling_qwen3_5.py",
       "source": "src/lerobot/policies/qwen3_5vla/transformers_replace/models/qwen3_5/modeling_qwen3_5.py",
       "source_sha256": "e4f8188b32b1297326fcadf70038d3902d1609f9fa11dc1b76841a079aa78244",
-      "sha256": "edf1c9a3f3054c655d0c1e3a138893c2323902f857f6fe26753bc0d5939908c5"
+      "sha256": "d1ffa9b2eb11aabe5af291792ee60a732ee1367ab8bf7f457e78c0966ab0c8a2"
     },
     {
       "file": "lerobot/transforms/core.py",

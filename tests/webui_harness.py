@@ -169,6 +169,13 @@ def main():
                 raise ValueError('WebUI harness accepts only an explicit mock deployment')
         else:
             copy_templates(ROOT / 'policy/example', root / 'policy/example')
+            # Give the isolated example a task setter without loading a robot model.
+            descriptor = root / 'policy/example/policy.yaml'
+            example = read_config(descriptor)
+            example['tui_commands']['switch-task'] = {
+                'handler': 'set_message', 'args': ['str'], 'help': 'Set the simulated robot task.',
+                'effect': 'update_config', 'timeout_s': 5}
+            descriptor.write_text(json.dumps(example))
             copy_templates(ROOT / 'policy/example_chain', root / 'policy/example_chain')
             config = read_config(ROOT / 'configs/rc.mock.yaml.example')
             config.update(policy_directory=str(root / 'policy'), outputs_directory=str(root / 'outputs'),

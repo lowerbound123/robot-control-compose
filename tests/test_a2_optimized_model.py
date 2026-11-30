@@ -156,3 +156,228 @@ def test_eager_prefix_reuses_grid_constants_and_matches_reference(checkpoint, de
             for actual, expected in zip(getattr(actual_kv, field), getattr(expected_kv, field), strict=True):
                 if expected is not None:
                     torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+
+
+@pytest.mark.usefixtures('isolated_vendor')
+@pytest.mark.parametrize(('stream', 'budget', 'expected', 'reads'), [
+    ([7, -1, 99, 99], 4, [], [4]),
+    ([1, 7, -1, 99], 4, [1], [4]),
+    ([1, 2, 3, 7], 4, [1, 2, 3], [4]),
+    ([1, 2, 3, 4, 7], 5, [1, 2, 3, 4], [4, 1]),
+    ([1, 2, 3, 4, 5], 5, 'subtask_end', [4, 1]),
+    ([1, -1, 7, 4], 4, 'vocabulary', [4]),
+])
+def test_four_step_batches_stop_at_first_eos(stream, budget, expected, reads):
+    pytest.importorskip('torch')
+    from rc_qwen35_history.a2.decode import decode_batches
+    calls, tokens = [], []
+    def batch(count):
+        start = sum(calls)
+        calls.append(count)
+        return stream[start:start + count]
+    chunks = decode_batches(batch, budget, 7, 10, tokens)
+    if isinstance(expected, str):
+        with pytest.raises((RuntimeError, ValueError), match=expected):
+            list(chunks)
+    else:
+        assert len(list(chunks)) == len(reads) - 1
+        assert tokens == expected
+    assert calls == reads
+
+
+@pytest.fixture
+def fixed_weights():
+    torch = pytest.importorskip('torch')
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(83)
+        yield
+
+
+@pytest.mark.usefixtures('isolated_vendor', 'fixed_weights')
+@pytest.mark.parametrize('depth', [0, 2])
+def test_warm_action_forks_language_cache_in_one_prefill(checkpoint, depth, monkeypatch):
+    import torch
+    from lerobot.policies.qwen3_5_context_video_ki import modeling_qwen3_5_context_video_ki as ki
+    from rc_qwen35_history.a2.decode import EagerDecode, ReferenceDecode, fork_prefix
+
+    backend, _, _, policy = checkpoint
+    model = backend.model = policy.eval().model
+    backend.generate_language = ('Subtask',)
+    backend.language_ids = (20, 21, 22)
+    cfg = model.qwen.config
+    cfg.vision_start_token_id, cfg.image_token_id, cfg.video_token_id = 12, 13, 14
+    row = [10, 12, *([13] * 4), ki.CTX_TOKEN_START, *([12, 14] * depth),
+           model.special_tokens.learned_state, model.special_tokens.action_image]
+    gen = torch.Generator().manual_seed(83)
+    patch_dim = model.qwen.model.visual.patch_embed.proj.weight[0].numel()
+    inputs = {'observation.input_ids': torch.tensor(row), 'observation.attention_mask': torch.ones(len(row)),
+              'observation.state': torch.randn(model.config.max_state_dim, generator=gen),
+              'observation.image_grid_thw': torch.tensor([[1, 4, 4]]),
+              'observation.pixel_values': torch.randn(16, patch_dim, generator=gen),
+              ki.VIDEO_GRID_THW_KEY: torch.tensor([[depth, 2, 2]]) if depth else torch.empty(0, 3),
+              ki.PIXEL_VALUES_VIDEOS_KEY: torch.randn(depth * 4, patch_dim, generator=gen),
+              ki.LANGUAGE_IDS_KEY: torch.tensor([20]), ki.LANGUAGE_LENGTH_KEY: torch.tensor(1),
+              ki.LANGUAGE_GENERATE_KEY: torch.tensor(True)}
+    action_ref, mask_ref, anchor_ref, state_ref = backend.eager_prefix(inputs)
+    with torch.no_grad(), ki._inference_autocast(model):
+        obs = backend._encode_observation(inputs)
+        opened = [*row, model.special_tokens.subtask_start, 20]
+        lang_ref, _ = backend._prefill(obs, opened)
+
+    from rc_qwen35_history.backend import HistoryBackend
+    monkeypatch.setattr(HistoryBackend, 'build_input', lambda *a, **kw: inputs)
+    backend.config['inference'] = {'use_cuda_graph': False}
+    monkeypatch.setattr(model.config, 'max_subtask_tokens', 4)
+    with torch.no_grad():
+        backend._warm_language((None, None, 'task', ()))
+    assert backend.prefix_share_ready and backend.decode_runtime.eager_valid
+    assert backend.decode_runtime.capacity == 0 and backend.language_ids == (20, 21, 22)
+
+    forwards = []
+    lm = model.qwen.model.language_model
+    hook = lm.register_forward_pre_hook(lambda mod, a, kw: forwards.append(kw['inputs_embeds'].shape[1]),
+                                        with_kwargs=True)
+    try:
+        backend.capture_refresh = True
+        action, mask, anchor, state = backend.eager_prefix(inputs)
+        snapshot = backend._refresh[-1]
+        assert snapshot is not None
+        for actual, expected in zip((mask, anchor, state), (mask_ref, anchor_ref, state_ref), strict=True):
+            assert torch.equal(actual, expected)
+        for name in ('key_cache', 'value_cache', 'conv_states', 'recurrent_states'):
+            for x, y in zip(getattr(action, name), getattr(action_ref, name), strict=True):
+                if x is not None:
+                    assert torch.equal(x, y)
+            for x, y in zip(getattr(snapshot[1], name), getattr(lang_ref[1], name), strict=True):
+                if x is not None:
+                    torch.testing.assert_close(x, y)
+        assert forwards == [len(row) + 5]
+        with torch.no_grad(), ki._inference_autocast(model):
+            torch.testing.assert_close(snapshot[0], lang_ref[0])
+            ref = ReferenceDecode(model, fork_prefix(lang_ref))
+            runner = EagerDecode(model, fork_prefix(snapshot))
+            assert torch.equal(ref.run(4), runner.run(4))
+        forwards.clear()
+        monkeypatch.setattr(model, '_greedy_subtask_tokens',
+                            lambda h: torch.full((1,), model.special_tokens.subtask_end, device=h.device))
+        monkeypatch.setattr(model, 'decode_subtasks', lambda ids: ['Subtask: done'])
+        list(backend.refresh_language())
+        assert forwards == [1] * 4
+        assert backend.language_ids == (20,)
+        metrics = backend.monitor()
+        assert metrics['subtask_prefix_shared'] == 1 and metrics['subtask_prefill_ms'] == 0
+        assert metrics['subtask_decode_batches'] == 1
+    finally:
+        hook.remove()
+
+
+@pytest.mark.usefixtures('isolated_vendor', 'fixed_weights')
+@pytest.mark.parametrize('device', ['cpu', 'cuda'])
+def test_fixed_cache_continuation_and_reuse(checkpoint, device):
+    import torch
+    from rc_qwen35_history.a2.decode import DecodeGraph, ReferenceDecode, StaticDecodeCache, fork_prefix, token_step
+    from lerobot.policies.qwen3_5_context_video_ki.modeling_qwen3_5_context_video_ki import _inference_autocast
+    if device == 'cuda' and not torch.cuda.is_available():
+        pytest.skip('requires CUDA')
+    _, _, _, policy = checkpoint
+    model = policy.to(device).eval().model
+    lm = model.qwen.model.language_model
+    capacity = 20
+    graph = static = None
+    with torch.no_grad(), _inference_autocast(model):
+        for length in (9, 4, 10):
+            row = torch.arange(length, device=device)[None]
+            out = lm(input_ids=row, use_cache=True)
+            delta = torch.zeros(1, 1, dtype=torch.long, device=device)
+            prefix = out.last_hidden_state[:, -1], out.past_key_values, torch.ones_like(row).bool(), delta
+            expected = ReferenceDecode(model, fork_prefix(prefix)).run(7)
+            if device == 'cuda':
+                graph = graph or DecodeGraph(model, prefix, capacity)
+                graph.load(prefix)
+                actual = torch.cat((graph.run(4).clone(), graph.run(3)))
+            else:
+                static = static or StaticDecodeCache(prefix[1], capacity)
+                static.load(prefix[1], length)
+                hidden = prefix[0]
+                tokens = []
+                for index in range(length, length + 7):
+                    position = torch.tensor([index])
+                    mask = (torch.arange(capacity) <= position).view(1, 1, 1, -1)
+                    token, hidden = token_step(model, hidden, static, position, delta, mask)
+                    tokens.append(token)
+                actual = torch.cat(tokens)
+            assert torch.equal(actual, expected)
+
+
+@pytest.mark.usefixtures('isolated_vendor')
+def test_graph_leases_are_exclusive_and_release_on_cancel_or_error(monkeypatch):
+    import time
+    torch = pytest.importorskip('torch')
+    pytest.importorskip('transformers')
+    from rc_qwen35_history.a2 import backend as backend_module, decode
+
+    class Graph:
+        def __init__(self, model, prefix, capacity):
+            self.invalid = False
+
+        def load(self, prefix):
+            self.invalid = False
+
+        def run(self, count):
+            return torch.full((count,), -1 if self.invalid else 2)
+
+    monkeypatch.setattr(decode, 'DecodeGraph', Graph)
+    monkeypatch.setattr(backend_module, 'DecodeGraph', Graph)
+    backend = backend_module.OptimizedBackend({'model': {'checkpoint': '/unused'}})
+    backend.model, _, _ = tiny_language_model(importlib.import_module(
+        'lerobot.policies.qwen3_5_context_video_ki.modeling_qwen3_5_context_video_ki'))
+    backend.model.state_projection = torch.nn.Linear(1, 1)
+    backend.device = torch.device('cpu')
+    backend.decode_runtime.capacity = 20
+    backend.language_ids, backend.subtask = (9,), 'previous'
+    prefix = torch.ones(1, 3), object(), torch.ones(1, 5), torch.zeros(1, 1)
+    original = Graph(None, prefix, 20)
+    backend.decode_runtime.idle.append(original)
+    def start_batch():
+        refresh = backend._decode_language(None, [], [], None, prefix, submitted=time.perf_counter())
+        next(refresh)  # prefill boundary
+        next(refresh)  # four ongoing tokens
+        return refresh
+
+    first = start_batch()
+    second = start_batch()
+    assert backend.decode_runtime.idle == []
+    first.close()
+    assert backend.decode_runtime.idle == [original]
+    second.close()
+    assert len(backend.decode_runtime.idle) == 2
+    assert backend.decode_runtime.idle[1] is not original
+    next_graph = backend.decode_runtime.idle[-1]
+    third = start_batch()
+    next_graph.invalid = True
+    with pytest.raises(ValueError, match='vocabulary'):
+        next(third)
+    assert backend.decode_runtime.idle == [original]
+    assert backend.language_ids == (9,) and backend.subtask == 'previous'
+
+    eager, reason = backend.decode_runtime.acquire(backend.model, prefix, 16)
+    assert isinstance(eager, decode.EagerDecode) and 'capacity' in reason
+
+
+@pytest.mark.usefixtures('isolated_vendor')
+def test_optional_language_calibration_failure_preserves_original_decoder(monkeypatch):
+    pytest.importorskip('torch')
+    pytest.importorskip('transformers')
+    from rc_qwen35_history.a2.backend import OptimizedBackend
+    from rc_qwen35_history.backend import HistoryBackend
+
+    backend = OptimizedBackend({'model': {'checkpoint': '/unused'}, 'inference': {'generate_language': ['Subtask']}})
+    monkeypatch.setattr(HistoryBackend, 'warmup', lambda b: setattr(b, '_warmup_observation', object()))
+    def unavailable(observation):
+        raise RuntimeError('unsupported calibration kernel')
+    monkeypatch.setattr(backend, '_warm_language', unavailable)
+    backend.warmup()
+    assert not backend.prefix_share_ready and not backend.decode_runtime.eager_valid
+    assert not backend.decode_runtime.idle and backend.decode_runtime.capacity == 0
+    assert backend._warmup_observation is None
+    assert 'unsupported calibration kernel' in backend.monitor()['subtask_decode_graph_error']

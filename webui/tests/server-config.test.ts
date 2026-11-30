@@ -108,3 +108,16 @@ describe('RC proxy upstream', () => {
   })
 })
 
+
+it('keeps GPT-Live independently opt-in and the deployment key out of the public configuration', async () => {
+  const implementation = await serverModule()
+  const key = 'deployment-test-only'
+  const direct = { llm: false, live: true }
+  expect(implementation.publicConfig(implementation.parseConfig(direct))).not.toHaveProperty('live')
+  expect(implementation.publicConfig(implementation.parseConfig({ ...direct, live: false }, key))).not.toHaveProperty('live')
+  const config = implementation.parseConfig(direct, key)
+  expect(implementation.publicConfig(config)).toMatchObject({ enabled: false, live: true })
+  expect(JSON.stringify(implementation.publicConfig(config))).not.toContain(key)
+  expect(implementation.nginxLocation(config)).toContain('https://api.openai.com/v1/live/sessions')
+  expect(() => implementation.parseConfig(direct, 'bad\nsecret')).toThrow()
+})

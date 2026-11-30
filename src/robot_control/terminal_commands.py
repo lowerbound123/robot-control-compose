@@ -24,6 +24,20 @@ MANAGE_HELP = 'policy manage [apply|save|close]：本地 TUI 链编排；进入�
 SNAPSHOT_HELP = "snapshot：后台保存三路原始相机 PNG 和完整 state 到当前工作目录 snapshot/<时间戳>/；支持本地 TUI/headless。"
 
 
+def dispatch_panel(parsed, panel_handler, policy_manager_handler):
+    if parsed.kind == 'policy_manage':
+        if policy_manager_handler is None:
+            raise ValueError('policy manage 仅支持本地 TUI')
+        return policy_manager_handler(parsed.args[0] if parsed.args else 'open')
+    if parsed.kind in ('camera', 'monitor'):
+        if panel_handler is None:
+            raise ValueError(f'{parsed.kind} 仅支持本地 TUI')
+        if parsed.kind == 'camera':
+            return panel_handler('camera', {'show': True, 'hide': False, 'toggle': None}[parsed.args[0]])
+        name = 'monitor-' + parsed.target if parsed.target else 'monitor'
+        return panel_handler(name, None)
+
+
 class TerminalCommandRouter:
     """Share local MCP routing, help, and result logging between TUI/headless."""
 
@@ -61,17 +75,8 @@ class TerminalCommandRouter:
         parsed = parse_command(line)
         if parsed.kind == 'snapshot':
             return self._submit_snapshot()
-        if parsed.kind == 'policy_manage':
-            if self.policy_manager_handler is None:
-                raise ValueError('policy manage 仅支持本地 TUI')
-            return self.policy_manager_handler(parsed.args[0] if parsed.args else 'open')
-        if parsed.kind in ('camera', 'monitor'):
-            if self.panel_handler is None:
-                raise ValueError(f'{parsed.kind} 仅支持本地 TUI')
-            if parsed.kind == 'camera':
-                return self.panel_handler('camera', {'show': True, 'hide': False, 'toggle': None}[parsed.args[0]])
-            name = 'monitor-' + parsed.target if parsed.target else 'monitor'
-            return self.panel_handler(name, None)
+        if parsed.kind in ('policy_manage', 'camera', 'monitor'):
+            return dispatch_panel(parsed, self.panel_handler, self.policy_manager_handler)
         if parsed.kind == 'help' and parsed.args and parsed.args[0] in ('camera', 'monitor', 'snapshot'):
             from .help_content import builtin_help
             value = builtin_help(parsed.args)

@@ -1,0 +1,55 @@
+schema_version: 3
+id: a2_maas
+help: 使用远程 A2 服务生成 ACOne 或 LIFT2 的关节动作
+execution:
+  mode: sync
+  call_every_actions: 1
+  control_mode: qpos
+params:
+  service_url: ws://host.docker.internal:8765/v1/a2
+  robot_type: arx_acone
+  task: 'Use both grippers to untangle the intertwined black and white cables and separate them from each other. Speed: slow'
+  jpeg_quality: 85
+  history_enabled: true
+  replan_every_actions: 25
+  pipelined: false
+  trunk_mode: tail
+  trunk_smoothing: true
+  max_smoothing_steps: -1
+  exponential_factor: 5.0
+  exponential_smoothing: 0.25
+  connect_timeout_s: 30
+  inference_timeout_s: 60
+hot_reloadable:
+  - params.task
+tui_commands:
+  switch-task:
+    handler: switch_task
+    args: [{name: task, type: str, help: 新任务文本}]
+    help: 切换任务并清空本实例历史和语言
+    effect: update_config
+    timeout_s: 5
+config_hints:
+  settings:
+    params.service_url: {type: str, help: A2 WebSocket 完整地址；更改后重新初始化}
+    params.robot_type: {type: enum, choices: [arx_acone, arx_lift2], help: 本实例使用的机型}
+    params.task: {type: str, help: 模型任务文本}
+    params.jpeg_quality: {type: int, help: JPEG 质量 1 到 100}
+    params.history_enabled: {type: bool, help: 启用头相机消费步历史}
+    params.replan_every_actions: {type: int, help: 当剩余步数不超过 50 减此值时请求新块}
+    params.pipelined: {type: bool, help: 启用新旧块融合}
+    params.trunk_mode: {type: enum, choices: [close, tail], help: 最近点或旧块尾部匹配}
+    params.trunk_smoothing: {type: bool, help: 对融合窗口插值}
+    params.max_smoothing_steps: {type: int, help: 插值步数上限；-1 代表整个窗口}
+    params.exponential_factor: {type: float, help: 指数插值因子}
+    params.exponential_smoothing: {type: float, help: 指数平滑系数}
+    params.connect_timeout_s: {type: float, help: 建连及握手总期限}
+    params.inference_timeout_s: {type: float, help: 新推理请求总期限}
+    params.gripper_upper_threshold: {type: json, help: 新预测夹爪上限阈值；auto 使用机型默认值}
+    params.gripper_upper_value: {type: json, help: 上限命中赋值或带符号的字符串增量}
+    params.gripper_lower_threshold: {type: json, help: 下限阈值；null 禁用，auto 使用机型默认值}
+    params.gripper_lower_value: {type: json, help: 下限命中赋值或带符号的字符串增量}
+    execution.mode: {type: enum, choices: [sync, async], help: RC 调用调度模式}
+    execution.control_mode: {type: enum, choices: [qpos], help: 关节位置动作}
+    execution.call_every_actions: {type: int, help: RC 每消费多少步调用一次策略}
+    execution.tui_command_workers: {type: int, help: 命令线程数}

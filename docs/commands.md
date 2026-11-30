@@ -2,6 +2,8 @@
 
 本地 TUI、headless 和 MCP `command(line=...)` 使用同一命令树。旧的 set/show/switch/save/load、save-config、retry-reload、quit、裸策略命令及实例前缀别名不再兼容。Tab 补全跟随命令层级。
 
+交互模式使用独立的 Textual 进程读取终端和渲染面板。命令按输入顺序交给 RC，接管、归还和退出仍由 RC 执行。本地提交非空命令时，RC 清除尚未开始的人工文本批次。相机预览按需读取只读共享内存，策略 monitor 的渲染和垃圾回收在终端进程内完成。
+
 ```text
 help
 help config rc set

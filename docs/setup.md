@@ -98,13 +98,14 @@ YAML 使用 1.2 语义，数据仍限于字符串、有限数字、布尔值、n
 
 ## 依赖镜像与只读源码
 
-所有默认部署使用依赖环境镜像加只读源码挂载。镜像只保留 Python、ROS、CUDA、系统工具、锁定的第三方依赖和两个 ROS 消息包的编译产物。RC、SDK、策略实现、Qwen vendor、项目补丁、启动/anchor 脚本、Python 仿真程序和测试代码均从宿主读取；容器启动不执行 pip 安装。镜像构建上下文仅允许依赖锁、Dockerfile 和 ROS 消息包输入。
+默认部署将项目源码只读挂载到依赖镜像。RC、SDK、策略实现、Qwen vendor 及其补丁、启动和 anchor 脚本、Python 仿真程序和测试代码均从宿主读取。RC 镜像在安装锁定依赖后对 Textual 8.2.8 的 `Strip.divide` 应用全宽分割修复，构建时校验 Textual 版本和文件修改前后的 SHA256。
 
 RC 从 `/workspace/src` 导入，SDK 从 `/workspace/packages/policy-sdk/src` 导入。模型实现路径由各策略 Compose 声明，只有 Qwen 的 PYTHONPATH 包含 vendor；Pi05 使用镜像内锁定的官方 LeRobot。启动会验证声明的模块来源；目录缺失、不可读、来源错误都失败，不回退到旧安装包。所有源码 bind 都是只读且 `create_host_path: false`。字节码缓存统一写入容器 `/tmp/rc-pycache`，不会读取或写入宿主源码目录里的缓存。
 
 | 修改内容 | 生效操作 |
 | --- | --- |
 | RC、SDK、基础 entrypoint 或 anchor | 正常 `down` 后重新 `up -d --no-build`，连同策略运行组一起重新创建 |
+| RC 的 Textual 依赖补丁 | `./scripts/build.sh rc` 构建镜像，下次重新创建 RC 时生效 |
 | 策略 main.py 或实现包 | `policy switch <当前策略>`；在链中则 `policy switch <当前链>` |
 | Qwen vendor 或 Transformers 补丁 | 重新 switch，创建新的策略容器 |
 | Python ROS 仿真程序 | 重新创建 ros-sim 容器 |

@@ -530,6 +530,13 @@ class RobotControlApp(App):
             panel.error = receipt.get('error', '链操作失败')
             self.query_one(StructuredLog).write(Text(panel.error, style='red'))
         elif action == 'open':
+            if not panel.display:
+                # Close may arrive before the open receipt discloses its token.
+                try:
+                    self.controller.manage_policy('close', token=receipt['result']['token'])
+                except (ValueError, RuntimeError, PermissionError):
+                    pass
+                return
             panel.load_snapshot(receipt['result'])
         elif action == 'apply':
             panel.applied = order

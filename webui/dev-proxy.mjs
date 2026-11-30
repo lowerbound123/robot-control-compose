@@ -1,6 +1,7 @@
 // Vite-only adapter. Production requests are handled by Nginx.
 import { readFile } from 'node:fs/promises'
 import { once } from 'node:events'
+import liveSession from './live-session.mjs'
 import configuration from './server-config.mjs'
 
 function reply(response, status, value) {
@@ -22,7 +23,7 @@ export default function createAiMiddleware(configPath) {
         reply(response, 421, { error: 'Invalid host' }); return
       }
       if (path.startsWith('/ai/')) {
-        if (path !== '/ai/chat/completions') { reply(response, 404, { error: 'Not found' }); return }
+        if (path !== '/ai/chat/completions' && path !== '/ai/live/session') { reply(response, 404, { error: 'Not found' }); return }
         if (request.method !== 'POST') { reply(response, 405, { error: 'POST required' }); return }
         if (request.headers.origin && request.headers.origin !== `http://${host}`) {
           reply(response, 403, { error: 'Same-origin request required' }); return
@@ -35,31 +36,40 @@ export default function createAiMiddleware(configPath) {
       try {
         const content = await readFile(configPath, 'utf8')
         if (content.length > 65536) throw Error('oversized config')
-        config = configuration.parseConfig(JSON.parse(content))
+        config = configuration.parseConfig(JSON.parse(content), process.env.OPENAI_API_KEY)
       } catch { reply(response, 503, { error: 'Invalid or missing WebUI server API configuration' }); return }
       if (path === '/config.json') { reply(response, 200, configuration.publicConfig(config)); return }
-      if (!config.enabled) { reply(response, 503, { error: 'AI is not configured' }); return }
-      if (Number(request.headers['content-length']) > 256 * 1024) {
+      const live = path === '/ai/live/session'
+      if (live && !config.live_key) { reply(response, 404, { error: 'Not found' }); return }
+      if (!live && !config.enabled) { reply(response, 503, { error: 'AI is not configured' }); return }
+      const requestLimit = (live ? 64 : 256) * 1024
+      if (Number(request.headers['content-length']) > requestLimit) {
         request.resume(); reply(response, 413, { error: 'Request too large' }); return
       }
       const chunks = []
       let bytes = 0
       for await (const chunk of request) {
         bytes += chunk.length
-        if (bytes > 256 * 1024) { reply(response, 413, { error: 'Request too large' }); return }
+        if (bytes > requestLimit) { reply(response, 413, { error: 'Request too large' }); return }
         chunks.push(chunk)
       }
+      let body = Buffer.concat(chunks)
+      if (live) {
+        try { body = Buffer.from(JSON.stringify(liveSession.buildOffer(JSON.parse(body.toString('utf8'))))) }
+        catch { reply(response, 400, { error: 'Invalid SDP offer' }); return }
+      }
+      const key = live ? config.live_key : config.api_key
       const controller = new AbortController()
       const close = () => { if (!response.writableEnded) controller.abort() }
       response.once('close', close)
       let timedOut = false
       const timer = setTimeout(() => { timedOut = true; controller.abort() }, config.timeout_s * 1000)
       try {
-        const upstream = await fetch(config.endpoint, {
+        const upstream = await fetch(live ? 'https://api.openai.com/v1/live/sessions' : config.endpoint, {
           method: 'POST', redirect: 'manual', signal: controller.signal,
           headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json', 'Accept-Encoding': 'identity',
-            ...(config.api_key ? { Authorization: `Bearer ${config.api_key}` } : {}) },
-          body: Buffer.concat(chunks),
+            ...(key ? { Authorization: `Bearer ${key}` } : {}) },
+          body,
         })
         if (!upstream.ok) {
           await upstream.body?.cancel()

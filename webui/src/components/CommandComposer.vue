@@ -1,16 +1,28 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import { faArrowUp, faStop, faChevronDown, faCircleCheck, faCircleExclamation, faSpinner } from '@fortawesome/free-solid-svg-icons'
+import { faArrowUp, faStop, faChevronDown, faCircleCheck, faCircleExclamation, faMicrophoneLines, faSpinner } from '@fortawesome/free-solid-svg-icons'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { useControlStore } from '@/stores/control'
+import { useDictation } from '@/lib/dictation'
+import LiveVoice from './LiveVoice.vue'
+import MicrophoneWaveform from './MicrophoneWaveform.vue'
 import AiTranscript from './AiTranscript.vue'
 const control = useControlStore()
 const input = ref('')
+const inputLimit = 4000
+const textarea = ref<InstanceType<typeof Textarea>>()
+const liveActive = ref(false)
+const { phase: dictationPhase, notice, toggle } = useDictation(input, inputLimit)
+const dictating = computed(() => dictationPhase.value !== 'idle')
+const dictationLabel = computed(() => ({
+  idle: '语音转文字', starting: '取消听写', listening: '结束听写', stopping: '正在整理文字…',
+})[dictationPhase.value])
+const capture = shallowRef<{ analyser: AnalyserNode | null } | null>(null)
 const expanded = ref(false)
 function submit() {
-  if (input.value.trim() && !control.busy) {
+  if (!dictating.value && !capture.value && input.value.trim() && !control.busy) {
     expanded.value = false
     void control.submit(input.value)
   }
@@ -47,19 +59,30 @@ function keydown(event: KeyboardEvent) {
           <span class="halo-spectrum" /><span class="halo-amber" /><span class="halo-green" /><span class="halo-red" />
         </div>
         <form class="composer" @submit.prevent="submit">
-          <Textarea v-model="input" :aria-label="control.directMode ? '命令输入' : '自然语言指令'"
+          <MicrophoneWaveform v-if="capture" :analyser="capture.analyser" />
+          <Textarea v-else ref="textarea" v-model="input" :readonly="dictating" :aria-label="control.directMode ? '命令输入' : '自然语言指令'"
             :placeholder="control.directMode ? '每行一条 TUI 命令，例如 status 或 pause' : '输入指令，例如「开始录制」或「复位」'"
-            :maxlength="4000" rows="1" class="command-input" @keydown="keydown" />
+            :maxlength="inputLimit" rows="1" class="command-input" @keydown="keydown" />
           <Button v-if="control.busy" type="button" size="icon" class="send-button" aria-label="停止后续步骤" title="停止等待与后续步骤，已受理操作以 RC 回执为准" @click="control.cancel">
             <FontAwesomeIcon :icon="faStop" />
           </Button>
-          <Button v-else type="submit" size="icon" class="send-button" aria-label="发送指令" :disabled="!input.trim() || !control.connected || !control.inputReady">
+          <Button v-else-if="!capture" type="submit" size="icon" class="send-button" aria-label="发送指令" :disabled="dictating || !input.trim() || !control.connected || !control.inputReady">
             <FontAwesomeIcon :icon="faArrowUp" />
           </Button>
         </form>
       </div>
-      <div class="composer-hint">
-        <span>Enter 发送 <span class="hint-divider">·</span> Shift + Enter 换行</span>
+      <div v-if="control.apiReady || control.liveReady" class="flex flex-wrap items-center gap-2">
+        <Button v-if="control.apiReady && !control.directMode" type="button" variant="outline" size="sm"
+          :disabled="liveActive || dictationPhase === 'stopping'" :aria-pressed="dictating"
+          title="使用浏览器听写中文，确认后手动发送" @click="toggle(textarea?.$el)">
+          <FontAwesomeIcon :icon="dictating ? faStop : faMicrophoneLines" />{{ dictationLabel }}
+        </Button>
+        <LiveVoice v-if="control.liveReady" :disabled="dictating" @active="liveActive = $event" @capture="capture = $event" />
+      </div>
+      <p v-if="notice" class="config-note" aria-live="polite">{{ notice }}</p>
+      <div v-if="!capture" class="composer-hint">
+        <span v-if="dictating" aria-live="polite">{{ dictationPhase === 'starting' ? '正在请求麦克风…' : '听写结束后可编辑并发送' }}</span>
+        <span v-else>Enter 发送 <span class="hint-divider">·</span> Shift + Enter 换行</span>
         <span :title="control.configError">{{ control.directMode ? '命令输入 · 每行一条 TUI 命令' : control.apiReady ? '自然语言控制' : 'AI 未配置' }}</span>
       </div>
       <p v-if="control.configError" class="config-note">{{ control.configError }}</p>
