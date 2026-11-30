@@ -92,10 +92,11 @@ def test_action_monitor_exposes_phase_names_without_changing_action_metrics(conf
 
 
 class RecordingBackend(Backend):
-    def __init__(self):
+    """Stand in for the model's first language result while testing the background queue."""
+    def __init__(self, initial_language='initial'):
         super().__init__()
         self.chunks = 0
-        self.language = None
+        self.initial_language = self.language = initial_language
         self.actions = []
         self.refreshes = []
         self.first_token = threading.Event()
@@ -117,7 +118,7 @@ class RecordingBackend(Backend):
     def reset_context(self):
         super().reset_context()
         self.chunks = 0
-        self.language = None
+        self.language = self.initial_language
 
 
 def test_fourth_action_returns_before_language_and_reset_restarts_cadence():
@@ -132,7 +133,7 @@ def test_fourth_action_returns_before_language_and_reset_restarts_cadence():
         step(policy, np.zeros((50, 14), np.float32), 3)
         assert backend.refreshes == []
         assert step(policy, [], 4).shape == (50, 14)
-        assert backend.first_token.wait(1) and backend.language is None
+        assert backend.first_token.wait(1) and backend.language == 'initial'
         backend.allow_token.set()
         # Drain each queued decode slice without sleeping.
         for _ in range(3):
@@ -141,12 +142,12 @@ def test_fourth_action_returns_before_language_and_reset_restarts_cadence():
             step(policy, [], i)
         for _ in range(3):
             policy._executor.submit(lambda: None).result()
-        assert backend.actions == [None]*4 + [4]*4
+        assert backend.actions == ['initial']*4 + [4]*4
         assert backend.refreshes == [4, 8]
         policy.reset()
         for i in range(3):
             step(policy, [], i)
-        assert backend.actions[-3:] == [None]*3
+        assert backend.actions[-3:] == ['initial']*3
         assert backend.refreshes == [4, 8]
     finally:
         backend.allow_token.set()
@@ -183,7 +184,7 @@ def test_pending_action_overtakes_unfinished_decode():
             backend.allow_token.set()
             fifth.result(2)
         policy._executor.submit(lambda: None).result()
-        assert backend.language == 4 and backend.actions == [None]*5
+        assert backend.language == 4 and backend.actions == ['initial']*5
     finally:
         backend.allow_token.set()
         policy.close()
@@ -196,14 +197,14 @@ def test_disabled_language_and_refresh_failure():
                 self.refreshes.append(self.chunks)
                 raise RuntimeError('cannot decode this snapshot')
                 yield
-        backend = Failed()
+        backend = Failed(initial_language='initial' if fields else None)
         policy = entrypoint().OptimizedPolicy({**config(), 'inference': {'generate_language': fields}}, backend=backend)
         try:
             for i in range(5):
                 step(policy, [], i)
             assert backend.refreshes == ([4] if fields else [])
             assert bool(policy.monitor()['language_refresh_error']) == bool(fields)
-            assert backend.actions == [None]*5
+            assert backend.actions == [backend.initial_language]*5
         finally:
             policy.close()
 
@@ -245,7 +246,7 @@ def test_reset_discards_in_progress_language_and_queued_snapshot():
         backend.allow_token.set()
         assert policy.monitor()['language_refresh_pending'] == 0
         step(policy, [], 0)
-        assert backend.actions[-1] is None
+        assert backend.actions[-1] == 'initial'
     finally:
         backend.allow_token.set()
         policy.close()
