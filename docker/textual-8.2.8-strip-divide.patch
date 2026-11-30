@@ -1,0 +1,22 @@
+--- a/src/textual/strip.py
++++ b/src/textual/strip.py
+@@ -588,0 +589,4 @@
++        # A full-width result references this strip and must not enter its own cache.
++        if cuts == [cell_length]:
++            return [self]
++
+@@ -593,9 +597,5 @@
+-        strips: list[Strip]
+-        if cuts == [cell_length]:
+-            strips = [self]
+-        else:
+-            strips = []
+-            add_strip = strips.append
+-            for segments, cut in zip(Segment.divide(self._segments, cuts), cuts):
+-                add_strip(Strip(segments, cut - pos))
+-                pos = cut
++        strips: list[Strip] = []
++        add_strip = strips.append
++        for segments, cut in zip(Segment.divide(self._segments, cuts), cuts):
++            add_strip(Strip(segments, cut - pos))
++            pos = cut

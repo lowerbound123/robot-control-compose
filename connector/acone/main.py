@@ -97,7 +97,9 @@ def _decode_rgb(data):
 
 
 class ACOneRobot:
-    def __init__(self, config=None):
+    def __init__(self, config=None, *, role="both", watermarks=None):
+        self._role = role
+        self._watermarks = watermarks
         self.config = dict(config or {})
         self.camera_topics = dict(self.config.get("camera_topics", DEFAULT_CAMERA_TOPICS))
         self._feedback_timeout = self._timeout("feedback_timeout_s", 2.0)
@@ -165,24 +167,27 @@ class ACOneRobot:
                 )
                 self._executor = binding.Executor(context=self._context)
                 self._executor.add_node(self._node)
-                for side, suffix in (("left", "l"), ("right", "r")):
-                    feedback_topic = self.config.get(f"feedback_{side}_topic", f"/arm_{suffix}_status")
-                    command_topic = self.config.get(f"command_{side}_topic", f"/arm_{suffix}_cmd")
-                    self._node.create_subscription(
-                        binding.message_type, feedback_topic,
-                        lambda message, side=side: self._on_feedback(side, message), binding.sensor_qos,
+                if self._role != "query":
+                    for side, suffix in (("left", "l"), ("right", "r")):
+                        topic = self.config.get(f"command_{side}_topic", f"/arm_{suffix}_cmd")
+                        self._publishers[side] = self._node.create_publisher(binding.command_type, topic, 10)
+                if self._role != "command":
+                    for side, suffix in (("left", "l"), ("right", "r")):
+                        topic = self.config.get(f"feedback_{side}_topic", f"/arm_{suffix}_status")
+                        self._node.create_subscription(
+                            binding.message_type, topic,
+                            lambda message, side=side: self._on_feedback(side, message), binding.sensor_qos,
+                        )
+                    for camera, topic in self.camera_topics.items():
+                        self._node.create_subscription(
+                            binding.CompressedImage, topic,
+                            lambda message, camera=camera: self._on_image(camera, message), binding.sensor_qos,
+                        )
+                    self._decoder_thread = threading.Thread(
+                        target=self._decode_images, name="acone-image-decode", daemon=True,
                     )
-                    self._publishers[side] = self._node.create_publisher(binding.command_type, command_topic, 10)
-                for camera, topic in self.camera_topics.items():
-                    self._node.create_subscription(
-                        binding.CompressedImage, topic,
-                        lambda message, camera=camera: self._on_image(camera, message), binding.sensor_qos,
-                    )
-                self._decoder_thread = threading.Thread(
-                    target=self._decode_images, name="acone-image-decode", daemon=True,
-                )
-                self._spin_thread = threading.Thread(target=self._spin, name="acone-ros", daemon=True)
-                self._decoder_thread.start()
+                    self._decoder_thread.start()
+                self._spin_thread = threading.Thread(target=self._spin, args=(cancel_event,), name="acone-ros", daemon=True)
                 self._spin_thread.start()
             deadline = time.monotonic() + self._connect_timeout
             last_error = "missing feedback"
@@ -190,7 +195,10 @@ class ACOneRobot:
                 while not self._stop.is_set():
                     self._check_connect_cancel(cancel_event)
                     try:
-                        self._read_state_locked()
+                        if self._role == "command":
+                            self._require_subscribers(self._publishers)
+                        else:
+                            self._read_state_locked()
                     except RuntimeError as error:
                         last_error = str(error)
                     else:
@@ -227,6 +235,8 @@ class ACOneRobot:
             with self._condition:
                 self._feedback.pop(side, None)
                 self._feedback_errors[side] = str(error)
+                if self._watermarks is not None:
+                    self._watermarks.update(self._sequences, 0.)
                 self._condition.notify_all()
             return
         with self._condition:
@@ -237,6 +247,9 @@ class ACOneRobot:
             self._feedback_errors.pop(side, None)
             if all(arm in self._feedback for arm in ("left", "right")):
                 self._recording_state = self._cached_state_locked()
+                if self._watermarks is not None:
+                    oldest = min(self._feedback[arm][2] for arm in ("left", "right"))
+                    self._watermarks.update(self._sequences, oldest + self._feedback_timeout)
             self._condition.notify_all()
 
     def _on_image(self, camera, message):
@@ -278,7 +291,7 @@ class ACOneRobot:
                     self._image_errors.pop(camera, None)
                     self._condition.notify_all()
 
-    def _spin(self):
+    def _spin(self, cancel_event):
         try:
             while not self._stop.is_set() and self._context.ok():
                 self._executor.spin_once(timeout_sec=0.1)
@@ -288,6 +301,12 @@ class ACOneRobot:
             if not self._stop.is_set():
                 with self._condition:
                     self._fatal_error = f"ROS executor failed: {error}"
+                    if self._role != "both":
+                        if cancel_event is not None:
+                            cancel_event.set()
+                        self._stop.set()
+                        if self._role == "query":
+                            self._watermarks.update(self._sequences, 0.)
                     self._condition.notify_all()
 
     def _check_ready(self):
@@ -419,10 +438,17 @@ class ACOneRobot:
     def execute(self, action, mode="qpos"):
         return self.execute_arms(arm_targets(validate_qpos(action), mode))
 
+    def _require_subscribers(self, sides):
+        for side in sides:
+            if self._publishers[side].get_subscription_count() < 1:
+                raise RuntimeError(f"{side} command topic has no subscriber")
+
     def execute_arms(self, targets):
         targets = validate_arm_targets(targets)
         with self._resources_lock:
             self._check_ready()
+            if self._role == "command":
+                self._require_subscribers(targets)
             sent = []
             for side, target in targets.items():
                 # Distinct message objects avoid mutation after left publish.
@@ -439,13 +465,14 @@ class ACOneRobot:
                     raise RuntimeError(f"publish failed for {side}; already published arms={sent}: {exc}") from exc
                 self._observe_command(side, target)
 
-    def close(self):
+    def close(self, *, deadline=None):
         # Set cancellation before waiting on resource locks so connect's wait
         # can terminate immediately, including another thread's failed connect.
         self._stop.set()
         self.closed = True
         self._connected = False
-        deadline = time.monotonic() + self._close_timeout
+        local_deadline = time.monotonic() + self._close_timeout
+        deadline = local_deadline if deadline is None else min(deadline, local_deadline)
         with self._condition:
             self._condition.notify_all()
         if not self._close_lock.acquire(timeout=max(0, deadline - time.monotonic())):
@@ -487,8 +514,14 @@ class ACOneRobot:
             if failures:
                 raise RuntimeError("robot close exceeded bounded deadline: " + "; ".join(failures))
             self._cleanup_done = True
+            if self._role != "both" and self._fatal_error:
+                raise RuntimeError(self._fatal_error)
         finally:
             self._close_lock.release()
+
+
+def create_split_connector(config, *, role, watermarks):
+    return ACOneRobot(config, role=role, watermarks=watermarks)
 
 
 def create_connector(config):

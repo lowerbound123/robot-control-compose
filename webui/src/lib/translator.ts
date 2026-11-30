@@ -6,7 +6,7 @@ import { parseDsml } from './dsml'
 export type { TranslationProgress } from './ai-stream'
 
 export type Effort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
-export type ApiConfig = { llm: boolean; enabled: boolean; model: string; timeout_s: number; effort?: Effort | null }
+export type ApiConfig = { live?: boolean; llm: boolean; enabled: boolean; model: string; timeout_s: number; effort?: Effort | null }
 type Fetcher = (url: string, init: RequestInit) => Promise<Response>
 
 export async function requestDecision(config: ApiConfig, prompt: AgentPromptInput,
@@ -59,7 +59,8 @@ export async function requestDecision(config: ApiConfig, prompt: AgentPromptInpu
 export function readConfig(value: unknown): ApiConfig {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('config.json 必须是 JSON 对象。')
   const config = value as Record<string, unknown>
-  if (Object.keys(config).some(key => !['llm', 'enabled', 'model', 'timeout_s', 'effort'].includes(key))
+  if (Object.keys(config).some(key => !['llm', 'enabled', 'model', 'timeout_s', 'effort', 'live'].includes(key))
+    || (config.live !== undefined && typeof config.live !== 'boolean')
     || (config.effort != null && (typeof config.effort !== 'string' || !['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(config.effort)))
     || (config.llm !== undefined && typeof config.llm !== 'boolean')
     || typeof config.enabled !== 'boolean' || typeof config.model !== 'string'

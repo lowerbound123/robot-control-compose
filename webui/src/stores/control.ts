@@ -4,6 +4,7 @@ import { McpGateway } from '@/lib/mcp'
 import { PlanExecutor, type Payload, type RcStatus } from '@/lib/commands'
 import { readConfig, type ApiConfig } from '@/lib/translator'
 import { useCommandPresentation } from '@/lib/command-presentation'
+import { liveTools, type LiveTool } from '@/lib/live-tools'
 import { runAgent } from '@/lib/agent'
 import { SessionLog, type AuditSink } from '@/lib/session-log'
 import { downloadBlob, fileTime } from '@/lib/download'
@@ -245,6 +246,30 @@ export const useControlStore = defineStore('control', () => {
       }
     }
   }
+  function createLiveTools(): LiveTool {
+    const run = liveTools(gateway, executor, emit)
+    return async (name, args, signal) => {
+      if (busy.value || (name !== 'robot_status' && (unresolved.value || uncertain.value))) throw Error('已有操作正在执行或等待回执。')
+      busy.value = true
+      failed.value = false
+      details.value = []
+      const request = new AbortController()
+      translation = request
+      try {
+        const result = await run(name, args, AbortSignal.any([request.signal, signal]))
+        message.value = name === 'change_task' ? `已修改 ${result.instance_id} 的任务 · ${result.task_english}` : '已查询机器人状态'
+        return result
+      } catch (error) {
+        message.value = error instanceof Error ? error.message : '语音工具执行失败。'
+        failed.value = true
+        throw error
+      } finally {
+        translation = null
+        busy.value = false
+        persist()
+      }
+    }
+  }
   async function runDirect(action: 'reset' | 'pause' | 'resume') {
     if (action === 'reset' ? !canReset.value : !canTogglePause.value) return
     const label = { reset: '复位', pause: '暂停', resume: '恢复' }[action]
@@ -337,7 +362,7 @@ export const useControlStore = defineStore('control', () => {
     try { downloadBlob(new Blob([JSON.stringify(sessionLog.snapshot(), null, 2)], { type: 'application/json' }), `robot-control-ai-${fileTime()}.json`) }
     catch { logError.value = 'AI 日志导出失败，请重试；原记录仍然保留。' }
   }
-  return { connected, status, cameras, configError, connectionError, apiReady, directMode, inputReady, busy, translating, message, failed,
+  return { liveReady: computed(() => config.value?.live === true), createLiveTools, connected, status, cameras, configError, connectionError, apiReady, directMode, inputReady, busy, translating, message, failed,
     details, unresolved, uncertain, visible, canReset, canTogglePause, policyRunning, phase, history, showRecovery,
     logCount, logError, transcriptCollapsed, exportLog,
     start, stop, submit, reset, togglePause, cancel, reconcile, acknowledgeUnknown }

@@ -22,6 +22,7 @@ MODULES = {
     'openwam_maas_acone': 'rc_openwam_maas_acone',
     'openwam_maas_lift2': 'rc_openwam_maas_lift2',
     'internvla_maas': 'rc_internvla_maas',
+    'a2_maas': 'rc_a2_maas',
     'llm_direction': 'rc_llm_direction',
     'llm_failure': 'rc_llm_failure',
 }

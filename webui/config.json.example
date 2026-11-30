@@ -1,5 +1,6 @@
 {
   "llm": true,
+  "live": false,
   "endpoint": "",
   "model": "",
   "api_key": "",

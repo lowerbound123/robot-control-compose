@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 
 const cleanup: (() => Promise<void> | void)[] = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close() })
@@ -143,4 +143,33 @@ it('cancels upstream when a streaming browser disconnects', async () => {
   await reader.read()
   await reader.cancel()
   await close
+})
+
+it('creates Live sessions using only the supplied SDP and a dedicated server key', async () => {
+  const localFetch = globalThis.fetch
+  const key = 'live-test-only'
+  vi.stubEnv('OPENAI_API_KEY', key)
+  const upstream = vi.fn(async (url, options) => {
+    expect(url).toBe('https://api.openai.com/v1/live/sessions')
+    expect(options.headers.Authorization).toBe('Bearer ' + key)
+    const { session, transport } = JSON.parse(options.body.toString())
+    expect(session.model).toBe('gpt-live-1.1')
+    expect(session.instructions).toContain('实际执行只提交英文任务文本')
+    expect(session.delegation.responses.instructions).toContain('实际执行只提交英文任务文本')
+    expect(transport).toEqual({ type: 'webrtc', sdp: 'v=0\r\nlocal' })
+    return Response.json({ session: { id: 'offline' }, transport: { type: 'webrtc', sdp: 'answer' } }, { status: 201 })
+  })
+  vi.stubGlobal('fetch', upstream)
+  try {
+    const origin = await proxy('https://unrelated.example', { live: true, llm: false })
+    const request = (body: unknown, requestOrigin = origin) => localFetch(origin + '/ai/live/session', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Origin: requestOrigin }, body: JSON.stringify(body),
+    })
+    expect((await request({ sdp: 'v=0\r\nlocal', session: {} })).status).toBe(400)
+    expect((await request({ sdp: 'v=0\r\nlocal' }, 'https://unrelated.example')).status).toBe(403)
+    const response = await request({ sdp: 'v=0\r\nlocal' })
+    expect(response.status).toBe(201)
+    expect(await response.json()).toMatchObject({ session: { id: 'offline' } })
+    expect(upstream).toHaveBeenCalledTimes(1)
+  } finally { vi.unstubAllGlobals(); vi.unstubAllEnvs() }
 })

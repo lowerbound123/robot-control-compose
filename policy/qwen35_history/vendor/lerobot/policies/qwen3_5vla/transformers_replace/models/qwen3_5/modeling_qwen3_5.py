@@ -534,6 +534,9 @@ class Qwen3_5GatedDeltaNet(nn.Module):
 
         mixed_qkv = self.in_proj_qkv(hidden_states)
         mixed_qkv = mixed_qkv.transpose(1, 2)
+        snapshot = getattr(cache_params, "a2_prefix_snapshot", None)
+        if snapshot is not None:
+            snapshot.convolution(self, mixed_qkv)
 
         z = self.in_proj_z(hidden_states)
         z = z.reshape(batch_size, seq_len, -1, self.head_v_dim)
@@ -613,8 +616,13 @@ class Qwen3_5GatedDeltaNet(nn.Module):
             )
 
         # Update cache
+        if snapshot is not None:
+            snapshot.recurrence(self, query, key, value, g, beta)
         if cache_params is not None:
-            cache_params.recurrent_states[self.layer_idx] = last_recurrent_state
+            if getattr(cache_params, "a2_static_decode", False):
+                cache_params.recurrent_states[self.layer_idx].copy_(last_recurrent_state)
+            else:
+                cache_params.recurrent_states[self.layer_idx] = last_recurrent_state
 
         # reshape input data into 2D tensor
         core_attn_out = core_attn_out.reshape(-1, self.head_v_dim)
@@ -1399,15 +1407,21 @@ class Qwen3_5TextModel(Qwen3_5PreTrainedModel):
         else:
             text_position_ids = position_ids[0]
 
-        causal_mask = create_causal_mask(
-            config=self.config,
-            inputs_embeds=inputs_embeds,
-            attention_mask=attention_mask,
-            cache_position=cache_position,
-            past_key_values=past_key_values,
-            position_ids=text_position_ids,
-        )
-        linear_attn_mask = self._update_linear_attn_mask(attention_mask, cache_position)
+        if kwargs.pop("a2_unpadded_decode", False):
+            # One real query. Dynamic keys are all visible; static keys carry
+            # an explicit capacity mask. Neither case needs a device scalar check.
+            causal_mask = attention_mask
+            linear_attn_mask = None
+        else:
+            causal_mask = create_causal_mask(
+                config=self.config,
+                inputs_embeds=inputs_embeds,
+                attention_mask=attention_mask,
+                cache_position=cache_position,
+                past_key_values=past_key_values,
+                position_ids=text_position_ids,
+            )
+            linear_attn_mask = self._update_linear_attn_mask(attention_mask, cache_position)
 
         hidden_states = inputs_embeds
         position_embeddings = self.rotary_emb(hidden_states, position_ids)

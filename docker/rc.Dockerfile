@@ -17,6 +17,14 @@ RUN python3 -m pip install --no-cache-dir -r /tmp/rc.lock && python3 -m pip chec
     python3 -c 'import sys, _posixshmem, numpy, mcp.server, textual; from scipy.spatial.transform import Rotation; from PIL import Image; assert not sys._is_gil_enabled()'
 
 FROM dependencies AS runtime
+# Textual 8.2.8 caches [self] for full-width splits, creating a reference cycle.
+COPY docker/textual-8.2.8-strip-divide.patch /tmp/textual-strip.patch
+RUN python3 -c 'from importlib.metadata import version; assert version("textual") == "8.2.8", "review Strip.divide patch for the new Textual version"' && \
+    strip_file="$(python3 -c 'import textual.strip; print(textual.strip.__file__)')" && \
+    echo "b58d946c8b0cbabc879bb2f4d3c6d191a6f7667fe6d04338e9f6e4345379525f  $strip_file" | sha256sum -c - && \
+    patch --batch --forward --fuzz=0 "$strip_file" /tmp/textual-strip.patch && \
+    echo "1492eb0df7eaa97b21a276ca73b9cfdbb93678fcf1fa605393818ffb90327f35  $strip_file" | sha256sum -c -
+
 ENV PYTHONPYCACHEPREFIX=/tmp/rc-pycache
 WORKDIR /workspace
 ENTRYPOINT ["/bin/bash", "/workspace/docker/rc-entrypoint.sh"]

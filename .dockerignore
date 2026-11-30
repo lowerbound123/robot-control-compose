@@ -1,9 +1,10 @@
-# Build contexts contain dependencies and explicitly selected ROS message packages only.
+# Build contexts contain dependency inputs, the pinned Textual patch and selected ROS message packages.
 **
 !requirements/
 !requirements/*.lock
 !docker/
 !docker/*.Dockerfile
+!docker/textual-8.2.8-strip-divide.patch
 !policy/
 !policy/*/
 !policy/*/Dockerfile

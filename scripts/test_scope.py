@@ -11,7 +11,7 @@ HISTORY = {"qwen35_history", "qwen35_history_lift2"}
 A2 = {"a2_optimized", "a2_optimized_lift2"}
 LLM = {"llm_direction", "llm_failure"}
 OPENWAM = {"openwam_maas_acone", "openwam_maas_lift2"}
-POLICIES = A2 | {"example", "hold", "pi05", "pi05_lift2", "internvla_maas"} | QWEN | HISTORY | LLM | OPENWAM
+POLICIES = A2 | {"example", "hold", "pi05", "pi05_lift2", "internvla_maas", "a2_maas"} | QWEN | HISTORY | LLM | OPENWAM
 
 
 def suite(policies, interface):
@@ -51,6 +51,8 @@ def suite(policies, interface):
         add("test_openwam_maas*.py")
     if "internvla_maas" in policies:
         add("test_internvla_maas_*.py")
+    if "a2_maas" in policies:
+        add("test_a2_maas_*.py")
     if QWEN <= policies:
         add("test_qwen35_*.py")
     elif policies & QWEN:
