@@ -7,6 +7,7 @@ import time
 import torch
 
 from rc_qwen35_history.backend import HistoryBackend
+from rc_qwen35_history.configuration import LANGUAGE_FIELDS
 from rc_qwen35_history.prefix import encode_vision, prompt_layout, semantic_prompt, vision_constants
 
 from .decode import (
@@ -49,9 +50,7 @@ class OptimizedBackend(HistoryBackend):
 
     def __init__(self, config, **kwargs):
         super().__init__(config, **kwargs)
-        self.language_ids = ()
-        self.subtask = ''
-        self._cold_observation = self._refresh = None
+        self._clear_language()
         self._vision_layouts = {}
         self.decode_runtime = DecodeRuntime()
         self.prefix_share_ready = False
@@ -365,25 +364,31 @@ class OptimizedBackend(HistoryBackend):
             prefill_ms, decode_ms = sum(prefill), sum(decode)
         post_started = time.perf_counter()
         fields = parse_language_segment(model.decode_subtasks([torch.tensor(tokens)])[0])
+        language = {name.lower(): fields.get(name, '')[:512] if name in self.generate_language else ''
+                    for name in LANGUAGE_FIELDS}
         self.language_ids = tuple(tokens)
-        self.subtask = fields.get('Subtask', '')[:512] if 'Subtask' in self.generate_language else ''
+        self.subtask = language['subtask']
         finished = time.perf_counter()
-        self._monitor_update(subtask=self.subtask, subtask_ms=(finished - submitted) * 1000,
+        self._monitor_update(**language, subtask_ms=(finished - submitted) * 1000,
                              subtask_queue_ms=(started - submitted) * 1000, subtask_prepare_ms=prepare_ms,
                              subtask_prefill_ms=prefill_ms, subtask_decode_ms=decode_ms,
                              subtask_post_ms=(finished - post_started) * 1000,
                              subtask_prefix_shared=int(shared), subtask_decode_batches=len(decode),
                              subtask_decode_graph_replays=graph_steps, subtask_decode_graph_error=fallback)
 
-    def reset_context(self):
+    def _clear_language(self):
         self.language_ids = ()
         self.subtask = ''
         self._cold_observation = self._refresh = None
+        self._monitor_update(memory='', scene='', subtask='')
+
+    def reset_context(self):
+        self._clear_language()
         super().reset_context()
         self._monitor_update(**EMPTY_SUBTASK_TIMINGS)
 
     def close(self):
         self.decode_runtime.idle.clear()
         self._vision_layouts.clear()
-        self._cold_observation = self._refresh = None
+        self._clear_language()
         super().close()

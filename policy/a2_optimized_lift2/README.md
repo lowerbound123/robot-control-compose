@@ -24,4 +24,4 @@ monitor a2_optimized_lift2
 resume
 ```
 
-该来源独立配置、保存和运行，与 ACOne A2 共用只读模型源码和依赖镜像。两者使用相同的单次 checkpoint 加载、FLA、去噪 CUDA Graph、等长视觉注意力合批、历史帧批量转换和 eager 前缀缓存。异步融合支持 `close` 或 `tail`，RC 在回包安装时从首个可替换目标重新匹配。动作与语言刷新分段计时见 [A2 Monitor](../a2_optimized/README.md#monitor)。
+该来源独立配置、保存和运行，与 ACOne A2 共用只读模型源码和依赖镜像。两者使用相同的单次 checkpoint 加载、FLA、去噪 CUDA Graph、等长视觉注意力合批、历史帧批量转换和 eager 前缀缓存。异步融合支持 `close` 或 `tail`，RC 在回包安装时从首个可替换目标重新匹配。Monitor 显示最近一次成功刷新的 `memory`、`scene` 和 `subtask`，以及动作与语言刷新的分段耗时，见 [A2 Monitor](../a2_optimized/README.md#monitor)。
