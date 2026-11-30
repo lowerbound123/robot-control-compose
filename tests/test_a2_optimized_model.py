@@ -12,7 +12,8 @@ from test_qwen35_history_language_backend import tiny_language_model
 
 @pytest.mark.usefixtures('isolated_vendor')
 @pytest.mark.parametrize('has_history', [False, True])
-def test_refresh_reuses_visual_features_and_actions_receive_exact_cached_tokens(has_history):
+@pytest.mark.parametrize('fields', [('Memory', 'Scene', 'Subtask'), ('Subtask',)])
+def test_refresh_reuses_visual_features_and_actions_receive_exact_cached_tokens(has_history, fields):
     torch = pytest.importorskip('torch')
     entrypoint()
     module = importlib.import_module('lerobot.policies.qwen3_5_context_video_ki.modeling_qwen3_5_context_video_ki')
@@ -34,8 +35,9 @@ def test_refresh_reuses_visual_features_and_actions_receive_exact_cached_tokens(
         rows.append(ids[0].tolist())
         return torch.arange(ids.shape[1]).reshape(1, 1, -1).expand(4, 1, -1), torch.zeros(1, 1, dtype=torch.long)
     model._build_position_ids = positions
-    model.__dict__['_tokenizer'] = SimpleNamespace(batch_decode=lambda *args, **kwargs: ['Subtask: pull cable'])
-    backend = backend_cls({'model': {'checkpoint': '/unused'}, 'inference': {'generate_language': ['Subtask']}})
+    decoded = ['Memory: found cable\nScene: cable on table\nSubtask: pull cable']
+    model.__dict__['_tokenizer'] = SimpleNamespace(batch_decode=lambda *args, **kwargs: decoded)
+    backend = backend_cls({'model': {'checkpoint': '/unused'}, 'inference': {'generate_language': fields}})
     backend.model, backend.device = model, torch.device('cpu')
     backend._encode_view = encode_view
     backend.prepare_sample = lambda *args: {}
@@ -60,25 +62,40 @@ def test_refresh_reuses_visual_features_and_actions_receive_exact_cached_tokens(
     backend.eager_prefix(backend.build_input(None, {}, 'task', ()))
     action_prefix = calls[-1]['inputs_embeds'].clone()
     assert encoded == encoders and not backend.language_ids and headers == [()]
+    initial = backend.monitor()
+    assert initial['memory'] == initial['scene'] == initial['subtask'] == ''
     list(backend.refresh_language())
     assert backend.language_ids == (9, 100, 101)
-    assert backend.monitor()['subtask'] == 'pull cable'
     cold = backend.monitor()
+    assert cold['subtask'] == 'pull cable'
+    assert cold['memory'] == ('found cable' if 'Memory' in fields else '')
+    assert cold['scene'] == ('cable on table' if 'Scene' in fields else '')
     assert cold['subtask_prepare_ms'] > 0
     assert cold['subtask_prefill_ms'] > 0 and cold['subtask_decode_ms'] > 0
     assert cold['subtask_ms'] >= sum(cold[key] for key in (
         'subtask_queue_ms', 'subtask_prepare_ms', 'subtask_prefill_ms', 'subtask_decode_ms', 'subtask_post_ms'))
-    assert encoded == encoders and headers == [(), ('Subtask',)]
+    assert encoded == encoders and headers == [(), fields]
     torch.testing.assert_close(action_prefix[:, 1:], calls[1]['inputs_embeds'][:, 1:action_prefix.shape[1]])
     # Warm refresh uses the same processor result for both prompts and the cached closed segment for the action.
     backend.eager_prefix(backend.build_input(None, {}, 'task', ()))
     assert rows[-1][-5:] == [tokens.subtask_start, 9, 100, 101, tokens.subtask_end]
-    list(backend.refresh_language())
-    assert encoded == encoders * 2 and headers == [(), ('Subtask',), ('Subtask',)]
-    assert backend.monitor()['subtask_prepare_ms'] == 0
+    decoded[0] = 'Scene: cable in gripper\nSubtask: lift cable'
+    refresh = backend.refresh_language()
+    next(refresh)
+    pending = backend.monitor()
+    for key in ('memory', 'scene', 'subtask'):
+        assert pending[key] == cold[key]
+    list(refresh)
+    warm = backend.monitor()
+    assert warm['memory'] == ''  # The new segment omitted Memory.
+    assert warm['scene'] == ('cable in gripper' if 'Scene' in fields else '')
+    assert warm['subtask'] == 'lift cable'
+    assert encoded == encoders * 2 and headers == [(), fields, fields]
+    assert warm['subtask_prepare_ms'] == 0
     backend.reset_context()
-    assert backend.language_ids == () and backend.monitor()['subtask'] == ''
-    assert backend.monitor()['subtask_ms'] == 0
+    reset = backend.monitor()
+    assert backend.language_ids == () and reset['subtask_ms'] == 0
+    assert reset['memory'] == reset['scene'] == reset['subtask'] == ''
 
 
 @pytest.mark.usefixtures('isolated_vendor')

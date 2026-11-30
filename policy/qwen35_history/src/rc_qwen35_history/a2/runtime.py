@@ -33,6 +33,8 @@ class OptimizedPolicy(HistoryPolicy):
         snapshot = super().monitor()
         return {
             'subtask': snapshot['subtask'],
+            'memory': snapshot.get('memory', ''),
+            'scene': snapshot.get('scene', ''),
             **{label: snapshot.get(source, 0.) for label, source in ACTION_TIMINGS.items()},
             **{key: value for key, value in snapshot.items() if key.startswith('subtask_')},
             **snapshot,

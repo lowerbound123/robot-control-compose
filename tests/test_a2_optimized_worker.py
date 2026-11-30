@@ -98,6 +98,11 @@ def test_fourth_result_crosses_worker_socket_before_language_finishes(tmp_path, 
         journal = directory / 'events.jsonl'
         wait(lambda: 'language_start' in journal.read_text())
         assert 'language_end' not in journal.read_text()
+        assert worker.submit_monitor(1)
+        monitor = wait(worker.poll_monitor)
+        assert monitor['type'] == 'monitor_result', monitor
+        values = monitor['result']
+        assert values['memory'] == values['scene'] == values['subtask'] == ''
         (directory / 'continue').touch()
         wait(lambda: 'language_end' in journal.read_text())
     finally:

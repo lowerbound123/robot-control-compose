@@ -61,7 +61,9 @@ policy a2_optimized config save
 
 ## Monitor
 
-`subtask` 显示最近完成的 Subtask。`language_refresh_pending` 含运行中和排队的刷新，`language_refresh_completed` 与 `language_refresh_error` 分别记录成功次数和最近错误。
+在 TUI 输入 `monitor a2_optimized` 可查看最近一次成功刷新的 `memory`（记忆）、`scene`（场景）和 `subtask`（子任务）。三项一起更新，每项最多显示 512 个字符。首次刷新完成前、重置后，以及本轮未启用或未生成的字段均显示为空。刷新进行中或失败时保留上次成功结果。
+
+`language_refresh_pending` 含运行中和排队的刷新，`language_refresh_completed` 与 `language_refresh_error` 分别记录成功次数和最近错误。
 
 | 字段 | 最近一次成功记录，单位 ms |
 | --- | --- |
