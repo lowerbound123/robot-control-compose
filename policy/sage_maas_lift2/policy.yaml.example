@@ -25,6 +25,12 @@ tui_commands:
     help: 清除旧任务计划并使用新的指令
     effect: update_config
     timeout_s: 5
+  switch-model:
+    handler: switch_model
+    args: [{name: config_path, type: path, help: 百工模型配置文件, root: ., kind: file, suffixes: [.json]}]
+    help: 校验配置并冷重载当前实例，完成后保持暂停
+    effect: reload_policy
+    timeout_s: 30
 config_hints:
   settings:
     params.model_config_path: {type: path, root: ., kind: file, suffixes: [.json], help: 百工路由及私有连接配置}

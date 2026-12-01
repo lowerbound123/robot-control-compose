@@ -12,6 +12,7 @@ import pytest
 
 from config_helpers import read_config
 from rc_policy_sdk.actions import ActionChunk
+from rc_policy_sdk.monitor import normalize_snapshot
 from rc_policy_sdk.transitions import TrajectoryAddTransition
 
 pytest.importorskip('websockets.sync.server')
@@ -104,6 +105,12 @@ def test_gateway_round_trip(tmp_path, source, embodiment, opened, split):
         try:
             state, images = observation(opened)
             out = entry.policy(ctx, state, [], images, config, runtime=tick())
+            snapshot = normalize_snapshot(entry.monitor(ctx))
+            assert snapshot['pipelined'] == 0
+            assert snapshot['request_count'] == snapshot['inference_count'] == snapshot['resize_samples'] == 1
+            assert snapshot['last_source_image_bytes'] == sum(frame.nbytes for frame in images.values())
+            assert snapshot['last_image_bytes'] == sum(h * w * 3 for h, w in ROLES.values())
+            assert snapshot['last_server_ms'] == '—' and snapshot['failed_requests'] == 0
             np.testing.assert_allclose(out, np.tile(state['qpos'], (6, 1)))
             hello, = remote.hellos
             assert hello['embodiment'] == embodiment and hello['dof'] == (12 if split else 14)
@@ -117,6 +124,10 @@ def test_gateway_round_trip(tmp_path, source, embodiment, opened, split):
             if split:
                 np.testing.assert_allclose(obs['state']['gripper'], [.5, 1])
                 np.testing.assert_equal(obs['state']['joint_pos'], np.delete(state['qpos'], [6, 13]))
+            entry.policy(ctx, state, out, images, config, runtime=tick())
+            entry.reset_context(ctx)
+            assert normalize_snapshot(entry.monitor(ctx))['request_count'] == 1
+            assert [req['type'] for req in remote.requests] == ['obs', 'reset']
         finally:
             entry.release(ctx)
 
@@ -241,7 +252,7 @@ def test_worker_defers_fusion_until_publication_and_releases_shared_images(tmp_p
     def delayed(req, reply):
         waiting.set()
         assert proceed.wait(5)
-        return reply
+        return dict(reply, server_ms=2.75)
 
     with gateway(respond=delayed) as remote:
         source = 'sage_maas_lift2'
@@ -256,8 +267,15 @@ def test_worker_defers_fusion_until_publication_and_releases_shared_images(tmp_p
         buffer.install(old)
         pool = ImagePool(cameras=tuple(frames))
         lease = None
+        def monitor():
+            assert worker.submit_monitor(1)
+            packet = wait(worker.poll_monitor, timeout=2)
+            assert packet['type'] == 'monitor_result', packet
+            return packet['result']
+
         try:
             worker.start()
+            assert monitor()['request_count'] == 0
             for name, frame in frames.items():
                 pool.publish(name, frame, 1.)
             lease = pool.acquire()
@@ -267,12 +285,21 @@ def test_worker_defers_fusion_until_publication_and_releases_shared_images(tmp_p
                                action_chunk=buffer.remaining_payload(),
                                runtime={'control_epoch': 1, 'consumed_actions': 0, 'defer_action_transition': True}))
             assert waiting.wait(4)
+            pending = monitor()
+            assert pending['pending'] == pending['request_count'] == pending['pipelined'] == 1
+            assert pending['pending_age_ms'] > 0 and pending['pending_remaining_ms'] > 0
+            assert pending['last_request_bytes'] > pending['last_image_bytes'] > 0
+            assert pending['inference_count'] == 0 and pending['last_latency_ms'] == '—'
             buffer.confirm(buffer.reserve())
             reserved = buffer.reserve()
             buffer.pin_current()
             proceed.set()
             reply = wait(worker.poll, timeout=6)
             assert reply['type'] == 'result' and reply['images_released'], reply
+            done = monitor()
+            assert done['pending'] == done['pending_age_ms'] == done['pending_remaining_ms'] == 0
+            assert done['last_server_ms'] == 2.75 and done['last_latency_ms'] > 0
+            assert done['last_response_bytes'] > 0 and done['inference_count'] == done['request_count'] == 1
             lease.release()
             lease = None
             value = normalize_result(reply, 'qpos')
@@ -371,6 +398,9 @@ def test_timed_out_prediction_never_installs_or_retries(tmp_path):
             state, images = observation(-3.4)
             with pytest.raises(RuntimeError, match='timeout'):
                 entry.policy(ctx, state, [], images, config, runtime=tick())
+            snapshot = normalize_snapshot(entry.monitor(ctx))
+            assert snapshot['request_count'] == snapshot['failed_requests'] == 1
+            assert snapshot['pending'] == snapshot['pending_age_ms'] == snapshot['inference_count'] == 0
             delayed.set()
             with pytest.raises(RuntimeError):
                 entry.reset_context(ctx)
@@ -378,3 +408,74 @@ def test_timed_out_prediction_never_installs_or_retries(tmp_path):
         finally:
             delayed.set()
             entry.release(ctx)
+
+
+@pytest.mark.parametrize('source,embodiment', [(name, robot) for name, robot, _ in MACHINES])
+def test_switch_model_returns_only_validated_profile_path(tmp_path, source, embodiment):
+    root = tmp_path / source
+    root.mkdir()
+    entry, config = entry_config(root, source, 'https://example.invalid')
+    ctx = SimpleNamespace(root=root, config=config, embodiment=embodiment)
+    candidate = Path(config['params']['model_config_path'])
+    handler = getattr(entry, config['tui_commands']['switch-model']['handler'])
+    assert handler(ctx, candidate.name) == {'params.model_config_path': candidate.name}
+    external = candidate.rename(tmp_path / 'alternate.json')
+    assert handler(ctx, str(external)) == {'params.model_config_path': str(external)}
+    with pytest.raises(ValueError):
+        handler(ctx, candidate.name)
+    assert config['params']['model_config_path'] == str(candidate)
+
+
+@pytest.mark.skipif(sys.version_info < (3, 14), reason='RC controller requires Python 3.14')
+@pytest.mark.parametrize('source,embodiment', [(name, robot) for name, robot, _ in MACHINES])
+def test_switch_model_validates_then_cold_reloads_and_saves_path(tmp_path, monkeypatch, source, embodiment):
+    from shutil import copyfile
+    from connector_helpers import MockRobot
+    from host_helpers import LocalPolicyProcess
+    from internvla_maas_helpers import wait
+    from robot_control.controller import RobotController
+
+    with gateway() as old_gateway, gateway(hello_patch={'model': 'second-route'}) as new_gateway:
+        _, config = entry_config(tmp_path, source, old_gateway.url)
+        assert config['tui_commands']['switch-model']['effect'] == 'reload_policy'
+        directory = tmp_path / 'policy' / source
+        directory.mkdir(parents=True)
+        for name in ('main.py', 'compose.yaml'):
+            copyfile(ROOT / 'policy' / source / name, directory / name)
+        profile = json.loads(Path(config['params']['model_config_path']).read_text())
+        config['params']['model_config_path'] = 'model.json'
+        (directory / 'policy.yaml').write_text(json.dumps(config))
+        (directory / 'model.json').write_text(json.dumps(profile))
+        (directory / 'invalid.json').write_text('{}')
+        other = 'profiles/second model.json'
+        (directory / 'profiles').mkdir()
+        (directory / other).write_text(json.dumps(dict(profile, model='second-route', gateway=new_gateway.url)))
+
+        rc = read_config(ROOT / 'configs/rc.mock.yaml.example')
+        rc.update(startup_policy=source, policy_directory=str(directory.parent),
+                  outputs_directory=str(tmp_path / 'outputs'))
+        rc_path = tmp_path / 'rc.yaml'
+        rc_path.write_text(json.dumps(rc))
+        monkeypatch.chdir(tmp_path)
+        controller = RobotController(rc_path, robot=MockRobot(), process_factory=LocalPolicyProcess)
+        def command(args):
+            return controller.wait_operation(controller.submit(f'policy {source} {args}'), 15)
+
+        controller.start()
+        try:
+            wait(lambda: controller.status()['state'] == 'paused' and controller._worker is not None)
+            old_worker = controller._worker
+            assert command('switch-model invalid.json')['status'] == 'failed'
+            assert controller._worker is old_worker and not new_gateway.hellos
+            result = command(f'switch-model "{other}"')
+            assert result['status'] == 'succeeded', result
+            assert old_worker.cleanup_confirmed and controller._worker is not old_worker
+            assert controller.status()['state'] == 'paused'
+            assert new_gateway.hellos[0]['embodiment'] == embodiment
+            assert '/v1/robot/second-route/act?' in new_gateway.paths[0]
+            assert not old_gateway.requests and not new_gateway.requests
+            assert command('config save')['status'] == 'succeeded'
+            assert read_config(directory / 'policy.yaml')['params']['model_config_path'] == other
+        finally:
+            controller.submit('exit')
+            assert controller.done.wait(15)

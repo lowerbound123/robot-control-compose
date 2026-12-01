@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from rc_sage_maas.configuration import configure, validate_config
+from rc_sage_maas.configuration import configure, switch_model, validate_config
 from rc_sage_maas.entry import SagePolicy, monitor, resume_context, switch_task
 
 

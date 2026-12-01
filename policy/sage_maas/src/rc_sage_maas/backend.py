@@ -4,6 +4,7 @@ import uuid
 
 from rc_internvla_maas.backend import MaasBackend, MaasError
 from rc_internvla_maas.codec import pack
+from rc_internvla_maas.images import resize_rgb
 
 from .contract import Contract
 
@@ -29,11 +30,15 @@ class SageBackend(MaasBackend):
         # Encode within the policy callback. The network task only owns bytes.
         with self._timings.measure('prepare'):
             state, frames = self.contract.observation(qpos, images)
+            source_bytes = sum(frame.nbytes for frame in frames.values())
+            with self._timings.measure('resize'):
+                frames = {role: resize_rgb(frame, self.contract.sizes[role]) for role, frame in frames.items()}
         with self._timings.measure('pack'):
             payload = pack(dict(type='obs', seq=seq, t=observed_at, episode_id=self._episode,
                                 instruction=instruction, images=frames, state=state))
         self._seq += 1
-        self._timings.set_values(last_request_bytes=len(payload), last_image_bytes=sum(f.nbytes for f in frames.values()))
+        self._timings.set_values(last_source_image_bytes=source_bytes, last_request_bytes=len(payload),
+                                 last_image_bytes=sum(frame.nbytes for frame in frames.values()))
 
         async def exchange():
             self._metrics.start()
