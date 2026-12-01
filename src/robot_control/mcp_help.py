@@ -180,7 +180,7 @@ EXTRA = {
     'cancel_tui_command': '只取消指定批次未开始的行；已经开始的行按原生命周期结束。重复取消幂等，查询 get_operation 等待父回执进入终态。',
     'move_eef': 'targets.left/right 使用绝对末端六维值，米与弧度；可选原始夹爪值与速度档。两侧同一步并行。需先 take，clear_queue 只清未开始步骤，等待超时不取消动作。',
     'move_joints': 'targets.left/right 使用六个绝对关节角，单位弧度；可选原始夹爪值与速度档。两侧同一步并行。需先 take，clear_queue 只清未开始步骤，等待超时不取消动作。',
-    'switch_connector': '需要 take。切换连接后在原 policy 实例执行 reset_context，保留模型、MCP 控制权并暂停。跨机型更换策略由用户显式决定。连接失败使用 retry_connector，策略适配失败使用 retry_reload；均不自动重试。',
+    'switch_connector': '需要 take。切换连接后在原 policy 实例执行 reset_context，保留模型、MCP 控制权并暂停。跨机型更换策略由用户显式决定。运行中掉线按设备配置自动重连，次数耗尽或显式切换连接失败可使用 retry_connector，策略适配失败使用 retry_reload。',
     'retry_connector': '需要 take；先完成尚未确认的清理，再重试失败连接。完成后保留 MCP 控制权并暂停。',
     'command': '查询命令和录制无需 take，其他写入需要 take。help 返回可读文本与 help_document；普通 status/state/operation 保持结构化结果。本地面板、递归 mcp 命令不允许从 HTTP 调用。',
 }

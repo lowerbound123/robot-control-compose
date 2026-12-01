@@ -26,6 +26,10 @@ class ImagesPending(RuntimeError):
     """A demand arrived after idle; the RC sampler is obtaining a new snapshot."""
 
 
+class ConnectorUnavailable(RuntimeError):
+    """The active device cannot provide feedback, images or a publication."""
+
+
 class ConnectorRobot:
     asynchronous = True
 
@@ -95,6 +99,12 @@ class ConnectorRobot:
             value = config.get(key, 10 if key == 'connect_timeout_s' else 2)
             if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
                 raise ValueError(f'connector {key} must be finite and positive')
+        attempts = config.get('reconnect_attempts', 3)
+        if type(attempts) is not int or attempts < 0:
+            raise ValueError('connector reconnect_attempts must be a nonnegative integer')
+        interval = config.get('reconnect_interval_s', 1.)
+        if type(interval) not in (int, float) or not math.isfinite(interval) or interval <= 0:
+            raise ValueError('connector reconnect_interval_s must be finite and positive')
         for key in ('initial_qpos', 'initial_epos'):
             if key in config:
                 values = config[key]
@@ -215,18 +225,20 @@ class ConnectorRobot:
         while not self._stop.wait(min(.01, 1 / self.rc_config.get('frequency_hz', 30))):
             try: self._sample()
             except Exception as exc:
-                with self._lock: self._state_error = str(exc)
+                with self._lock: self._state_error = str(exc) or type(exc).__name__
                 self.wake()
                 return
 
     def read_state(self):
         with self._lock:
-            if self.closed or self._state_error: raise RuntimeError(self._state_error or 'robot is closed')
+            if self.closed or self._state_error: raise ConnectorUnavailable(self._state_error or 'robot is closed')
+            if self.client is not None and self.client.failure:
+                raise ConnectorUnavailable(self.client.failure)
             state = copy.deepcopy(self._state)
             elapsed = time.monotonic() - self._state_received
             ages = {arm: value + elapsed for arm, value in state.get('feedback_age_s', {}).items()}
             if elapsed > self.config.get('feedback_timeout_s', 2) or any(v > self.config.get('feedback_timeout_s', 2) for v in ages.values()):
-                raise RuntimeError('stale connector feedback')
+                raise ConnectorUnavailable('stale connector feedback')
             state['feedback_age_s'] = ages
             return state
 
@@ -246,17 +258,17 @@ class ConnectorRobot:
                 {name: frame['error'] for name, frame in frames.items() if not frame['valid']})
 
     def read_images(self):
-        if self.config is None or self.closed: raise RuntimeError('connector is not connected')
+        if self.config is None or self.closed: raise ConnectorUnavailable('connector is not connected')
         images, errors = self.image_snapshot()
         expected = set(self.config.get('camera_topics', {'head': '', 'left_wrist': '', 'right_wrist': ''}))
         if errors or expected - set(images):
             with self._lock:
-                if self._state_error: raise RuntimeError(self._state_error)
+                if self._state_error: raise ConnectorUnavailable(self._state_error)
                 if self._required_image_generation is None:
                     self._required_image_generation = self._images_generation + 1
                 if self._images_generation < self._required_image_generation:
                     raise ImagesPending('waiting for requested image snapshot')
-            raise RuntimeError(f'missing or stale camera images: {errors or expected-set(images)}')
+            raise ConnectorUnavailable(f'missing or stale camera images: {errors or expected-set(images)}')
         with self._lock: self._required_image_generation = None
         return images
 
@@ -291,10 +303,13 @@ class ConnectorRobot:
     def execute(self, action, mode='qpos'): return self.execute_arms(arm_targets(action, mode))
 
     def execute_arms(self, targets):
-        if self.closed or self._stop.is_set() or self.client is None: raise RuntimeError('connector is not connected')
+        if self.closed or self._stop.is_set() or self.client is None: raise ConnectorUnavailable('connector is not connected')
         perf = self.performance.trace('connector') if self.performance is not None else None
-        identity = (self.client.submit(targets, performance=perf.data) if perf is not None
-                    else self.client.submit(targets))
+        try:
+            identity = (self.client.submit(targets, performance=perf.data) if perf is not None
+                        else self.client.submit(targets))
+        except (OSError, RuntimeError) as exc:
+            raise ConnectorUnavailable(str(exc)) from exc
         self.last_submission = identity
         with self._result_lock: self._sent[identity] = copy.deepcopy(targets)
         return identity
@@ -355,6 +370,19 @@ class ConnectorRobot:
     def publication(self, identity):
         with self._result_lock: return self._receipts.get(identity)
 
+    def _has_pool_close_receipt(self):
+        journal = getattr(self.handle, 'connector_journal', None)
+        if self._temporary is not None:
+            journal = Path(self._temporary.name) / 'pool.json'
+        if not journal:
+            return False
+        try:
+            receipt = json.loads(Path(journal).with_suffix('.closed').read_text())
+        except (OSError, ValueError):
+            return False
+        return (isinstance(receipt, dict) and receipt.get('leases') == []
+                and all(receipt.get(key) == self.client.info[key] for key in ('instance_id', 'runtime_id', 'pool_id')))
+
     def close(self, *, deadline=None):
         if self.closed: return
         deadline = deadline if deadline is not None else time.monotonic() + 5
@@ -374,17 +402,13 @@ class ConnectorRobot:
                 self.client.close(timeout=max(.001, soft_deadline - time.monotonic()), on_results=self._record_results)
                 self._client_close_confirmed = True
             except Exception as exc:
-                self._client_close_error = str(exc)
-                failures.append(str(exc))
-                confirmed = False
+                self._client_close_error = str(exc) or type(exc).__name__
         if self.runtime is not None and self.handle is not None:
             try:
                 proof = self.runtime.stop_and_remove(self.handle, deadline)
                 if proof.forced:
                     self.cleanup_forced = True
                     failures.append('connector exited abnormally or required forced cleanup')
-                if not failures and self.client is not None:
-                    self.runtime.forget_pool(self.client.info['pool_id'])
             except Exception as exc:
                 failures.append(str(exc))
                 confirmed = False
@@ -430,7 +454,16 @@ class ConnectorRobot:
                 if group_alive():
                     confirmed = False
                     failures.append('connector process tree exit unconfirmed')
-        if self.client is not None: self.client.disconnect(timeout=max(0., deadline - time.monotonic()))
+        if self.client is not None:
+            self.client.disconnect(timeout=max(0., deadline - time.monotonic()))
+            if not self._client_close_confirmed:
+                owned = self.process is not None or (self.runtime is not None and self.handle is not None)
+                self._client_close_confirmed = owned and confirmed and self._has_pool_close_receipt()
+                if not self._client_close_confirmed:
+                    failures.append(self._client_close_error or 'connector reader release unconfirmed')
+                    confirmed = False
+            if confirmed and self.runtime is not None and self.handle is not None:
+                self.runtime.forget_pool(self.client.info['pool_id'])
         self.closed = confirmed
         if self.closed and self._temporary is not None: self._temporary.cleanup()
         if failures: raise RuntimeError('; '.join(failures))

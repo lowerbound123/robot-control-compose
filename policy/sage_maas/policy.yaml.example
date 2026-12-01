@@ -1,0 +1,44 @@
+schema_version: 3
+id: sage_maas
+help: 通过百工 A2 模型路由生成 arx_acone 双臂绝对关节目标
+execution:
+  mode: sync
+  call_every_actions: 1
+  control_mode: qpos
+params:
+  model_config_path: model.json
+  task: "Use both grippers to untangle the intertwined black and white cables and separate them from each other. Speed: slow"
+  replan_every_actions: null
+  pipelined: false
+  trunk_mode: tail
+  trunk_smoothing: true
+  max_smoothing_steps: -1
+  exponential_factor: 5.0
+  exponential_smoothing: 0.25
+  connect_timeout_s: 10
+  inference_timeout_s: 50
+hot_reloadable: [params.task]
+tui_commands:
+  switch-task:
+    handler: switch_task
+    args: [{name: task, type: str, help: 新的任务指令}]
+    help: 清除旧任务计划并使用新的指令
+    effect: update_config
+    timeout_s: 5
+config_hints:
+  settings:
+    params.model_config_path: {type: path, root: ., kind: file, suffixes: [.json], help: 百工路由及私有连接配置}
+    params.task: {type: str, help: 模型任务文本}
+    params.replan_every_actions: {type: json, help: 已消费的步数间隔；null 表示握手 horizon 的一半向上取整}
+    params.pipelined: {type: bool, help: 对新旧动作块使用 A2 轨迹融合}
+    params.trunk_mode: {type: enum, choices: [close, tail], help: 最近点或尾点对齐}
+    params.trunk_smoothing: {type: bool, help: 启用接点插值}
+    params.max_smoothing_steps: {type: int, help: 融合窗口上限，-1 表示不限}
+    params.exponential_factor: {type: float, help: 指数融合因子}
+    params.exponential_smoothing: {type: float, help: 指数平滑系数}
+    params.connect_timeout_s: {type: float, help: 建连及握手期限（秒）}
+    params.inference_timeout_s: {type: float, help: 单次观测与动作回包期限（秒）}
+    execution.mode: {type: enum, choices: [sync, async], help: RC 推理等待方式}
+    execution.call_every_actions: {type: int, help: 每消费 N 步调度一次 policy}
+    execution.control_mode: {type: enum, choices: [qpos], help: 输出绝对关节位置}
+    execution.tui_command_workers: {type: int, help: TUI 命令线程数}

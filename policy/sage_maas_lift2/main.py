@@ -1,0 +1,21 @@
+from pathlib import Path
+
+from rc_sage_maas.configuration import configure, validate_config
+from rc_sage_maas.entry import SagePolicy, monitor, resume_context, switch_task
+
+
+def initialize(config, *, runtime):
+    return SagePolicy(config, Path(__file__).resolve().parent, 'arx_lift2')
+
+
+def policy(context, state, action_chunk, images, config, *, runtime):
+    return context.step(state, action_chunk, images, runtime)
+
+
+def reset_context(context):
+    context.reset()
+
+
+def release(context):
+    if context is not None:
+        context.backend.close()

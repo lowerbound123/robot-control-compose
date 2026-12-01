@@ -1,0 +1,73 @@
+"""The standard maas-robot/1 session with the A2 observation/action contract."""
+from time import monotonic
+import uuid
+
+from rc_internvla_maas.backend import MaasBackend, MaasError
+from rc_internvla_maas.codec import pack
+
+from .contract import Contract
+
+
+class EpisodeStopped(Exception):
+    """A normal remote stop, reported to RC in the current inference callback."""
+
+
+class SageBackend(MaasBackend):
+    def _connection_query(self):
+        return {key: self.service[key] for key in ('robot_id', 'embodiment')}
+
+    def _robot_hello(self, hello):
+        self.contract = Contract(hello, self.service)
+        split = self.contract.layout == 'split'
+        return dict(type='robot_hello', **self._connection_query(), dof=12 if split else 14,
+                    images=list(self.contract.sizes), state=hello['requires']['state'],
+                    action_spaces=['joint_pos'], image_encodings=['raw'])
+
+    def infer(self, qpos, images, instruction, timeout):
+        observed_at = monotonic()
+        seq = self._seq
+        # Encode within the policy callback. The network task only owns bytes.
+        with self._timings.measure('prepare'):
+            state, frames = self.contract.observation(qpos, images)
+        with self._timings.measure('pack'):
+            payload = pack(dict(type='obs', seq=seq, t=observed_at, episode_id=self._episode,
+                                instruction=instruction, images=frames, state=state))
+        self._seq += 1
+        self._timings.set_values(last_request_bytes=len(payload), last_image_bytes=sum(f.nbytes for f in frames.values()))
+
+        async def exchange():
+            self._metrics.start()
+            with self._timings.measure('send'):
+                await self._ws.send(payload)
+            reply = await self._receive(timed=True, allow_stop=True)
+            if reply['type'] == 'stop':
+                reason = self._redact(reply.get('reason') or 'gateway stopped this episode')
+                await self._disconnect()
+                return EpisodeStopped(reason)
+            with self._timings.measure('validate'):
+                actions = self.contract.actions(reply, seq, observed_at)
+            if monotonic() - observed_at > timeout:
+                raise TimeoutError('A2 prediction exceeded the inference deadline')
+            return actions
+
+        remaining = timeout - (monotonic() - observed_at)
+        if remaining <= 0:
+            raise MaasError('A2 observation preparation exceeded the inference deadline')
+        result = self._call(exchange, remaining, prediction=True)
+        if isinstance(result, EpisodeStopped):
+            raise result
+        return result
+
+    def reset_episode(self):
+        if self._ws is None:
+            # The previous remote stop released the session.
+            self.reset_context()
+            return
+
+        async def reset():
+            await self._ws.send(pack(dict(type='reset', episode_id=self._episode)))
+            if (await self._receive())['type'] != 'ok':
+                raise MaasError('A2 reset was not acknowledged')
+            self._episode = uuid.uuid4().hex
+
+        self._call(reset, self.service['connect_timeout_s'])

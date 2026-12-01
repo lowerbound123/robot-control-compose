@@ -37,7 +37,7 @@ from .global_state_control import GlobalStateControl
 from .recording_control import RecordingControl
 from .connector_lifecycle import ConnectorLifecycle
 from .connector_control import ConnectorControl
-from .connector import ImagesPending
+from .connector import ConnectorUnavailable, ImagesPending
 from .scheduling import ControlSchedule, prepare_control_threads
 from rc_policy_sdk.commands import BUILTIN_COMMANDS
 from .help_content import builtin_help
@@ -834,9 +834,11 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
                         self.runtime.phase = 'BLOCKED_CLEANUP'
                     elif job['kind'] in ('reload_member', 'configure') and self._retry_candidate is not None:
                         self.runtime.phase = 'FAULT_MEMBER'
-                    elif job.get('prepared') or job['kind'] == 'switch' and self._worker is None:
+                    elif (job.get('prepared') and job['kind'] != 'connector_switch'
+                          or job['kind'] == 'switch' and self._worker is None):
                         self.runtime.phase = 'FAULT_EMPTY'
-                    self.runtime.error = str(exc)
+                    if job['kind'] != 'connector_switch' or isinstance(exc, (BlockedInfrastructure, BlockedCleanup)):
+                        self.runtime.error = str(exc)
             self._results.put(result)
             self._wake.set()
 
@@ -1316,7 +1318,10 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
                     # Context reset succeeded; a missing observation does not
                     # invalidate the loaded model. Stop hold publication until
                     # an explicit take/resume establishes a fresh anchor.
-                    self._pause(cancel_wait=False)
+                    if isinstance(exc, ConnectorUnavailable):
+                        self._connector_lost(exc)
+                    else:
+                        self._pause(cancel_wait=False)
                     self._publish_fault = True
                     self._return_requested = False
                     self._return_operation = None
@@ -1648,7 +1653,7 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
     def _tick(self):
         self._collect_observation()
         if (self._operation is not None and self._operation['kind'] == 'connector_switch'
-                and self._operation.get('prepared') and not self._operation.get('connector_committed')):
+                and self._operation.get('prepared')):
             return
         if (self._worker is not None and self._operation is None and not self._stop.is_set()
                 and not self._awaiting_member_retry()
@@ -1934,7 +1939,9 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
         elif command == "resume" and not args:
             if self.control_owner == "mcp":
                 raise PermissionError("MCP 持有控制权；请先使用 mcp return")
-            if not self._connected or self._retry_candidate is not None or self._worker is None or not getattr(self._worker, "runnable", self._worker.alive):
+            if not self._connected:
+                raise RuntimeError('connector 尚未连接；查看 connector status，离线时可执行 connector retry')
+            if self._retry_candidate is not None or self._worker is None or not getattr(self._worker, "runnable", self._worker.alive):
                 if self._retry_candidate:
                     raise ValueError(f"请先执行 policy {self._retry_candidate.member.instance_id} retry")
                 raise ValueError("没有可运行的 policy，请 switch")
@@ -2043,6 +2050,7 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
                     if perf: perf.mark('rc.publications_collected')
                     self._poll_policy_commands()
                     self._handle_internal()
+                    self._start_connector_recovery()
                     self._unload_command_fault()
                     if self.done.is_set():
                         break
@@ -2077,6 +2085,8 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
                     if perf: perf.mark('rc.after_tick',
                         next_deadline_ns=int(schedule.deadline(self._last_send_at)*1e9),
                         nominal_deadline_ns=int(schedule.nominal*1e9), skipped_periods=skipped_periods)
+                except ConnectorUnavailable as exc:
+                    self._connector_lost(exc)
                 except Exception as exc:
                     if perf: perf.mark('rc.loop_error', error_type=type(exc).__name__)
                     self._cancel_direct(f"control failure: {exc}")
