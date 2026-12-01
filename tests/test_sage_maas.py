@@ -42,13 +42,18 @@ def gateway(*, split=True, respond=None, hello_patch=None):
                      provides=dict(space='joint_pos', fields=fields, horizon=6, control_hz=30))
         try:
             socket.send(packb(hello | (hello_patch or {})))
-            seen.hellos.append(unpackb(socket.recv()))
+            robot = unpackb(socket.recv())
+            seen.hellos.append(robot)
             socket.send(packb(dict(type='ready', session_id='session', revision='r1')))
             for raw in socket:
                 req = unpackb(raw)
                 seen.requests.append(req)
                 if req['type'] == 'reset':
                     socket.send(packb({'type': 'ok'}))
+                    continue
+                if split and req['state']['gripper'].shape != (robot.get('field_dims', {}).get('gripper'),):
+                    socket.send(packb(dict(type='error', code='bad_obs', message='observation does not match the handshake',
+                                           problems=['state.gripper shape differs from robot_hello.field_dims.gripper'])))
                     continue
                 reply = dict(type='actions', seq=req['seq'], t_obs=req['t'], space='joint_pos',
                              mode='absolute', control_hz=30,
@@ -113,6 +118,9 @@ def test_gateway_round_trip(tmp_path, source, embodiment, opened, split):
             assert snapshot['last_server_ms'] == '—' and snapshot['failed_requests'] == 0
             np.testing.assert_allclose(out, np.tile(state['qpos'], (6, 1)))
             hello, = remote.hellos
+            assert hello['protocol'] == 'maas-robot/1'
+            assert hello.get('action_fields', []) == (['gripper'] if split else [])
+            assert hello.get('field_dims', {}) == ({'gripper': 2} if split else {})
             assert hello['embodiment'] == embodiment and hello['dof'] == (12 if split else 14)
             assert hello['robot_id'] == f'unit-{source}'
             assert remote.paths[0].startswith('/gateway/v1/robot/route-fixture/act?')
@@ -176,6 +184,31 @@ def test_short_block_is_consumed_before_replanning(tmp_path):
             assert len(remote.requests) == 1
             entry.policy(ctx, state, [], images, config, runtime=tick(2))
             assert len(remote.requests) == 2
+        finally:
+            entry.release(ctx)
+
+
+@pytest.mark.parametrize('during_handshake', [True, False])
+def test_gateway_errors_report_sanitized_field_problems(tmp_path, during_handshake):
+    code = 'incompatible' if during_handshake else 'bad_obs'
+    rejection = dict(type='error', code=code, message='contract mismatch', problems=[
+        'state.gripper has the wrong shape',
+        {'field': 'wrist_left', 'message': 'invalid size\nfixture-key', 'input': b'private image bytes'},
+    ])
+    with gateway(split=False, hello_patch=rejection if during_handshake else None,
+                 respond=lambda req, reply: rejection) as remote:
+        entry, config = entry_config(tmp_path, 'sage_maas_lift2', remote.url)
+        ctx = None
+        try:
+            with pytest.raises(RuntimeError) as error:
+                ctx = entry.initialize(config, runtime=tick())
+                state, images = observation(4.9)
+                entry.policy(ctx, state, [], images, config, runtime=tick())
+            message = str(error.value)
+            assert code in message and 'state.gripper has the wrong shape' in message
+            assert 'wrist_left' in message and 'invalid size' in message
+            assert 'fixture-key' not in message and 'private image bytes' not in message and '\n' not in message
+            assert len(remote.requests) == int(not during_handshake)
         finally:
             entry.release(ctx)
 

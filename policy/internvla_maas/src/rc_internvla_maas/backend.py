@@ -53,6 +53,21 @@ class MaasBackend:
         text = str(value).replace(self.service['api_key'], '[REDACTED]')
         return ''.join(c if c.isprintable() else ' ' for c in text)[:300]
 
+    def _problem_summary(self, problems):
+        # Validation records may echo the input. Include only diagnostic fields.
+        items = problems[:4] if isinstance(problems, list) else [problems]
+        parts = []
+        for item in items:
+            if isinstance(item, str):
+                parts.append(self._redact(item))
+            elif isinstance(item, dict):
+                fields = [f'{key}={self._redact(item[key])}' for key in
+                          ('field', 'path', 'code', 'message', 'reason', 'expected', 'actual')
+                          if type(item.get(key)) in (str, int, float)]
+                if fields:
+                    parts.append(' '.join(fields))
+        return ' | '.join(parts)[:144]
+
     def _fault(self, error):
         if isinstance(error, MaasError):
             message = self._redact(error)
@@ -180,6 +195,12 @@ class MaasBackend:
         if message['type'] == 'error' or (message['type'] == 'stop' and not allow_stop):
             details = self._redact(message.get('reason', message.get('message', '')))
             code = self._redact(message.get('code', ''))
+            if message['type'] == 'error' and 'problems' in message:
+                summary = self._problem_summary(message['problems'])
+                if summary:
+                    # Leave room for the field detail in the 300-character fault.
+                    code = code[:32]
+                    details = f'{details[:72]}; problems: {summary}'
             raise MaasError(f'MaaS {message["type"]} {code}: {details}; cold reload required')
         return message
 
