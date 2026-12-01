@@ -1,0 +1,9 @@
+{
+  "gateway": "https://gw.baigong.shlab.org.cn",
+  "model": "",
+  "robot_id": "",
+  "api_key": "",
+  "expected_control_hz": 30,
+  "gripper_closed": 0,
+  "gripper_open": 4.9
+}

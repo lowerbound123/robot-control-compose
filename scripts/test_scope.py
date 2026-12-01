@@ -11,7 +11,8 @@ HISTORY = {"qwen35_history", "qwen35_history_lift2"}
 A2 = {"a2_optimized", "a2_optimized_lift2"}
 LLM = {"llm_direction", "llm_failure"}
 OPENWAM = {"openwam_maas_acone", "openwam_maas_lift2"}
-POLICIES = A2 | {"example", "hold", "pi05", "pi05_lift2", "internvla_maas", "a2_maas"} | QWEN | HISTORY | LLM | OPENWAM
+SAGE = {"sage_maas", "sage_maas_lift2"}
+POLICIES = SAGE | A2 | {"example", "hold", "pi05", "pi05_lift2", "internvla_maas", "a2_maas"} | QWEN | HISTORY | LLM | OPENWAM
 
 
 def suite(policies, interface):
@@ -47,6 +48,8 @@ def suite(policies, interface):
         add("test_pi05_monitor.py")
     if "pi05_lift2" in policies:
         add("test_pi05_lift2*.py")
+    if policies & SAGE:
+        add("test_sage_maas*.py")
     if policies & OPENWAM:
         add("test_openwam_maas*.py")
     if "internvla_maas" in policies:
@@ -97,6 +100,9 @@ def main():
                        if (ROOT / "policy" / name / "src").is_dir()])
     if policies & A2 and not args.interface and "qwen35_history" not in policies:
         policy_sources.append(ROOT / "policy/qwen35_history/src")
+    if policies & SAGE and not args.interface:
+        for shared in sorted({"sage_maas", "internvla_maas"} - policies):
+            policy_sources.append(ROOT / "policy" / shared / "src")
     # pytest 的 pythonpath 只影响主进程；真正的 host/worker 和 ROS 仿真器也必须能导入本次源码。
     sources = [ROOT / "src", *(ROOT / "packages" / p / "src" for p in sorted(packages)),
                *policy_sources,

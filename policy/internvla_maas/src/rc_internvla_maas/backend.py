@@ -164,7 +164,7 @@ class MaasBackend:
                 self.abort()
                 raise self._fault(TimeoutError()) from None
 
-    async def _receive(self, *, timed=False):
+    async def _receive(self, *, timed=False, allow_stop=False):
         if timed:
             with self._timings.measure('response_wait'):
                 frame = await self._ws.recv()
@@ -177,16 +177,19 @@ class MaasBackend:
                 self._timings.record('server', float(server_ms))
         else:
             message = unpack(await self._ws.recv())
-        if message['type'] in ('stop', 'error'):
+        if message['type'] == 'error' or (message['type'] == 'stop' and not allow_stop):
             details = self._redact(message.get('reason', message.get('message', '')))
             code = self._redact(message.get('code', ''))
             raise MaasError(f'MaaS {message["type"]} {code}: {details}; cold reload required')
         return message
 
+    def _connection_query(self):
+        return {'robot_id': self.service['robot_id']}
+
     async def _connect(self):
         address = (self.service['address'].rstrip('/') + '/v1/robot/'
                    + quote(self.service['model'], safe='') + '/act?'
-                   + urlencode({'robot_id': self.service['robot_id']}))
+                   + urlencode(self._connection_query()))
         self._ws = await connect(address, additional_headers={
             'Authorization': 'Api-Key ' + self.service['api_key']},
             open_timeout=self.service['connect_timeout_s'], close_timeout=self.service['close_timeout_s'],
@@ -195,6 +198,17 @@ class MaasBackend:
         if (hello['type'] != 'server_hello' or hello.get('protocol') != 'maas-robot/1'
                 or hello.get('model') != self.service['model']):
             raise MaasError('incompatible MaaS server_hello protocol or model')
+        await self._ws.send(pack(self._robot_hello(hello)))
+        ready = await self._receive()
+        if ready['type'] != 'ready' or not isinstance(ready.get('session_id'), str) or not ready['session_id']:
+            raise MaasError('MaaS handshake did not return ready with a session_id')
+        self.revision = self._redact(ready.get('revision', ''))[:128]
+        self._seq, self._episode = 0, uuid.uuid4().hex
+        with self._lock:
+            self._interrupted = False
+        asyncio.create_task(self._watch(self._ws))
+
+    def _robot_hello(self, hello):
         requires, provides = hello.get('requires'), hello.get('provides')
         if not isinstance(requires, dict) or not isinstance(provides, dict):
             raise MaasError('MaaS server_hello requires capabilities')
@@ -212,16 +226,9 @@ class MaasBackend:
                 or type(hz) not in (int, float) or not math.isfinite(hz)
                 or not math.isclose(hz, self.config['execution']['expected_control_hz'], rel_tol=1e-6)):
             raise MaasError('incompatible MaaS action space, horizon or control_hz')
-        await self._ws.send(pack(dict(type='robot_hello', robot_id=self.service['robot_id'],
+        return dict(type='robot_hello', robot_id=self.service['robot_id'],
             embodiment=self.service['embodiment'], dof=14, images=list(CAMERAS.values()),
-            state=['joint_pos'], action_spaces=['joint_pos'], image_encodings=['raw'])))
-        ready = await self._receive()
-        if ready['type'] != 'ready' or not isinstance(ready.get('session_id'), str) or not ready['session_id']:
-            raise MaasError('MaaS handshake did not return ready with a session_id')
-        self._seq, self._episode = 0, uuid.uuid4().hex
-        with self._lock:
-            self._interrupted = False
-        asyncio.create_task(self._watch(self._ws))
+            state=['joint_pos'], action_spaces=['joint_pos'], image_encodings=['raw'])
 
     def predict(self, qpos, images, instruction):
         async def request():

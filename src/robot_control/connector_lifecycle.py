@@ -26,6 +26,9 @@ class ConnectorLifecycle:
         self._connector_failures = {}
         self._connector_pending_cleanup = []
         self._connector_retry_available = False
+        self._connector_recovery_pending = False
+        self._reconnect_unconfirmed = False
+        self._reconnect_attempt = self._reconnect_limit = 0
         self._connector_record_transition = False
         self._connector_record_wanted = False
         self._connector_record_previous = None
@@ -53,7 +56,44 @@ class ConnectorLifecycle:
                     generation=self.robot.generation, connected=self._connected,
                     phase=self._connector_phase, error=self._connector_error,
                     retry_available=self._connector_retry_available,
+                    reconnect_attempt=self._reconnect_attempt, reconnect_attempts=self._reconnect_limit,
                     instances=copy.deepcopy(self._connector_members))
+
+    def _connector_lost(self, error):
+        if not self._connected or self._stop.is_set():
+            return
+        job = self._operation
+        if job and job['kind'] == 'connector_switch' and job.get('prepared') and not job.get('connector_committed'):
+            # The switch already fenced this binding and is draining its receipts.
+            return
+        self._cancel_direct('connector lost')
+        self._pause('connector_fault', cancel_wait=False)
+        self._fail_policy_wait(error)
+        self.direct.targets.clear()
+        self._connected = False
+        self.robot.suspend()
+        self._publish_fault = True
+        self._hold = self._hold_name = None
+        self._published_targets.clear()
+        self._connector_phase = 'reconnecting'
+        self._connector_error = str(error)
+        self._connector_target = self._connector_profile
+        self._connector_recovery_pending = True
+        if not self._reconnect_unconfirmed:
+            self._reconnect_unconfirmed = True
+            self._reconnect_attempt = 0
+            config = getattr(self.robot.raw, 'config', None) or {}
+            self._reconnect_limit = config.get('reconnect_attempts', 3)
+            self._emit(f'机器人连接中断，已暂停；最多重连 {self._reconnect_limit} 次：{error}', 'warning')
+
+    def _start_connector_recovery(self):
+        if (not self._connector_recovery_pending or self._operation is not None or
+                self._return_requested or self._stop.is_set()):
+            return
+        self._connector_recovery_pending = False
+        self._operation_start('connector_switch', profile=self._connector_profile, old_worker=self._worker,
+                              record=self._connector_record() if self._worker else None, in_place=True,
+                              recovering=True, origin='mcp' if self.control_owner == 'mcp' else 'tui')
 
     def connector_properties(self):
         with self._lock:
@@ -146,14 +186,15 @@ class ConnectorLifecycle:
                     job['old_worker'].begin_connector_switch()
                 self._connector_target = job['profile']
                 self._connector_phase = 'draining'
-                self._connector_error = None
+                if not job.get('recovering'):
+                    self._connector_error = None
                 self._connector_members = copy.deepcopy(result['members'])
             elif action == 'disconnect':
                 self.robot.suspend()
                 self._connected = False
                 self._hold = self._hold_name = None
                 self._published_targets.clear()
-                self._connector_phase = 'connecting'
+                self._connector_phase = 'reconnecting' if job.get('recovering') else 'connecting'
             elif action == 'connect':
                 # This is the only publication point for the new sensor epoch.
                 settings = self._connection_motion_settings(result['robot'], result['state'])
@@ -162,6 +203,9 @@ class ConnectorLifecycle:
                 self.robot.bind(result['robot'])
                 self.limiter, self._effective_safety, self._reset_qpos = settings
                 self._connected = True
+                self._connector_recovery_pending = False
+                if not job.get('recovering'):
+                    self._reconnect_unconfirmed = False
                 self._connector_profile = job['profile']
                 if job['profile'] is not None:
                     self.config['robot'] = {'profile': job['profile']}
@@ -212,7 +256,7 @@ class ConnectorLifecycle:
             self._connector_retry_available = True
             raise
 
-    def _close_connector_candidate(self, robot, *, deadline=None):
+    def _close_connector_candidate(self, robot, *, deadline=None, recovering=False):
         if robot not in self._connector_pending_cleanup:
             self._connector_pending_cleanup.append(robot)
         try:
@@ -220,12 +264,15 @@ class ConnectorLifecycle:
                 robot.close(deadline=deadline)
             else:
                 robot.close()
+        except Exception:
+            if not (recovering and robot.closed and getattr(robot, 'cleanup_forced', False)):
+                raise
         finally:
             if getattr(robot, 'cleanup_forced', False):
                 self.exit_code = 1
         self._connector_pending_cleanup.remove(robot)
 
-    def _close_connectors(self, *, deadline=None):
+    def _close_connectors(self, *, deadline=None, recovering=False):
         self.robot.suspend()
         robots = list(self._connector_pending_cleanup)
         if self.robot.raw is not None and self.robot.raw not in robots:
@@ -233,7 +280,7 @@ class ConnectorLifecycle:
         failures = []
         for robot in robots:
             try:
-                self._close_connector_candidate(robot, deadline=deadline)
+                self._close_connector_candidate(robot, deadline=deadline, recovering=recovering)
             except Exception as exc:
                 failures.append(str(exc))
         if failures:
@@ -243,16 +290,27 @@ class ConnectorLifecycle:
         record, group, cancel = job['record'], job['old_worker'], job['cancel']
         members = record.members if record and record.is_chain else (record,) if record else ()
         workers = self._connector_workers(record, group)
-        connection_config = self._connector_connection_config(job['profile'])
+        recovering = job.get('recovering', False)
+        connection_config = getattr(self.robot.raw, 'rc_config', None) if recovering else None
+        if connection_config is None:
+            connection_config = self._connector_connection_config(job['profile'])
         candidate = self._bind_connector_runtime(make_robot(connection_config, self.root))
         # Parse/freeze device inputs and resolve the deployment image before the
         # old connection, policy contexts or recording session are touched.
-        candidate.prepare(cancel, deadline=time.monotonic() + self.config.get('timeouts', {}).get('initialize_s', 600))
-        config = candidate.config
+        if recovering:
+            config = getattr(self.robot.raw, 'config', None) or {}
+        else:
+            candidate.prepare(cancel, deadline=time.monotonic() + self.config.get('timeouts', {}).get('initialize_s', 600))
+            config = candidate.config
+        attempts = self._reconnect_limit if recovering else 1
+        interval = config.get('reconnect_interval_s', 1.)
         job['deadline'] = time.monotonic() + (config.get('connect_timeout_s', 10) +
             config.get('close_timeout_s', 5) + self.config.get('timeouts', {}).get('release_s', 30) * 2 +
             max((w.inference_timeout_s for w in workers.values()), default=1) +
             sum(w.inference_timeout_s for w in workers.values()))
+        if recovering:
+            job['deadline'] += attempts * (interval + 2 * config.get('connect_timeout_s', 10) +
+                                           config.get('close_timeout_s', 5) + 5)
         states = {}
         for member in members:
             worker = workers[member.instance_id]
@@ -286,27 +344,32 @@ class ConnectorLifecycle:
                 self._connector_lifecycle_step(job, 'disconnect')
                 close_deadline = min(job['deadline'], time.monotonic() + config.get('close_timeout_s', 5),
                                      self._shutdown_deadline or float('inf'))
-                self._close_connectors(deadline=close_deadline)
+                self._close_connectors(deadline=close_deadline, recovering=recovering)
                 self._connector_remaining(job)
                 with self._lock:
                     self._check_connector_job(job)
-                self._connector_pending_cleanup.append(candidate)
-                candidate.connect(cancel_event=cancel, deadline=job['deadline'])
-                ready_deadline = min(job['deadline'], time.monotonic() + config.get('connect_timeout_s', 10))
-                while True:
+                for attempt in range(self._reconnect_attempt + 1 if recovering else 1, attempts + 1):
+                    if recovering:
+                        cancel.wait(min(interval, self._connector_remaining(job)))
                     with self._lock:
                         self._check_connector_job(job)
-                    self._connector_remaining(job)
+                        if recovering:
+                            self._reconnect_attempt = attempt
+                            self._connector_phase = 'reconnecting'
+                    self._connector_pending_cleanup.append(candidate)
                     try:
-                        state = candidate.read_state()
-                        images = candidate.read_images()
-                        if set(images) != {'head', 'left_wrist', 'right_wrist'}:
-                            raise RuntimeError('new connector requires three fresh camera frames')
+                        state = self._connect_ready_candidate(job, candidate, config)
                         break
-                    except RuntimeError:
-                        if time.monotonic() >= ready_deadline:
+                    except Exception as exc:
+                        if attempt == attempts or cancel.is_set() or self._stop.is_set():
                             raise
-                        cancel.wait(.01)
+                        with self._lock:
+                            self._connector_error = str(exc)
+                        self._close_connector_candidate(candidate, recovering=True, deadline=min(job['deadline'],
+                            time.monotonic() + config.get('close_timeout_s', 5), self._shutdown_deadline or float('inf')))
+                        candidate = self._bind_connector_runtime(make_robot(connection_config, self.root))
+                else:
+                    raise RuntimeError('自动重连次数已用尽' if attempts else '设备配置禁用了自动重连')
                 self._connector_lifecycle_step(job, 'connect', robot=candidate, state=state)
                 self._connector_pending_cleanup.remove(candidate)
                 candidate = None
@@ -350,6 +413,25 @@ class ConnectorLifecycle:
                             group.end_connector_switch(set(self._connector_failures))
                 finally:
                     self._record_auto_connector_release(job)
+
+    def _connect_ready_candidate(self, job, candidate, config):
+        connect_deadline = min(job['deadline'], time.monotonic() + config.get('connect_timeout_s', 10) + 5)
+        candidate.connect(cancel_event=job['cancel'], deadline=connect_deadline)
+        ready_deadline = min(job['deadline'], time.monotonic() + config.get('connect_timeout_s', 10))
+        while True:
+            with self._lock:
+                self._check_connector_job(job)
+            self._connector_remaining(job)
+            try:
+                state = candidate.read_state()
+                images = candidate.read_images()
+                if set(images) != {'head', 'left_wrist', 'right_wrist'}:
+                    raise RuntimeError('new connector requires three fresh camera frames')
+                return state
+            except RuntimeError:
+                if time.monotonic() >= ready_deadline:
+                    raise
+                job['cancel'].wait(.01)
 
     @contextmanager
     def _connector_reader_barrier(self, job, members, workers, deadline):
@@ -478,7 +560,7 @@ class ConnectorLifecycle:
             else:
                 self._emit_query_result('connector list', result.get('profiles', []))
             return
-        if job.get('prepared') or job['kind'] == 'connector_member_retry':
+        if job.get('prepared') or job.get('recovering') or job['kind'] == 'connector_member_retry':
             self._state = 'paused' if self._connected else 'connector_fault'
             self._connector_error = error
             incomplete = job['kind'] == 'connector_switch' and not job.get('connector_committed') and bool(error)
@@ -488,7 +570,10 @@ class ConnectorLifecycle:
         self._restore_policy_commands(self._worker)
         self.operations.update(job.get('public_id'), 'cancelled' if job['cancel'].is_set() else 'failed' if error else 'succeeded',
                                result=self.status(), error=error)
-        self._emit_command(error or 'connector 切换完成；保持暂停，等待 resume', 'error' if error else 'info')
+        if job.get('recovering') and not self._connected:
+            self._emit(f'connector 已离线（重连 {self._reconnect_attempt}/{self._reconnect_limit}）：{error}；可执行 connector retry', 'error')
+        elif error or not job.get('recovering'):
+            self._emit_command(error or 'connector 切换完成；保持暂停，等待 resume', 'error' if error else 'info')
 
     def _connector_stop_recording(self, job):
         self._record_auto_connector_wait(job)

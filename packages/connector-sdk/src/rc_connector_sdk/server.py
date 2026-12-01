@@ -354,8 +354,12 @@ class ConnectorServer:
                 try:
                     if self.pool is not None:
                         self.pool.close()
-                        if self.leases: self.exit_code = 1
-                        elif self.journal: self.journal.unlink(missing_ok=True)
+                        if self.leases or self.pool._bytes:
+                            self.exit_code = 1
+                        elif self.journal and self.journal.is_file():
+                            # Preserve the final empty lease journal as a receipt
+                            # when ROS exits before RC can finish its close RPC.
+                            self.journal.replace(self.journal.with_suffix('.closed'))
                 finally:
                     try:
                         if command_process is None: self.driver.close()

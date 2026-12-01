@@ -30,6 +30,14 @@ robot:
 
 切换前须通过 `./setup.sh --connectors mock,acone --policies example` 准备所需镜像。网络、ROS 消息包、依赖和设备权限由 connector 来源的 Compose 管理；ACOne connector 使用 host 网络，RC 自身保持无 ROS 的基础网络环境。设备配置中的 `ros_domain_id` 决定新 connector 的 ROS 域。项目仍不启动厂商硬件驱动。
 
+## 运行中机器人断电或 ROS 断连
+
+设备 YAML 中的 `reconnect_attempts` 控制连续掉线时的自动重连次数，默认 3 次，设为 0 会直接离线。`reconnect_interval_s` 是每次尝试前等待的秒数，默认 1 秒；单次连接仍使用 `connect_timeout_s`。
+
+反馈过期、请求的相机持续无有效帧或动作发布失败时，RC 暂停动作、清空旧目标并保留已加载的 policy。重连沿用当前连接配置，等待旧资源清理完成，再检查新反馈和三路相机。恢复后在原 policy 实例重置上下文，以新反馈建立保持位置，等待显式 `resume` 或 MCP 归还控制权。新连接收到完整发布回执后才重新计算下一次掉线的重试额度。
+
+`connector status` 的 `reconnect_attempt` 和 `reconnect_attempts` 显示本次掉线已尝试的次数和上限。次数用尽后停止自动尝试，终端报告一次离线结果。机器人重新上电后可执行 `connector retry`。旧读者释放或退出尚未确认时，先完成清理再建立新连接。
+
 ## 切换后的 policy
 
 `connector switch` 对当前策略或链中的每个实例调用一次 `reset_context`。实例保留原容器、进程、context、配置版本和已加载的模型。策略须在回调返回前结束旧推理、丢弃旧动作和观测历史。此回调仅清理策略状态，机器人保持新连接反馈的当前位置。
