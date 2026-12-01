@@ -33,7 +33,9 @@ it('trims history first, labels result excerpts and never truncates tool schemas
   expect(new TextEncoder().encode(JSON.stringify(body)).length).toBeLessThanOrEqual(256 * 1024)
   expect(JSON.stringify(body)).toContain('truncated')
   expect(JSON.stringify(body)).toContain('known')
-  const result = JSON.parse(body.messages.at(-1)!.content).result
+  const lastContent = body.messages.at(-1)!.content
+  if (typeof lastContent !== 'string') throw Error('Tool result must be text')
+  const result = JSON.parse(lastContent).result
   expect(result.result).toMatchObject({ outcome: 'terminated', source: { instance_id: 'exact-target' }, message: '目标不可达' })
   snapshot.tools[0].description = 'x'.repeat(300000)
   expect(() => buildAgentRequest({ llm: true, enabled: true, model: 'test', timeout_s: 30 }, { input: '查询', snapshot, history, exchanges })).toThrow(/过大/)

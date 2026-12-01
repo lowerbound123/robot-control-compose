@@ -1,4 +1,4 @@
-export type AuditContext = { requestId?: number; roundId?: number }
+export type AuditContext = { requestId?: number; roundId?: number; liveCallId?: number }
 export type AuditSink = (type: string, data: unknown, context?: AuditContext) => void
 export type AuditEvent = AuditContext & { sequence: number; timestamp: string; type: string; data: unknown }
 // These IDs isolate local caches/logs; they are not authentication tokens.

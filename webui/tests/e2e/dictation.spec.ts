@@ -15,9 +15,9 @@ declare global {
   interface Window { testDictation: MockRecognizer }
 }
 
-async function openComposer(page: Page, live = false) {
+async function openComposer(page: Page, live = false, direct = false) {
   await page.route('**/config.json', route => route.fulfill({ json: {
-    llm: true, enabled: true, model: 'deepseek-fixture', timeout_s: 3, live,
+    llm: !direct, enabled: !direct, model: direct ? '' : 'deepseek-fixture', timeout_s: 3, live,
   } }))
   await page.addInitScript(() => {
     class Speech {
@@ -104,7 +104,7 @@ test('unsupported recognition leaves keyboard input available', async ({ page })
   await expect(page.getByRole('textbox', { name: '自然语言指令' })).toBeEditable()
 })
 
-test('Live reserves the microphone while permission is pending; direct TUI mode has no dictation entry', async ({ page }) => {
+test('Live reserves the microphone while permission is pending', async ({ page }) => {
   await page.addInitScript(() => {
     navigator.mediaDevices.getUserMedia = () => new Promise<MediaStream>(() => {})
   })
@@ -114,10 +114,38 @@ test('Live reserves the microphone while permission is pending; direct TUI mode 
   await expect(dictate).toBeDisabled()
   await page.getByRole('button', { name: '取消连接' }).click()
   await expect(dictate).toBeEnabled()
-  await page.route('**/config.json', route => route.fulfill({ json: {
-    llm: false, enabled: false, model: '', timeout_s: 3,
-  } }))
-  await page.reload()
-  await expect(page.getByRole('textbox', { name: '命令输入' })).toBeVisible()
-  await expect(dictate).toHaveCount(0)
+})
+
+test('Live sits outside the composer and dictating a command only edits its draft', async ({ page }) => {
+  const submissions: string[] = []
+  page.on('request', req => {
+    if (req.method() === 'POST' && ['/mcp', '/ai/live/session'].includes(new URL(req.url()).pathname)) submissions.push(req.url())
+  })
+  await openComposer(page, true, true)
+  const input = page.getByRole('textbox', { name: '命令输入' })
+  const dictate = page.getByRole('button', { name: '语音转文字' })
+  const send = page.getByRole('button', { name: '发送指令' })
+  const call = page.getByRole('button', { name: '开始语音通话' })
+  const composer = page.locator('form.composer')
+  await expect(composer.getByRole('button', { name: '语音转文字' })).toBeVisible()
+  await expect(composer.getByRole('button', { name: '发送指令' })).toBeVisible()
+  await expect(composer.getByRole('button', { name: '开始语音通话' })).toHaveCount(0)
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 800 })
+    const [mic, arrow, phone, field] = await Promise.all([dictate, send, call, composer].map(item => item.boundingBox()))
+    expect(mic!.x + mic!.width).toBeLessThan(arrow!.x)
+    expect(field!.x + field!.width).toBeLessThan(phone!.x)
+    expect(phone!.x + phone!.width).toBeLessThanOrEqual(width)
+    expect(mic!.y).toBe(arrow!.y)
+    expect(phone!.y + phone!.height / 2).toBeCloseTo(field!.y + field!.height / 2, 0)
+  }
+  await dictate.click()
+  await expect(call).toBeDisabled()
+  await page.evaluate(() => {
+    window.testDictation.onresult?.({ results: [{ 0: { transcript: 'status' }, isFinal: true }] })
+    window.testDictation.onend?.()
+  })
+  await expect(input).toHaveValue('status')
+  await expect(send).toBeEnabled()
+  expect(submissions).toEqual([])
 })

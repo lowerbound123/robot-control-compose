@@ -1,12 +1,16 @@
 // Shared by the njs startup renderer and Vite. Never imported by browser code.
 function invalid() { throw Error('Invalid WebUI server API configuration') }
 
-function parseConfig(value, liveKey) {
+const OPENAI_CHAT_ENDPOINT = 'https://api.openai.com/v1/chat/completions'
+
+function parseConfig(value, openaiKey) {
   if (!value || typeof value !== 'object' || Array.isArray(value)
-      || Object.keys(value).some(key => !['llm', 'endpoint', 'model', 'api_key', 'timeout_s', 'effort', 'live'].includes(key))) invalid()
+      || Object.keys(value).some(key => !['llm', 'provider', 'endpoint', 'model', 'api_key', 'timeout_s', 'effort', 'live'].includes(key))) invalid()
+  if (value.provider !== undefined && !['compatible', 'openai'].includes(value.provider)) invalid()
+  const official = value.provider === 'openai'
   // The pinned njs CLI doesn't support object spread. Validate keys before
   // copying so Object.assign cannot interpret an untrusted __proto__ key.
-  value = Object.assign(value.llm === false ? { endpoint: '', model: '', api_key: '', timeout_s: 30 }
+  value = Object.assign(value.llm === false || official ? { llm: true, endpoint: '', model: '', api_key: '', timeout_s: 30 }
     : { llm: true }, value)
   const effort = value.effort === undefined ? null : value.effort
   if (effort !== null && !['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(effort)) invalid()
@@ -14,11 +18,17 @@ function parseConfig(value, liveKey) {
       || !['endpoint', 'model', 'api_key'].every(key => typeof value[key] === 'string')
       || typeof value.timeout_s !== 'number' || !Number.isFinite(value.timeout_s)
       || value.timeout_s <= 0 || value.timeout_s > 120
-      || /[\x00-\x1f\x7f]/.test(value.model)
-      || value.api_key.length > 8192 || !/^[A-Za-z0-9._~+/=-]*$/.test(value.api_key)) invalid()
+      || /[\x00-\x1f\x7f]/.test(value.model)) invalid()
   if (value.live !== undefined && typeof value.live !== 'boolean') invalid()
-  if (value.live && liveKey && (liveKey.length > 8192 || !/^[A-Za-z0-9._~+/=-]+$/.test(liveKey))) invalid()
   let endpoint = value.endpoint
+  let apiKey = value.api_key
+  if (official) {
+    if (endpoint && endpoint !== OPENAI_CHAT_ENDPOINT) invalid()
+    endpoint = OPENAI_CHAT_ENDPOINT
+    if (value.llm && !apiKey) apiKey = openaiKey || ''
+  }
+  const liveKey = value.live ? openaiKey || '' : ''
+  if ([apiKey, liveKey].some(key => typeof key !== 'string' || key.length > 8192 || !/^[A-Za-z0-9._~+/=-]*$/.test(key))) invalid()
   let host = '', tls_name = ''
   if (endpoint) {
     // RFC3986 ASCII URI characters. No userinfo, fragment, whitespace or
@@ -31,9 +41,8 @@ function parseConfig(value, liveKey) {
     const path = match[4] || '/'
     endpoint = match[1] + '://' + host + (path[0] === '?' ? '/' : '') + path
   }
-  return { llm: value.llm, endpoint, model: value.model, api_key: value.api_key, timeout_s: value.timeout_s, effort,
-    live_key: value.live && liveKey ? liveKey : '',
-    enabled: value.llm && !!endpoint && !!value.model.trim(), host, tls_name }
+  return { llm: value.llm, endpoint, model: value.model, api_key: apiKey, timeout_s: value.timeout_s, effort,
+    live_key: liveKey, enabled: value.llm && !!endpoint && !!value.model.trim() && (!official || !!apiKey), host, tls_name }
 }
 
 function publicConfig(config) {
@@ -89,6 +98,8 @@ function nginxLocation(config) {
   }
   const proxy = config.enabled ? upstreamProxy(config.endpoint, config.host, config.tls_name, config.api_key) : 'return 503;'
   return `location = /ai/chat/completions {
+    client_max_body_size 4m;
+    client_body_buffer_size 4m;
     default_type application/json;
     add_header Cache-Control "no-store" always;
     error_page ${errors.join(' ')} /_webui_ai_error.json;

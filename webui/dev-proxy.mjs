@@ -42,7 +42,7 @@ export default function createAiMiddleware(configPath) {
       const live = path === '/ai/live/session'
       if (live && !config.live_key) { reply(response, 404, { error: 'Not found' }); return }
       if (!live && !config.enabled) { reply(response, 503, { error: 'AI is not configured' }); return }
-      const requestLimit = (live ? 64 : 256) * 1024
+      const requestLimit = live ? 64 * 1024 : 4 * 1024 * 1024
       if (Number(request.headers['content-length']) > requestLimit) {
         request.resume(); reply(response, 413, { error: 'Request too large' }); return
       }

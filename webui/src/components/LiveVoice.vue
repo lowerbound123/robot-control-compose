@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import { faMicrophone, faPhoneSlash } from '@fortawesome/free-solid-svg-icons'
+import { faPhone, faPhoneSlash } from '@fortawesome/free-solid-svg-icons'
 import { Button } from '@/components/ui/button'
 import { LiveCall, type LivePhase } from '@/lib/live-call'
 import { useControlStore } from '@/stores/control'
@@ -11,6 +11,7 @@ const control = useControlStore()
 const emit = defineEmits<{ capture: [input: { analyser: AnalyserNode | null } | null]; active: [value: boolean] }>()
 const audio = ref<HTMLAudioElement>()
 const phase = ref<LivePhase>('ended')
+const label = computed(() => ({ ended: '开始语音通话', connecting: '取消连接', connected: '结束通话', closing: '正在结束通话' })[phase.value])
 const status = ref('')
 let call: LiveCall | undefined
 let context: AudioContext | undefined
@@ -50,7 +51,7 @@ function toggle() {
     context = new AudioContext()
     void context.resume().catch(() => {})
   } catch { /* WebRTC may still be available without Web Audio. */ }
-  call = new LiveCall(audio.value, control.createLiveTools(), (next, text) => {
+  call = new LiveCall(audio.value, control.createLiveSession(), (next, text) => {
     phase.value = next
     emit('active', next !== 'ended')
     status.value = text
@@ -63,12 +64,11 @@ window.addEventListener('pagehide', dispose)
 onBeforeUnmount(() => { window.removeEventListener('pagehide', dispose); dispose() })
 </script>
 <template>
-  <div class="flex flex-wrap items-center gap-2">
-    <Button type="button" variant="outline" size="sm" :disabled="phase === 'closing' || (phase === 'ended' && disabled)" @click="toggle">
-      <FontAwesomeIcon :icon="phase === 'ended' ? faMicrophone : faPhoneSlash" />
-      {{ phase === 'ended' ? '开始语音通话' : phase === 'connecting' ? '取消连接' : '结束通话' }}
-    </Button>
-    <span class="text-sm" aria-live="polite">{{ status }}</span>
-    <audio ref="audio" autoplay />
-  </div>
+  <Button type="button" variant="secondary" size="icon" class="composer-voice-button live-call-button"
+    :aria-label="label" :title="label" :aria-pressed="phase !== 'ended'"
+    :disabled="phase === 'closing' || (phase === 'ended' && disabled)" @click="toggle">
+    <FontAwesomeIcon :icon="phase === 'ended' ? faPhone : faPhoneSlash" />
+  </Button>
+  <span class="live-call-status" aria-live="polite">{{ status }}</span>
+  <audio ref="audio" autoplay />
 </template>

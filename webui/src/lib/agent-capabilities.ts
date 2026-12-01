@@ -1,12 +1,17 @@
 import Ajv2020 from 'ajv/dist/2020'
 import type { ValidateFunction } from 'ajv'
 import { isStatus, sameControl, type Payload, type RcGateway, type RcStatus } from './commands'
+import type { CameraFrame } from './camera-request'
+import type { CameraId } from './camera/types'
 
 export type ToolDefinition = { name: string; description?: string; inputSchema: Payload; annotations?: Payload }
 export type ToolCatalog = { instructions: string; tools: ToolDefinition[] }
-export interface AgentGateway extends RcGateway { catalog(): Promise<ToolCatalog> }
+export interface AgentGateway extends RcGateway {
+  catalog(): Promise<ToolCatalog>
+  cameraFrames?(cameras: CameraId[], signal?: AbortSignal): Promise<CameraFrame[]>
+}
 export type PolicyCommand = { name: string; alias?: string | null; args: string[]; help: string; effect?: string | null; requires_take: boolean; timeout_s?: number }
-export type PolicyCapability = { source_id: string; instance_id: string | null; loaded: boolean; runnable: boolean; commands: PolicyCommand[] }
+export type PolicyCapability = { source_id: string; instance_id: string | null; loaded: boolean; runnable: boolean; help?: string; commands: PolicyCommand[] }
 export type CapabilitySnapshot = ToolCatalog & {
   status: RcStatus; policies: Payload; policy_commands: { policies: PolicyCapability[]; errors: unknown[] }; help: Payload; props: Payload;
   managed: Record<string, string[]>;
@@ -109,8 +114,9 @@ export function validateDecision(value: unknown, snapshot: CapabilitySnapshot): 
     if (root === 'policy' && !['help', 'list', 'switch'].includes(branch)) {
       throw Error('策略配置请使用 policy_config；注册命令请使用 policy_command 和原生类型参数。')
     }
-    const allowed = (['help', 'status', 'pause', 'resume', 'reset', 'exit'].includes(root) && words.length === 1)
+    const allowed = (['help', 'status', 'pause', 'resume', 'reset', 'exit', 'async', 'sync'].includes(root) && words.length === 1)
       || (root === 'record' && (words.length === 1 || (words.length === 2 && ['start', 'stop', 'status'].includes(branch))))
+      || (root === 'record' && branch === 'reduce' && words.length >= 3)
       || (root === 'config' && branch === 'rc' && ((['show', 'save'].includes(action) && words.length === 3) || (action === 'set' && words.length >= 5)))
       || (root === 'global' && ((branch === 'show' && words.length <= 3) || (branch === 'set' && words.length >= 4) || (branch === 'remove' && words.length === 3)))
       || (root === 'pose' && ['save', 'restore'].includes(branch) && words.length >= 3)

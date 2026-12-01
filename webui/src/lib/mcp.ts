@@ -1,7 +1,9 @@
 import type { Client } from '@modelcontextprotocol/client'
 import { isStatus, ToolRejectedError, type Payload, type RcGateway, type RcStatus } from './commands'
-import type { ToolCatalog } from './agent-capabilities'
+import { object, type ToolCatalog } from './agent-capabilities'
 import { audit, type AuditSink } from './session-log'
+import type { CameraFrame } from './camera-request'
+import type { CameraId } from './camera/types'
 
 export class McpGateway implements RcGateway {
   private client?: Client
@@ -25,6 +27,21 @@ export class McpGateway implements RcGateway {
       })().finally(() => { this.connecting = undefined })
     }
     return this.connecting
+  }
+
+  async cameraFrames(cameras: CameraId[], signal?: AbortSignal): Promise<CameraFrame[]> {
+    if (!cameras.length) throw Error('请明确指定需要查看的相机。')
+    const client = await this.connection()
+    signal?.throwIfAborted()
+    const result = await client.callTool({ name: 'state', arguments: { include_images: true, cameras, image_quality: 65 } }, { signal, timeout: 12_000 })
+    const metadata = object(result.structuredContent) ? result.structuredContent.images : null
+    if (result.isError || !Array.isArray(metadata)) throw Error('RC 未返回相机快照。')
+    return cameras.map(camera => {
+      const row = metadata.find(item => item?.camera === camera)
+      const image = row && Number.isInteger(row.content_index) ? result.content[row.content_index] : undefined
+      if (image?.type !== 'image' || image.mimeType !== 'image/jpeg' || !image.data) throw Error(`RC 未返回 ${camera} 的 JPEG 快照。`)
+      return { camera, url: 'data:image/jpeg;base64,' + image.data }
+    })
   }
 
   async call(name: string, args: Payload = {}, expected?: RcStatus, signal?: AbortSignal): Promise<Payload> {
