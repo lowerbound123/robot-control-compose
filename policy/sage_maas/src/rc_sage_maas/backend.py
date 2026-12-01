@@ -6,7 +6,7 @@ from rc_internvla_maas.backend import MaasBackend, MaasError
 from rc_internvla_maas.codec import pack
 from rc_internvla_maas.images import resize_rgb
 
-from .contract import Contract
+from .contract import Contract, GRIPPERS, JOINTS
 
 
 class EpisodeStopped(Exception):
@@ -20,9 +20,13 @@ class SageBackend(MaasBackend):
     def _robot_hello(self, hello):
         self.contract = Contract(hello, self.service)
         split = self.contract.layout == 'split'
-        return dict(type='robot_hello', **self._connection_query(), dof=12 if split else 14,
-                    images=list(self.contract.sizes), state=hello['requires']['state'],
-                    action_spaces=['joint_pos'], image_encodings=['raw'])
+        robot = dict(type='robot_hello', protocol=hello['protocol'], **self._connection_query(),
+                     dof=len(JOINTS) if split else len(JOINTS) + len(GRIPPERS),
+                     images=list(self.contract.sizes), state=hello['requires']['state'],
+                     action_spaces=['joint_pos'], image_encodings=['raw'])
+        if split:
+            robot.update(field_dims={'gripper': len(GRIPPERS)}, action_fields=['gripper'])
+        return robot
 
     def infer(self, qpos, images, instruction, timeout):
         observed_at = monotonic()
