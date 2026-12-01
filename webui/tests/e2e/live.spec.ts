@@ -1,4 +1,13 @@
-import { expect, test } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
+import { expect, test, type Page } from '@playwright/test'
+import type { AuditEvent } from '../../src/lib/session-log'
+
+async function downloadEvents(page: Page): Promise<AuditEvent[]> {
+  const ready = page.waitForEvent('download')
+  await page.getByRole('button', { name: '导出 AI 运行日志' }).click()
+  const path = await (await ready).path()
+  return JSON.parse(await readFile(path!, 'utf8')).events
+}
 
 test.use({ permissions: ['microphone'], launchOptions: {
   args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required'],
@@ -18,16 +27,18 @@ test('Live voice queries RC and applies the English task once over a local WebRT
     }
   })
   // Answer with a second real WebRTC peer. Only the OpenAI service and microphone source are simulated.
+  let calls = 0
   await page.route('**/ai/live/session', async route => {
-    const sdp = await page.evaluate(async ({ offer, english }) => {
+    const sdp = await page.evaluate(async ({ offer, english, scenario }) => {
       const peer = new RTCPeerConnection()
       const results: Record<string, unknown>[] = []
-      Object.assign(window, { liveMock: { peer, results } })
+      const imageCameras: string[] = []
+      Object.assign(window, { liveMock: { peer, results, imageCameras } })
       peer.ondatachannel = ({ channel }) => {
-        let step = 0
+        let step = 0, delegation = 'delegate'
         const send = (event: unknown) => channel.send(JSON.stringify(event))
         const tool = (name: string, args: unknown, id: string) => {
-          const nested = (event: unknown) => send({ type: 'response.event', delegation_id: 'delegate', event })
+          const nested = (event: unknown) => send({ type: 'response.event', delegation_id: delegation, event })
           nested({ type: 'response.created', response: { id } })
           const item = { type: 'function_call', status: 'completed', call_id: id, name, arguments: JSON.stringify(args) }
           nested({ type: 'response.output_item.done', item })
@@ -37,12 +48,33 @@ test('Live voice queries RC and applies the English task once over a local WebRT
         channel.onopen = () => {
           send({ type: 'session.started', session: { id: 'live_mock' } })
           send({ type: 'session.input_transcript.delta', delta: '把任务改成用左手拿起红色杯子' })
+          send({ type: 'session.output_transcript.delta', delta: '模型回复正文' })
+          if (scenario === 2) { send({ type: 'session.closed' }); return }
+          send({ type: 'session.delegation.created', delegation: { id: delegation } })
+          if (scenario === 3) { tool('camera_snapshot', {}, 'no-permission'); return }
           tool('robot_status', {}, 'read')
         }
         channel.onmessage = ({ data }) => {
           const msg = JSON.parse(data)
-          if (msg.type === 'response.item.create') results.push(JSON.parse(msg.item.output))
-          if (msg.type === 'response.create' && step++ === 0)
+          if (msg.type === 'response.item.create' && msg.item.type === 'function_call_output') results.push(JSON.parse(msg.item.output))
+          if (msg.item?.type === 'message' && msg.item.content[1]?.image_url?.startsWith('data:image/jpeg;base64,/9j/'))
+            imageCameras.push(msg.item.content[0].text)
+          if (msg.type === 'response.create' && scenario === 3) {
+            switch (step++) {
+              case 0:
+                delegation = 'visual-turn'
+                send({ type: 'session.input_transcript.delta', delta: 'Sage，看看头部相机画面' })
+                send({ type: 'session.delegation.created', delegation: { id: delegation } })
+                tool('mcp_catalog', { name: null }, 'catalog')
+                break
+              case 1: tool('mcp_call', { name: 'record', arguments_json: '{"action":"status"}' }, 'record-status'); break
+              case 2: tool('mcp_call', { name: 'policy_command', arguments_json: JSON.stringify({
+                instance_id: 'example', command: 'set-message', args: ['Sage MCP fixture'],
+              }) }, 'policy-write'); break
+              case 3: tool('camera_snapshot', {}, 'photo'); break
+              case 4: tool('camera_snapshot', {}, 'reuse-denied'); break
+            }
+          } else if (msg.type === 'response.create' && step++ === 0)
             tool('change_task', { instance_id: 'example', task_english: english }, 'write')
           if (msg.type === 'session.close') send({ type: 'session.closed' })
         }
@@ -55,7 +87,7 @@ test('Live voice queries RC and applies the English task once over a local WebRT
         peer.onicegatheringstatechange = () => { if (peer.iceGatheringState === 'complete') resolve() }
       })
       return peer.localDescription!.sdp
-    }, { offer: route.request().postDataJSON().sdp, english })
+    }, { offer: route.request().postDataJSON().sdp, english, scenario: ++calls })
     await route.fulfill({ status: 201, json: { session: { id: 'live_mock' }, transport: { type: 'webrtc', sdp } } })
   })
   await page.goto('/monitor')
@@ -70,14 +102,61 @@ test('Live voice queries RC and applies the English task once over a local WebRT
   expect(writes).toEqual([expect.objectContaining({ instance_id: 'example', command: 'switch-task', args: [english],
     expected_control: expect.objectContaining({ run_id: expect.any(String) }) })])
   await expect.poll(() => page.evaluate(() => (window as unknown as { liveMock: { results: unknown[] } }).liveMock.results)).toEqual([
-    expect.objectContaining({ instances: expect.arrayContaining([{ instance_id: 'example', can_change_task: true }]) }),
+    expect.objectContaining({
+      connector: expect.objectContaining({ configured_source: 'mock', connected: true }),
+      instances: expect.arrayContaining([expect.objectContaining({
+        instance_id: 'example', source_id: 'example', description: expect.stringContaining('无模型'),
+        can_change_task: true,
+      })]),
+    }),
     expect.objectContaining({ task_english: english, status: 'succeeded', control_owner: 'mcp', state: 'paused' }),
   ])
+  const during = await downloadEvents(page)
+  expect(during.every(event => event.liveCallId === 1)).toBe(true)
+  expect(during.map(event => event.type)).toEqual(expect.arrayContaining([
+    'live.call.connected', 'live.input_transcript.delta', 'live.output_transcript.delta', 'live.delegation.created',
+  ]))
+  expect(during.filter(event => event.type === 'live.tool.called').map(event => event.data)).toEqual([
+    { tool: 'robot_status' }, { tool: 'change_task' },
+  ])
+  expect(during).toEqual(expect.arrayContaining([
+    expect.objectContaining({ type: 'live.rc.result', data: { tool: 'robot_status', status: 'succeeded' } }),
+    ...['take', 'policy_command'].map(tool => expect.objectContaining({ type: 'live.rc.receipt', data: { tool, status: 'succeeded' } })),
+  ]))
+  expect(during.some(event => event.type === 'live.call.ended')).toBe(false)
   await page.getByRole('button', { name: '结束通话' }).click()
   await expect(page.getByText('语音通话已结束。')).toBeVisible()
   await expect(input).toHaveValue('草稿')
   await expect(page.getByRole('img', { name: '麦克风实时输入波形' })).toHaveCount(0)
   expect(await page.locator('audio').evaluate(element => (element as HTMLAudioElement).srcObject)).toBeNull()
+  await page.getByRole('button', { name: '开始语音通话' }).click()
+  await expect.poll(() => calls).toBe(2)
+  await expect(page.getByText('语音通话已结束。')).toBeVisible()
+  const events = await downloadEvents(page)
+  const second = events.filter(event => event.liveCallId === 2)
+  expect(second.map(event => event.type)).toContain('live.output_transcript.delta')
+  expect(second.map(event => event.type)).not.toContain('live.delegation.created')
+  expect(second.map(event => event.type)).not.toContain('live.tool.called')
+  expect(second.at(-1)).toMatchObject({ type: 'live.call.ended', data: { reason: 'session_closed' } })
+  for (const text of [english, '把任务改成用左手拿起红色杯子', '模型回复正文', 'live_mock', 'v=0', 'expected_control'])
+    expect(JSON.stringify(events)).not.toContain(text)
+  await page.getByRole('button', { name: '开始语音通话' }).click()
+  await expect.poll(() => page.evaluate(() => {
+    const { results, imageCameras } = (window as unknown as { liveMock: { results: Record<string, unknown>[]; imageCameras: string[] } }).liveMock
+    return { results, imageCameras }
+  }), { timeout: 18000 }).toMatchObject({
+    results: [
+      { error: expect.any(String) }, { tools: expect.arrayContaining([expect.objectContaining({ name: 'move_eef' })]) },
+      { tool: 'record' }, { tool: 'policy_command', result: { status: 'succeeded' } },
+      { cameras: ['head'], status: 'captured' }, { error: expect.any(String) },
+    ], imageCameras: ['Camera: head'],
+  })
+  await page.getByRole('button', { name: '结束通话' }).click()
+  const withPhoto = await downloadEvents(page)
+  expect((await (await request.get(api + '/test/batch-state')).json()).config.params.message).toBe('Sage MCP fixture')
+  expect(withPhoto).toContainEqual(expect.objectContaining({ type: 'live.mcp.called', data: { tool: 'record' } }))
+  expect(JSON.stringify(withPhoto)).not.toContain('base64')
+  expect(JSON.stringify(withPhoto)).not.toContain('Sage MCP fixture')
 })
 
 test('cancelling while microphone permission is pending releases late tracks without creating a session', async ({ page }) => {
@@ -102,6 +181,9 @@ test('cancelling while microphone permission is pending releases late tracks wit
   await expect(page.getByRole('img', { name: '麦克风实时输入波形' })).toHaveCount(0)
   await page.getByRole('button', { name: '取消连接' }).click()
   await expect(page.getByRole('button', { name: '开始语音通话' })).toBeVisible()
+  const cancelled = await downloadEvents(page)
+  expect(cancelled.map(event => event.type)).toEqual(['live.call.requested', 'live.call.ended'])
+  expect(cancelled.at(-1)?.data).toEqual({ reason: 'cancelled' })
   await page.evaluate(() => (window as unknown as {releaseMicrophone: () => void}).releaseMicrophone())
   await expect.poll(() => page.evaluate(() =>
     (window as unknown as {testMicrophone?: MediaStream}).testMicrophone?.getAudioTracks()[0]?.readyState)).toBe('ended')
@@ -171,5 +253,9 @@ test('microphone waveform follows input amplitude and restores the draft on a fa
     finishHandshake()
     await expect(input).toHaveValue('保留这条草稿')
     await expect(plot).toHaveCount(0)
+    const events = await downloadEvents(page)
+    expect(events.find(event => event.type === 'live.handshake')?.data).toEqual({ httpStatus: 503 })
+    expect(events.map(event => event.type)).not.toContain('live.call.connected')
+    expect(events.at(-1)).toMatchObject({ type: 'live.call.ended', data: { reason: 'connect_error' } })
   } finally { finishHandshake() }
 })

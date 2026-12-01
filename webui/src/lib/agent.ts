@@ -3,6 +3,7 @@ import { MAX_TOOL_CALLS, type AgentExchange, type ConversationTurn } from './age
 import { requestDecision, type ApiConfig, type TranslationProgress } from './translator'
 import { sameControl, type Payload, type PlanExecutor } from './commands'
 import { audit, type AuditSink } from './session-log'
+import { requestedCameras } from './camera-request'
 
 export type AgentRunOptions = {
   config: ApiConfig; input: string; gateway: AgentGateway; executor: PlanExecutor; history: ConversationTurn[];
@@ -22,6 +23,9 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentCompletio
   const check = () => { if (signal?.aborted) throw Error('已取消生成，未发送后续指令。') }
   let expected = await gateway.status()
   try {
+    const cameras = requestedCameras(options.input)
+    if (cameras.length && !gateway.cameraFrames) throw Error('当前连接无法读取相机快照。')
+    const frames = cameras.length ? await gateway.cameraFrames!(cameras, signal) : undefined
     for (let index = 0; index <= MAX_TOOL_CALLS; index++) {
       check()
       const round = index + 1
@@ -31,7 +35,7 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentCompletio
       options.onPhase?.('generating')
       const finalOnly = index === MAX_TOOL_CALLS
       const value = await (options.decide ?? requestDecision)(options.config, {
-        input: options.input, snapshot, history: options.history, exchanges, finalOnly,
+        input: options.input, snapshot, history: options.history, exchanges, frames, finalOnly,
       }, { signal, audit: (type, data) => audit(options.audit, type, data, { roundId: round }),
         onProgress: value => { if (!signal?.aborted) options.onProgress?.(round, value) } })
       check()

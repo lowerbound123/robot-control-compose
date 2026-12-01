@@ -1,5 +1,6 @@
 {
   "llm": true,
+  "provider": "compatible",
   "live": false,
   "endpoint": "",
   "model": "",

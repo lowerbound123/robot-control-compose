@@ -6,7 +6,8 @@ import { readConfig, type ApiConfig } from '@/lib/translator'
 import { useCommandPresentation } from '@/lib/command-presentation'
 import { liveTools, type LiveTool } from '@/lib/live-tools'
 import { runAgent } from '@/lib/agent'
-import { SessionLog, type AuditSink } from '@/lib/session-log'
+import { audit, SessionLog, type AuditSink } from '@/lib/session-log'
+import type { CameraId } from '@/lib/camera/types'
 import { downloadBlob, fileTime } from '@/lib/download'
 
 export type CameraStatus = {
@@ -17,6 +18,7 @@ export type CameraStatus = {
 export const useControlStore = defineStore('control', () => {
   const logCount = ref(0), logError = ref(''), transcriptCollapsed = ref(false)
   const sessionLog = new SessionLog(() => { logCount.value = sessionLog.count; logError.value = sessionLog.error })
+  let liveCallCount = 0
   let auditScope: AuditSink | undefined
   let recoveryAudit: AuditSink | undefined
   const gateway = new McpGateway(new URL('/mcp', window.location.origin), () => auditScope)
@@ -246,10 +248,11 @@ export const useControlStore = defineStore('control', () => {
       }
     }
   }
-  function createLiveTools(): LiveTool {
-    const run = liveTools(gateway, executor, emit)
-    return async (name, args, signal) => {
-      if (busy.value || (name !== 'robot_status' && (unresolved.value || uncertain.value))) throw Error('已有操作正在执行或等待回执。')
+  function createLiveSession() {
+    const observer = sessionLog.scope({ liveCallId: ++liveCallCount })
+    const run = liveTools(gateway, executor, emit, observer)
+    const runLiveTool: LiveTool = async (name, args, signal) => {
+      if (busy.value || (name === 'change_task' && (unresolved.value || uncertain.value))) throw Error('已有操作正在执行或等待回执。')
       busy.value = true
       failed.value = false
       details.value = []
@@ -257,7 +260,10 @@ export const useControlStore = defineStore('control', () => {
       translation = request
       try {
         const result = await run(name, args, AbortSignal.any([request.signal, signal]))
-        message.value = name === 'change_task' ? `已修改 ${result.instance_id} 的任务 · ${result.task_english}` : '已查询机器人状态'
+        if (name === 'change_task') message.value = `已修改 ${result.instance_id} 的任务 · ${result.task_english}`
+        else if (name === 'mcp_call') message.value = `已收到 ${result.tool} 的回执`
+        else if (name === 'mcp_catalog') message.value = '已查询 MCP 工具目录'
+        else message.value = '已查询机器人状态'
         return result
       } catch (error) {
         message.value = error instanceof Error ? error.message : '语音工具执行失败。'
@@ -269,6 +275,12 @@ export const useControlStore = defineStore('control', () => {
         persist()
       }
     }
+    return { run: runLiveTool, audit: observer, async cameraFrames(cameras: CameraId[], signal: AbortSignal) {
+      audit(observer, 'live.mcp.called', { tool: 'state' })
+      const frames = await gateway.cameraFrames(cameras, signal)
+      audit(observer, 'live.rc.result', { tool: 'state', status: 'succeeded' })
+      return frames
+    } }
   }
   async function runDirect(action: 'reset' | 'pause' | 'resume') {
     if (action === 'reset' ? !canReset.value : !canTogglePause.value) return
@@ -362,7 +374,7 @@ export const useControlStore = defineStore('control', () => {
     try { downloadBlob(new Blob([JSON.stringify(sessionLog.snapshot(), null, 2)], { type: 'application/json' }), `robot-control-ai-${fileTime()}.json`) }
     catch { logError.value = 'AI 日志导出失败，请重试；原记录仍然保留。' }
   }
-  return { liveReady: computed(() => config.value?.live === true), createLiveTools, connected, status, cameras, configError, connectionError, apiReady, directMode, inputReady, busy, translating, message, failed,
+  return { liveReady: computed(() => config.value?.live === true), createLiveSession, connected, status, cameras, configError, connectionError, apiReady, directMode, inputReady, busy, translating, message, failed,
     details, unresolved, uncertain, visible, canReset, canTogglePause, policyRunning, phase, history, showRecovery,
     logCount, logError, transcriptCollapsed, exportLog,
     start, stop, submit, reset, togglePause, cancel, reconcile, acknowledgeUnknown }

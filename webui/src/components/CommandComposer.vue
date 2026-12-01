@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef } from 'vue'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import { faArrowUp, faStop, faChevronDown, faCircleCheck, faCircleExclamation, faMicrophoneLines, faSpinner } from '@fortawesome/free-solid-svg-icons'
+import { faArrowUp, faStop, faChevronDown, faCircleCheck, faCircleExclamation, faMicrophone, faSpinner } from '@fortawesome/free-solid-svg-icons'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { useControlStore } from '@/stores/control'
@@ -54,29 +54,29 @@ function keydown(event: KeyboardEvent) {
           <Button v-if="control.uncertain" variant="outline" size="sm" :disabled="control.busy" @click="control.acknowledgeUnknown">已在 RC 核对，解除锁定</Button>
         </div>
       </div>
-      <div class="composer-shell" :data-phase="control.phase">
-        <div class="composer-halo" aria-hidden="true">
-          <span class="halo-spectrum" /><span class="halo-amber" /><span class="halo-green" /><span class="halo-red" />
+      <div class="composer-row">
+        <div class="composer-shell" :data-phase="control.phase">
+          <div class="composer-halo" aria-hidden="true">
+            <span class="halo-spectrum" /><span class="halo-amber" /><span class="halo-green" /><span class="halo-red" />
+          </div>
+          <form class="composer" @submit.prevent="submit">
+            <MicrophoneWaveform v-if="capture" :analyser="capture.analyser" />
+            <Textarea v-else ref="textarea" v-model="input" :readonly="dictating" :aria-label="control.directMode ? '命令输入' : '自然语言指令'"
+              :placeholder="control.directMode ? '每行一条 TUI 命令，例如 status 或 pause' : '输入指令，例如「开始录制」或「复位」'"
+              :maxlength="inputLimit" rows="1" class="command-input" @keydown="keydown" />
+            <Button v-if="control.inputReady && !capture" type="button" variant="ghost" size="icon" class="composer-voice-button"
+              :disabled="liveActive || dictationPhase === 'stopping'" :aria-pressed="dictating"
+              :aria-label="dictationLabel" :title="dictationLabel" @click="toggle(textarea?.$el)">
+              <FontAwesomeIcon :icon="dictating ? faStop : faMicrophone" />
+            </Button>
+            <Button v-if="control.busy" type="button" size="icon" class="send-button" aria-label="停止后续步骤" title="停止等待与后续步骤，已受理操作以 RC 回执为准" @click="control.cancel">
+              <FontAwesomeIcon :icon="faStop" />
+            </Button>
+            <Button v-else-if="!capture" type="submit" size="icon" class="send-button" aria-label="发送指令" :disabled="dictating || !input.trim() || !control.connected || !control.inputReady">
+              <FontAwesomeIcon :icon="faArrowUp" />
+            </Button>
+          </form>
         </div>
-        <form class="composer" @submit.prevent="submit">
-          <MicrophoneWaveform v-if="capture" :analyser="capture.analyser" />
-          <Textarea v-else ref="textarea" v-model="input" :readonly="dictating" :aria-label="control.directMode ? '命令输入' : '自然语言指令'"
-            :placeholder="control.directMode ? '每行一条 TUI 命令，例如 status 或 pause' : '输入指令，例如「开始录制」或「复位」'"
-            :maxlength="inputLimit" rows="1" class="command-input" @keydown="keydown" />
-          <Button v-if="control.busy" type="button" size="icon" class="send-button" aria-label="停止后续步骤" title="停止等待与后续步骤，已受理操作以 RC 回执为准" @click="control.cancel">
-            <FontAwesomeIcon :icon="faStop" />
-          </Button>
-          <Button v-else-if="!capture" type="submit" size="icon" class="send-button" aria-label="发送指令" :disabled="dictating || !input.trim() || !control.connected || !control.inputReady">
-            <FontAwesomeIcon :icon="faArrowUp" />
-          </Button>
-        </form>
-      </div>
-      <div v-if="control.apiReady || control.liveReady" class="flex flex-wrap items-center gap-2">
-        <Button v-if="control.apiReady && !control.directMode" type="button" variant="outline" size="sm"
-          :disabled="liveActive || dictationPhase === 'stopping'" :aria-pressed="dictating"
-          title="使用浏览器听写中文，确认后手动发送" @click="toggle(textarea?.$el)">
-          <FontAwesomeIcon :icon="dictating ? faStop : faMicrophoneLines" />{{ dictationLabel }}
-        </Button>
         <LiveVoice v-if="control.liveReady" :disabled="dictating" @active="liveActive = $event" @capture="capture = $event" />
       </div>
       <p v-if="notice" class="config-note" aria-live="polite">{{ notice }}</p>

@@ -29,6 +29,34 @@ describe('server-only API configuration', () => {
     expect(implementation.nginxLocation(parsed)).toContain('return 503;')
   })
 
+  it('resolves the OpenAI preset for both proxies and keeps its deployment key private', async () => {
+    const { parseConfig, publicConfig, nginxLocation } = await serverModule()
+    const settings = { provider: 'openai', model: 'gpt-5.4-mini' }
+    const config = parseConfig(settings, 'openai-env-key')
+    expect(publicConfig(config)).toEqual({ llm: true, enabled: true, model: settings.model, timeout_s: 30, effort: null })
+    const nginx = nginxLocation(config)
+    expect(nginx).toContain('https://api.openai.com/v1/chat/completions')
+    expect(nginx).toContain('proxy_ssl_name "api.openai.com"')
+    expect(nginx).toContain('Bearer openai-env-key')
+    expect(config.live_key).toBe('')
+    const separate = parseConfig({ ...settings, api_key: 'text-key', live: true }, 'voice-key')
+    expect(separate).toMatchObject({ api_key: 'text-key', live_key: 'voice-key' })
+    expect(parseConfig(settings).enabled).toBe(false)
+    expect(parseConfig({ ...settings, model: '' }, 'key').enabled).toBe(false)
+    expect(parseConfig({ ...settings, llm: false }, 'key').enabled).toBe(false)
+  })
+
+  it('never resolves an OpenAI environment key for a custom endpoint', async () => {
+    const { parseConfig } = await serverModule()
+    for (const patch of [{}, { provider: 'compatible' }]) {
+      const config = parseConfig({ ...privateConfig, ...patch, api_key: '', live: true }, 'voice-key')
+      expect(config).toMatchObject({ endpoint: privateConfig.endpoint, enabled: true, api_key: '', live_key: 'voice-key' })
+    }
+    expect(() => parseConfig({ ...privateConfig, provider: 'openai' }, 'voice-key')).toThrow()
+    expect(() => parseConfig({ ...privateConfig, provider: 'typo' })).toThrow()
+    expect(() => parseConfig({ provider: 'openai', model: 'fixture' }, 'bad\nkey')).toThrow()
+  })
+
   it.each([
     { endpoint: 'file:///tmp/secret' }, { endpoint: 'https://user:pass@example.com/v1' },
     { endpoint: 'https://@example.com/v1' }, { endpoint: 'https://example.com/v1#fragment' },

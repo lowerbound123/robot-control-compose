@@ -1,14 +1,15 @@
 import { decisionSchema, type AgentDecision, type CapabilitySnapshot } from './agent-capabilities'
 import type { Payload } from './commands'
 import type { ApiConfig } from './translator'
+import type { CameraFrame } from './camera-request'
 
 export type ConversationTurn = { input: string; message: string; status: string; outcome: string; facts?: Payload[] }
 export type AgentExchange = { decision: AgentDecision; result: Payload }
-export type AgentPromptInput = { input: string; snapshot: CapabilitySnapshot; history: ConversationTurn[]; exchanges: AgentExchange[]; finalOnly?: boolean }
+export type AgentPromptInput = { input: string; snapshot: CapabilitySnapshot; history: ConversationTurn[]; exchanges: AgentExchange[]; frames?: CameraFrame[]; finalOnly?: boolean }
 export const MAX_TOOL_CALLS = 8
 const MAX_REQUEST_BYTES = 256 * 1024
 
-export const AGENT_SYSTEM_PROMPT = `你是 Robot Control 的 MCP 操作助手。你的职责是理解用户意图，使用本轮真实发现的工具完成查询、配置、策略管理、已注册任务或运动操作，并准确报告结果。
+export const AGENT_SYSTEM_PROMPT = `你叫 Sage，是 robot-control-compose 工程的机器人控制助手。你的职责是理解用户意图，使用本轮实际发现的全部结构化 MCP 工具完成查询、配置、策略管理、已注册任务或运动操作，并准确报告结果。
 
 一、角色与目标
 直接完成用户明确要求且参数齐备的操作，不为常规已授权操作重复索要确认。信息缺失时先查询；只有查询无法解决的必需参数或目标歧义才向用户提问。不要自行扩大任务、增加运动、保存配置、重试或恢复运行。
@@ -26,7 +27,7 @@ MCP 默认只读。查询、录制状态与录制开关不需要接管。其他�
 选择是否等待业务结果前，先根据本轮 status、policy_commands/help 和必要的 show 查询，核对当前实际运行的 policy 或原生链成员、当前任务和结束条件。只有当前运行组中有 policy 明确支持本次任务的 completed/terminated 结果回传（runtime.finish），且用户本次要求等待该结果时，才使用 return_and_wait。已安装但未运行的策略能力不算；链里仅有持续产生动作、保持或推理的 policy 时不能等待。存在演示结果命令或框架支持 runtime.finish，也不代表每次运行会自行产生结果。
 如果当前运行组没有可等待的 policy，或能力说明不足以确认本次任务会回传结果，使用普通 return，不创建业务等待任务，并如实说明已恢复运行、当前无法自动确认任务完成。不能仅因用户说“执行任务”“继续”或“告诉我结果”就推断 policy 会结束。已在运行时只查询并报告状态，不为等待结果重新接管或重启任务。
 return_and_wait 的 timeout_s=0 仍会创建业务等待任务，不等同于普通 return 的 no wait。等待参数由执行器设置；不要用缩短等待、反复 get_policy_result 或自动改用 return_and_wait 来等待没有结果回传的 policy。命令处理时限 timeout_s（包括 -1）也不是 policy 会报告业务结果的证据。
-不使用人工文本批次、递归 MCP 或本地面板命令。不请求图像；当前会话只提供文本与结构化反馈。控制代次、等待参数、超时和回执轮询由执行器管理，不能在 arguments 中填写这些字段。
+不使用人工文本批次、递归 MCP 或本地面板命令。用户明确要求看图时，网页会随当前问题附上相应 MCP 快照，图像标签是相机名。只有实际收到图片才描述画面。控制代次、图像、等待参数、超时和回执轮询由执行器管理，不能在 arguments 中填写这些字段。
 
 五、结果与失败
 严格区分“已受理”“已成功完成”“失败”“取消”“等待结束但结果未知”。没有终态回执时不能说执行成功。普通操作看 get_operation，策略业务任务看 get_policy_result；result.outcome=terminated 是任务终止，绝不能报告为 completed。
@@ -79,15 +80,18 @@ export function compactToolResult(result: Payload, limit = 8000): Payload {
   return summary
 }
 
-export function buildAgentRequest(config: ApiConfig, prompt: AgentPromptInput): Payload & { messages: { role: string; content: string }[] } {
+type ChatMessage = { role: string; content: string | ({ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } })[] }
+
+export function buildAgentRequest(config: ApiConfig, prompt: AgentPromptInput): Payload & { messages: ChatMessage[] } {
   const history = recentConversation(prompt.history)
+  const inputMessage: ChatMessage = { role: 'user', content: prompt.input }
   let excerptLimit = 8000
   for (;;) {
     const { managed: _managed, ...capabilities } = prompt.snapshot
     const messages = [
       { role: 'system', content: AGENT_SYSTEM_PROMPT + (prompt.finalOnly ? '\n本次工具调用已达到上限。现在只能总结已确认结果和未完成事项，tool_call 必须为 null。' : '') },
       { role: 'user', content: JSON.stringify({ kind: 'live_capabilities_and_context', capabilities, recent_conversation: history }) },
-      { role: 'user', content: prompt.input },
+      inputMessage,
       ...prompt.exchanges.flatMap(exchange => [
         { role: 'assistant', content: JSON.stringify(exchange.decision) },
         { role: 'user', content: JSON.stringify({ kind: 'tool_result_data', tool: exchange.decision.tool_call,
@@ -95,7 +99,15 @@ export function buildAgentRequest(config: ApiConfig, prompt: AgentPromptInput): 
       ]),
     ]
     const body = { model: config.model, stream: true, messages, ...(config.effort ? { reasoning_effort: config.effort } : {}) }
-    if (new TextEncoder().encode(JSON.stringify(body)).byteLength <= MAX_REQUEST_BYTES) return body
+    if (new TextEncoder().encode(JSON.stringify(body)).byteLength <= MAX_REQUEST_BYTES) {
+      if (prompt.frames?.length) {
+        inputMessage.content = [{ type: 'text', text: prompt.input }]
+        for (const frame of prompt.frames)
+          inputMessage.content.push({ type: 'text', text: frame.camera }, { type: 'image_url', image_url: { url: frame.url } })
+        if (new TextEncoder().encode(JSON.stringify(body)).byteLength > 4 * 1024 * 1024) throw Error('相机快照超过 4 MiB，请指定较少的视角。')
+      }
+      return body
+    }
     if (history.length) { history.shift(); continue }
     if (excerptLimit > 2000) { excerptLimit = 2000; continue }
     throw Error('工具目录或本轮上下文过大，未发送 AI 请求；请缩小查询范围。')

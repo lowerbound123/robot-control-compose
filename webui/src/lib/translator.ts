@@ -22,7 +22,9 @@ export async function requestDecision(config: ApiConfig, prompt: AgentPromptInpu
   const timeout = setTimeout(() => { timedOut = true; controller.abort() }, config.timeout_s * 1000)
   try {
     if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError')
-    audit(options.audit, 'model.request', body)
+    audit(options.audit, 'model.request', prompt.frames?.length ? { ...body, messages: body.messages.map(message =>
+      Array.isArray(message.content) ? { ...message, content: prompt.input } : message) } : body)
+    if (prompt.frames?.length) audit(options.audit, 'model.image_inputs', { cameras: prompt.frames.map(frame => frame.camera) })
     const response = await (options.fetcher ?? fetch)('/ai/chat/completions', {
       method: 'POST', signal: controller.signal, credentials: 'omit', redirect: 'error', mode: 'same-origin',
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),

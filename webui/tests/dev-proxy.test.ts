@@ -3,6 +3,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { afterEach, expect, it, vi } from 'vitest'
+import { runAgent } from '../src/lib/agent'
+import { PlanExecutor } from '../src/lib/commands'
+import { readConfig, requestDecision } from '../src/lib/translator'
+import { decision, finalDecision, fixtureGateway } from './agent-fixtures'
 
 const cleanup: (() => Promise<void> | void)[] = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close() })
@@ -48,6 +52,47 @@ it('sanitizes config and proxies a no-CORS API with server-owned target and key'
   expect(await response.json()).toEqual({ ok: true })
   expect(calls).toEqual([{ path: '/no-cors?version=1', auth: 'Bearer server-private-canary',
     origin: undefined, cookie: undefined, body: { model: 'fixture' } }])
+})
+
+it.each(['openai', 'compatible'])('runs Sage tool and camera turns through the %s text proxy', async provider => {
+  const official = provider === 'openai'
+  const model = official ? 'gpt-5.4-mini' : 'deepseek-fixture'
+  const endpoint = official ? 'https://api.openai.com/v1/chat/completions' : 'https://compatible.example/v1/chat/completions'
+  const origin = await proxy('', { provider, model, endpoint: official ? '' : endpoint, api_key: official ? '' : 'compatible-key' })
+  const localFetch = globalThis.fetch
+  const image = 'data:image/jpeg;base64,/9j/2Q=='
+  const cameraFrames = vi.fn(async () => [{ camera: 'head' as const, url: image }])
+  const gateway = { ...fixtureGateway(), cameraFrames }
+  const calls = [decision('status'), finalDecision, finalDecision]
+  let round = 0
+  const upstream = vi.fn(async (url, init) => {
+    expect(url).toBe(endpoint)
+    expect(init.headers.Authorization).toBe('Bearer ' + (official ? 'openai-key' : 'compatible-key'))
+    const body = JSON.parse(init.body.toString())
+    expect(body).toMatchObject({ model, stream: true })
+    expect(body.messages[0].content).toContain('你叫 Sage')
+    expect(JSON.parse(body.messages[1].content).capabilities.tools).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'status' })]))
+    if (round < 2) expect(body.messages[2].content).toBe('查询当前状态')
+    else expect(body.messages[2].content).toContainEqual({ type: 'image_url', image_url: { url: image } })
+    if (round === 1) expect(JSON.parse(body.messages.at(-1).content)).toMatchObject({ kind: 'tool_result_data', result: { state: 'paused' } })
+    const choice = calls[round++]
+    const chunks = [{ delta: { role: 'assistant', content: '' }, finish_reason: null },
+      { delta: { content: JSON.stringify(choice) }, finish_reason: null }, { delta: {}, finish_reason: 'stop' }]
+    return new Response(chunks.map(chunk => 'data: ' + JSON.stringify({ object: 'chat.completion.chunk', choices: [{ index: 0, ...chunk }] })
+      + '\n\n').join('') + 'data: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } })
+  })
+  vi.stubEnv('OPENAI_API_KEY', 'openai-key')
+  vi.stubGlobal('fetch', upstream)
+  try {
+    const config = readConfig(await (await localFetch(origin + '/config.json')).json())
+    const run = (input: string) => runAgent({ config, input, gateway, executor: new PlanExecutor(gateway), history: [],
+      decide: (cfg, prompt, options) => requestDecision(cfg, prompt, { ...options, fetcher: (path, init) => localFetch(origin + path, init) }) })
+    expect(await run('查询当前状态')).toMatchObject({ executed: 1, message: finalDecision.message })
+    expect(cameraFrames).not.toHaveBeenCalled()
+    expect(await run('看看头部相机画面')).toMatchObject({ executed: 0, message: finalDecision.message })
+    expect(cameraFrames).toHaveBeenCalledTimes(1)
+    expect(upstream).toHaveBeenCalledTimes(3)
+  } finally { vi.unstubAllGlobals(); vi.unstubAllEnvs() }
 })
 
 it('blocks cross-origin requests, wrong methods and unconfigured AI before calling upstream', async () => {
@@ -145,6 +190,25 @@ it('cancels upstream when a streaming browser disconnects', async () => {
   await close
 })
 
+it('forwards visual chat requests above the text budget without expanding the Live handshake limit', async () => {
+  const image = 'data:image/jpeg;base64,' + 'A'.repeat(300 * 1024)
+  const upstream = await listen(async (req, res) => {
+    const body = []
+    for await (const chunk of req) body.push(chunk)
+    const value = JSON.parse(Buffer.concat(body).toString())
+    res.end(JSON.stringify({ received: value.messages[0].content[0].image_url.url === image }))
+  })
+  vi.stubEnv('OPENAI_API_KEY', 'local-only')
+  try {
+    const origin = await proxy(upstream, { live: true })
+    const init = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+      messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: image } }] }],
+    }) }
+    expect(await (await fetch(origin + '/ai/chat/completions', init)).json()).toEqual({ received: true })
+    expect((await fetch(origin + '/ai/live/session', init)).status).toBe(413)
+  } finally { vi.unstubAllEnvs() }
+})
+
 it('creates Live sessions using only the supplied SDP and a dedicated server key', async () => {
   const localFetch = globalThis.fetch
   const key = 'live-test-only'
@@ -156,6 +220,13 @@ it('creates Live sessions using only the supplied SDP and a dedicated server key
     expect(session.model).toBe('gpt-live-1.1')
     expect(session.instructions).toContain('实际执行只提交英文任务文本')
     expect(session.delegation.responses.instructions).toContain('实际执行只提交英文任务文本')
+    for (const instructions of [session.instructions, session.delegation.responses.instructions]) {
+      expect(instructions).toContain('你叫 Sage')
+      expect(instructions).toContain('robot-control-compose')
+      expect(instructions).toContain('connector')
+      expect(instructions).toContain('robot_status')
+    }
+    expect(session.delegation.responses.tools.map((t: { name: string }) => t.name)).toEqual(expect.arrayContaining(['mcp_catalog', 'mcp_call', 'camera_snapshot']))
     expect(transport).toEqual({ type: 'webrtc', sdp: 'v=0\r\nlocal' })
     return Response.json({ session: { id: 'offline' }, transport: { type: 'webrtc', sdp: 'answer' } }, { status: 201 })
   })

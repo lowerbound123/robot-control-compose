@@ -21,19 +21,38 @@ chmod 600 webui/config.json
 
 页面顶部为路由标签、连接状态、暂停／恢复、AI 日志导出与复位按钮，中间按左腕、头部、右腕横排，底部是自然语言输入。窄窗口时图像换行并在主体区域内滚动，导航与输入框始终留在窗口中。点击画面进入对应单图页：`/monitor/left_wrist`、`/monitor/head`、`/monitor/right_wrist`。单图页保持画面比例，保留顶部操作和底部 AI 区域；点击顶部“监控”返回三路总览。尚无可视化策略编排页。
 
-### 语音转文字（文字助手）
+### 语音转文字
 
-配置好 DeepSeek 等文字模型后，在输入框下点击“语音转文字”并允许使用麦克风。默认听写普通话，识别文字显示在光标位置，选中文字时会替换选区。点击“结束听写”后可以核对、修改，再按 Enter 或点击发送。只有发送后的文字进入现有自然语言助手，并沿用原有的工具和回执流程。
+点击发送键左侧的话筒“语音转文字”并允许使用麦克风。默认听写普通话，识别文字显示在光标位置，选中文字时会替换选区。点击“结束听写”后可以核对、修改，再按 Enter 或点击发送。文字助手模式按自然语言指令处理，人工命令模式按输入框中的 TUI 命令逐行提交。
 
-听写可独立于 GPT‑Live 使用，无需 OpenAI Key。识别由浏览器的 Web Speech API 提供，部分浏览器会将音频发送给浏览器厂商的识别服务，实际可用性取决于浏览器、网络和麦克风权限。听写与实时通话共用麦克风，两者一次使用一个。人工 TUI 命令模式只提供原有文本入口。[浏览器语音识别说明](https://developer.mozilla.org/en-US/docs/Web/API/SpeechRecognition)
+听写可独立于 GPT‑Live 使用，无需 OpenAI Key。识别由浏览器的 Web Speech API 提供，部分浏览器会将音频发送给浏览器厂商的识别服务，实际可用性取决于浏览器、网络和麦克风权限。听写与实时通话共用麦克风，两者一次使用一个。[浏览器语音识别说明](https://developer.mozilla.org/en-US/docs/Web/API/SpeechRecognition)
 
 ### GPT-Live 实时语音
 
+GPT-Live 语音助手和文字助手都叫 **Sage**。文字助手可使用 OpenAI 官方 API、DeepSeek 或其他兼容服务。两者使用当前 RC 发布的全部结构化 MCP 工具，可查询状态和配置，管理策略、策略链、连接器和录制，按实际参数发送运动或归还控制权。以 RC 的接管要求、参数校验和回执判断结果。人工文本批次及其取消工具保留给操作者。
+
 在部署机的私有 `webui/config.json` 中加入 `"live": true`，并在启动 Compose 的环境或项目私有 `.env` 中设置 `OPENAI_API_KEY`。`live` 默认关闭。语音和文本助手可独立配置，例如仅使用语音和人工文本命令时，文件内容可为 `{"llm":false,"live":true}`。Live 使用官方 OpenAI 接口，创建会话需要访问 `gpt-live-1.1` 和用于处理工具请求的 `gpt-6-luna`。文本助手继续使用原有模型配置。
 
-重建 WebUI 并按原部署覆盖参数重新创建 WebUI 容器。开发模式在启动 Vite 的环境中设置同名密钥。开启 Live 并提供密钥后，输入框下方会显示“开始语音通话”。通过 localhost 或 HTTPS 访问，允许浏览器使用麦克风。浏览器需要能通过 WebRTC 连接 OpenAI，麦克风音频在通话期间发送。麦克风开始采集后，文字输入框切换为随本地音量变化的实时波形，静音时显示水平线。点击“结束通话”后恢复文字输入和原有草稿。媒体、会话创建和工具协议见 [OpenAI WebRTC 文档](https://developers.openai.com/api/docs/guides/voice-webrtc?api=live) 与 [Live 工具委托文档](https://developers.openai.com/api/docs/guides/live-delegation)。
+重建 WebUI 并按原部署覆盖参数重新创建 WebUI 容器。开发模式在启动 Vite 的环境中设置同名密钥。开启 Live 并提供密钥后，输入框右侧会显示独立的电话按钮“开始语音通话”。通过 localhost 或 HTTPS 访问，允许浏览器使用麦克风。浏览器需要能通过 WebRTC 连接 OpenAI，麦克风音频在通话期间发送。麦克风开始采集后，文字输入框切换为随本地音量变化的实时波形，静音时显示水平线。点击“结束通话”后恢复文字输入和原有草稿。媒体、会话创建和工具协议见 [OpenAI WebRTC 文档](https://developers.openai.com/api/docs/guides/voice-webrtc?api=live) 与 [Live 工具委托文档](https://developers.openai.com/api/docs/guides/live-delegation)。
 
-可问“现在谁持有控制权？”或“把当前策略的任务改成用左手拿起红色杯子”。Live 用中文交流，查询当前实例后，把任务翻译成英文，如 `Pick up the red cup with the left hand.`，再提交给该实例已注册的 `switch-task`。有多个可用实例且目标含糊时，助手应先询问。修改成功后仍由 MCP 持有控制权并保持暂停，网页显示实际提交的英文任务。已受理操作以 RC 回执为准。语音工具范围为状态查询与任务修改，相机画面留在监控页。
+可问“这个工程里 RC、connector 和 policy 怎么分工？”或“现在用的连接器和策略是什么？”。每次新建通话时，语音模型和委托模型都会收到相同的工程背景。涉及当前部署时，助手通过 `robot_status` 查询控制频率、连接配置来源及连接状态、控制权、已安装策略和已加载实例的用途。连接配置来源不能证明已经在真机上执行任务。
+
+也可说“把当前策略的任务改成用左手拿起红色杯子”。Live 用中文交流，查询当前实例后，把任务翻译成英文，如 `Pick up the red cup with the left hand.`，再提交给该实例已注册的 `switch-task`。有多个可用实例且目标含糊时，助手应先询问。修改成功后仍由 MCP 持有控制权并保持暂停，网页显示实际提交的英文任务。已受理操作以 RC 回执为准。对其他操作，语音后台使用 `mcp_catalog` 发现工具和参数，再用 `mcp_call` 逐条调用。WebUI 在执行前复核实例、参数和控制代次。
+
+**按需看图。** 可以说或输入“看看头部相机画面”“看看左腕和右腕相机画面”或“看看三路相机画面”。明确看图但未点名视角时使用头部。文字助手将 MCP 的单次 `state` 快照作为带相机名的 `image_url` 发给当前配置的视觉模型；语音会话的 `camera_snapshot` 只接受当次用户语音指明的视角，将 JPEG 交给委托模型。普通状态查询和运动默认只传结构化数据。语音图片按 WebRTC 的消息大小上限缩放，日志只记录看图操作的元数据。
+
+通话中或挂断后，点击顶部“导出 AI 运行日志”即可下载当前页面的 JSON，刷新或关闭页面前请先导出。按 `liveCallId` 找到本页的第几通电话，按 `sequence` 和 `timestamp` 查看顺序：
+
+| 事件 | 含义 |
+| --- | --- |
+| `live.handshake`、`live.call.connected` | 建立会话的 HTTP 状态、收到通话接通事件 |
+| `live.input_transcript.delta` | 服务返回了一段用户语音的转写 |
+| `live.output_transcript.delta` | 服务返回了一段模型回复的转写 |
+| `live.delegation.created`、`live.delegation.response.started` | 模型发起后台委托、委托模型开始一轮处理 |
+| `live.tool.called`、`live.tool.finished` | WebUI 调用的语音工具及其执行状态 |
+| `live.rc.result`、`live.rc.receipt` | 只读状态查询返回结果，或 RC 返回 `take`、`policy_command` 的操作回执状态 |
+
+`live.call.ended` 记录结束原因。两种转写事件只标记收到片段的时间，可以用来区分“用户语音已有转写”“模型已经回复”“进入了工具委托”。语音诊断仅记录元数据，不包含原始音频、转写正文、任务参数或工具结果正文。左侧话筒的浏览器听写独立于电话通话。
 
 ### 浅色与深色主题
 
@@ -98,7 +117,23 @@ unset RC_WEBUI_UPSTREAM
 
 ## API 配置
 
-编辑忽略的服务端私有文件 `webui/config.json`，兼容旧配置，新增可选 `effort`：
+### OpenAI 官方文字模型
+
+在服务端私有文件 `webui/config.json` 选择 `openai`，并填写 API 项目有权使用的模型。例如，下面的配置使用支持文字、图片输入和流式回复的 GPT-5.4 mini。[模型说明](https://developers.openai.com/api/docs/models/gpt-5.4-mini)
+
+```json
+{
+  "llm": true,
+  "provider": "openai",
+  "model": "gpt-5.4-mini"
+}
+```
+
+在启动 Vite 或 Compose 的环境中设置 `OPENAI_API_KEY`。文字助手会向固定的 `https://api.openai.com/v1/chat/completions` 发送请求，`endpoint` 可省略。若文字模型使用独立密钥，在私有文件中设置 `api_key` 即可优先用于文字请求。缺少密钥或模型时，文字发送不可用。需要同时通话时保留 `"live": true`，语音仍使用环境中的密钥。[Chat Completions 接口](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)
+
+### DeepSeek 与其他兼容服务
+
+原有配置可以直接使用。`provider` 省略或设为 `"compatible"` 时，地址和密钥均取自私有配置文件，`OPENAI_API_KEY` 仅供启用的 GPT-Live 通话使用。
 
 ```json
 {
@@ -113,7 +148,9 @@ unset RC_WEBUI_UPSTREAM
 
 `endpoint` 是完整 HTTP(S) 请求地址，不自动追加路径，允许路径前缀和查询参数，不允许用户名、密码、fragment、控制字符或反斜线。非 ASCII 路径/参数使用 URL 百分号编码；Nginx 代理会把其中的字面 `$` 编码为 `%24`，避免变量展开。`localhost` 现在指 **WebUI 容器自身**；宿主服务使用已配置的 `host.docker.internal`，远端服务填写容器可达地址。`timeout_s` 大于 0 且不超过 120，限制每一次模型调用。`effort` 缺省或为 `null` 时不发送推理强度参数；可选 `none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max`，逐轮映射为 `reasoning_effort`。具体值需由所用模型支持；供应商拒绝时显示错误，不删除参数重试。空 Key 可用于无需鉴权的本地服务，非空 Key 按标准 Bearer token 字符校验。
 
-私有文件只读挂载到 `/run/robot-control-webui/config.json`，位于网页目录之外。固定基础镜像自带的 njs 仅在容器启动时运行一次，校验配置并生成权限为 0600 的 Nginx 代理配置。浏览器读取的 `/config.json` 是另外生成的公共元数据，只有 `llm`、`enabled`、`model`、`timeout_s`、`effort`，不包含真实 endpoint 或 Key。Key 不进入 Git、镜像、前端构建产物或浏览器请求头。
+### 应用配置
+
+私有文件只读挂载到 `/run/robot-control-webui/config.json`，位于网页目录之外。固定基础镜像自带的 njs 仅在容器启动时运行一次，校验配置并生成权限为 0600 的 Nginx 代理配置。浏览器读取的 `/config.json` 包含 `llm`、`enabled`、`model`、`timeout_s`、`effort` 与可选的 `live`。密钥和上游地址仅用于服务端代理。
 
 修改私有文件后重新创建 WebUI 容器，再刷新页面；仅修改配置不需要 build：
 
@@ -125,7 +162,7 @@ unset RC_WEBUI_UPSTREAM
 
 浏览器只向当前页面来源发送 JSON POST，不携带 AI Key；Nginx 只转发到服务端配置的固定上游，独立设置 AI 的 Host 和 Authorization，不接受请求参数改写目标。跨来源请求、非 POST 或非 JSON 请求被拒绝。HTTPS 上游启用 SNI 与系统 CA 证书校验，证书链校验深度放宽到 4 级（Nginx 默认 1 级）；Let's Encrypt Root YE 等新层级会发送 leaf 加多级中间证书，默认深度会把合法链误判为 502。请求不自动重试，上游 3xx 响应按 502 处理。认证、限流及其他接口错误使用本地通用错误内容，保留 HTTP 状态，避免回显凭据或私有地址。
 
-endpoint/model 留空时三路监控和复位仍可用，AI 发送不可用。私有配置缺失或格式非法会阻止 WebUI 启动，诊断不输出配置值。网络、鉴权、超时或响应错误不提交控制操作。
+文字助手配置不全时三路监控和复位仍可用，AI 发送不可用。私有配置缺失或格式非法会阻止 WebUI 启动，诊断不输出配置值。网络、鉴权、超时或响应错误不提交控制操作。
 
 RC 的 `ROBOT_CONTROL_MCP_TOKEN` 独立于 AI Key，由 Nginx 转发时添加，不出现在浏览器配置中。代理接受标准 Bearer token 字符；无效配置会让 WebUI 启动失败且不输出 token。
 
@@ -160,7 +197,7 @@ AI 模式默认发送 `stream: true`，通过同源代理实时接收 SSE。输�
 
 日志区域左右增加边线，顶部中央圆角三角按钮控制展开／收起。默认展开，收起后仍记录输出，新消息不自动展开；折叠状态在站内路由切换时保留。折叠不隐藏执行状态、取消按钮和回执恢复入口，也不改变 AI 执行。
 
-顶部“导出”下载本次页面会话的完整 AI 运行日志 JSON，不受最近 50 次展示和操作详情条数上限影响。记录包含用户输入、每轮实际模型请求、收到的原始响应片段、正文和真实思考字段、模型提出的工具调用、实际提交参数、完整 MCP 返回和操作回执、校验拒绝、错误、取消与最终状态。失败的命令尝试及中断前已收到的部分同样保留，沿用现有响应大小限制。
+顶部“导出”下载本次页面会话的完整 AI 运行日志 JSON，不受最近 50 次展示和操作详情条数上限影响。文字助手的记录包含用户输入、每轮实际模型请求、收到的原始响应片段、正文和真实思考字段、模型提出的工具调用、实际提交参数、完整 MCP 返回和操作回执、校验拒绝、错误、取消与最终状态。失败的命令尝试及中断前已收到的部分同样保留，沿用现有响应大小限制。语音通话的诊断字段见上文“GPT-Live 实时语音”。
 
 可在执行过程中导出截至点击时刻的快照，下载不会中断执行。JSON 包含格式版本、会话标识、开始／导出时间、顺序号、请求与轮次关联，以及 `complete` 和 `recordingError` 记录完整性字段；`complete` 表示记录过程没有检测到丢失，并不表示其中每个操作已经执行完毕。日志保存在本页内存中，刷新清空，不采集鉴权头或服务端私有配置；导出文件可能包含用户指令和工具返回的业务信息。
 
@@ -182,7 +219,7 @@ AI 模式默认发送 `stream: true`，通过同源代理实时接收 SSE。输�
 
 ### 动态能力与逐轮执行
 
-每次调用模型前重新获取 MCP 初始化说明、工具目录（description、inputSchema、annotations）以及 `status`、`policies`、`policy_commands`、`help`、`props`。工具目录覆盖配置、策略链、policy 注册命令、重载重试、运动、日志和任务查询；新增注册命令不需要修改前端白名单。`tui_command` 和 `cancel_tui_command` 仅供人工直接模式和工具栏操作，不向 AI 开放。工具调用强制不附带图像；三路监控不受影响。
+每次调用模型前重新获取 MCP 初始化说明、工具目录（description、inputSchema、annotations）以及 `status`、`policies`、`policy_commands`、`help`、`props`。工具目录覆盖配置、策略链、policy 注册命令、重载重试、运动、日志和任务查询；新增注册命令不需要修改前端白名单。`tui_command` 和 `cancel_tui_command` 仅供人工直接模式和工具栏操作，不向 AI 开放。普通工具调用默认不附带图像；仅本轮明确要求看图时单独读取指定视角的 MCP 快照。
 
 提示词独立定义角色、执行流程、参数、控制语义、结果和上下文规则。模型每轮输出 `{ "message": "本轮说明", "tool_call": { "name": "工具名", "arguments": {} } }`，只选择一个工具；`tool_call: null` 表示最终答复或询问缺失参数。有效 JSON 答复中若缺少 `tool_call`，也按 `null` 处理，不调用工具；其他字段仍须通过校验。执行器取得真实结果后才开始下一轮，沿用兼容 Chat Completions 流式 JSON，不要求原生 function calling。
 
@@ -190,7 +227,7 @@ AI 模式默认发送 `stream: true`，通过同源代理实时接收 SSE。输�
 
 例如“把 example 的消息改成测试”：先读当前配置，明确 `instance_id`，必要时显式 `take`，随后调用 `policy_command` 并核实回执。链内存在 `example-0`、`example-1` 时分别展示和校验，不能把来源名当作明确实例。切换、链应用、重载或重新初始化后重新发现实例目录。获取失败或描述不完整时停止，不猜测工具。
 
-工具参数按实时 Schema 校验；policy 命令另核对 manifest 的参数数量和 JSON 原生类型、目标已加载且可运行。控制代次、图像和等待参数由执行器管理，不接受模型填写。所有工具描述完整保留；请求超过 256KiB 时先删除较早历史，再将大工具结果变成带 `truncated` 标识的节选，并保留操作 ID、状态、目标和错误。仍无法容纳时明确报错。
+工具参数按实时 Schema 校验；policy 命令另核对 manifest 的参数数量和 JSON 原生类型、目标已加载且可运行。控制代次、图像和等待参数由执行器管理，不接受模型填写。所有工具描述完整保留；文字上下文超过 256KiB 时先删除较早历史，再将大工具结果变成带 `truncated` 标识的节选，并保留操作 ID、状态、目标和错误。仍无法容纳时明确报错。
 
 查询和录制不接管；其他写操作按工具要求明确调用 `take`。复位、切换和生命周期操作完成后保持暂停及 MCP 控制权，只有用户明确要求运行、继续或归还时恢复。停止按钮取消模型请求和后续工具调用，已受理操作仍由 RC 收尾。失败、控制变化、受理未知和等待超时停止自动执行；不会自动重发写操作、冷重试、回滚或恢复旧步骤。
 
