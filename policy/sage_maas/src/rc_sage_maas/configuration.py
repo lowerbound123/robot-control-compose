@@ -52,6 +52,13 @@ def load_service(path, root, instance, embodiment):
     return service
 
 
+def switch_model(context, config_path):
+    path = resolve_config_path(config_path, context.root)
+    load_service(path, context.root, context.config['id'], context.embodiment)
+    selected = path.relative_to(context.root) if path.is_relative_to(context.root) else path
+    return {'params.model_config_path': str(selected)}
+
+
 def transition(params):
     return TrajectoryAddTransition(**{key: params[key] for key in TrajectoryAddTransition.SETTINGS})
 

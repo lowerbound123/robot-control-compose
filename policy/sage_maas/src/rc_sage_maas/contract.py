@@ -4,7 +4,6 @@ from math import isclose, isfinite
 import numpy as np
 
 from rc_internvla_maas.backend import CAMERAS, MaasError
-from rc_internvla_maas.images import resize_rgb
 
 JOINTS = (0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12)
 GRIPPERS = (6, 13)
@@ -59,7 +58,7 @@ class Contract:
                 frame = np.asarray(images[name])
                 if frame.ndim != 3 or frame.shape[-1] != 3 or frame.dtype != np.uint8 or not frame.size:
                     raise MaasError(f'{name} must be nonempty RGB uint8')
-                frames[role] = resize_rgb(frame, self.sizes[role])
+                frames[role] = frame
         return state, frames
 
     def actions(self, reply, seq, observed_at):

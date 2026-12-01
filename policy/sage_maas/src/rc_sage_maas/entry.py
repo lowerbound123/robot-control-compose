@@ -1,5 +1,6 @@
 """Worker callbacks. Only RC installs, publishes and consumes action targets."""
 import threading
+from time import monotonic
 
 import numpy as np
 from rc_policy_sdk.actions import ActionChunk, normalize_actions
@@ -20,7 +21,8 @@ class SagePolicy:
         self.task = params['task']
         self.stopped = self.failed = False
         self._lock = threading.Lock()
-        self._metrics = dict(pending=0, inference_count=0, cached_actions=0, context_state='ready')
+        self._pending_request = None
+        self._metrics = dict(request_count=0, inference_count=0, predict_ms='—', cached_actions=0, context_state='ready')
         try:
             self.backend.load()
             self.last_rows = self.backend.contract.horizon
@@ -62,9 +64,15 @@ class SagePolicy:
         if len(old) > max(0, self.last_rows - x):
             self._record(cached_actions=len(old))
             return old
-        self._record(pending=1, last_submission_actions=runtime.consumed_actions)
+        timeout = p['inference_timeout_s']
+        started = monotonic()
+        with self._lock:
+            self._pending_request = (started, started + timeout)
+            self._metrics['last_submission_actions'] = runtime.consumed_actions
+            self._metrics['request_count'] += 1
+        new = None
         try:
-            new = backend.infer(state['qpos'], images, self.task, p['inference_timeout_s'])
+            new = backend.infer(state['qpos'], images, self.task, timeout)
         except EpisodeStopped as stop:
             self.stopped = True
             self._record(cached_actions=0, context_state='stopped')
@@ -75,10 +83,12 @@ class SagePolicy:
             self._record(context_state='failed', cached_actions=0)
             raise
         finally:
-            self._record(pending=0)
-        self.last_rows = len(new)
-        with self._lock:
-            self._metrics['inference_count'] += 1
+            with self._lock:
+                self._pending_request = None
+                self._metrics['predict_ms'] = (monotonic() - started) * 1000
+                if new is not None:
+                    self.last_rows = len(new)
+                    self._metrics['inference_count'] += 1
         if p['pipelined'] and len(old):
             blend = transition(p)
             if runtime.defer_action_transition:
@@ -97,13 +107,18 @@ class SagePolicy:
     def monitor(self):
         with self._lock:
             metrics = dict(self._metrics)
+            pending = self._pending_request
+            now = monotonic()
+            metrics.update(pending=int(pending is not None), last_chunk_rows=self.last_rows,
+                           pending_age_ms=(now - pending[0]) * 1000 if pending else 0.,
+                           pending_remaining_ms=max(0., pending[1] - now) * 1000 if pending else 0.)
         backend = self.backend
         params = self.config['params']
         horizon = backend.contract.horizon
-        return {**metrics, **backend.monitor(), 'robot_type': self.embodiment, 'model': backend.service['model'],
-                'revision': backend.revision, 'horizon': horizon, 'task': self.task,
-                'pipelined': params['pipelined'], 'trunk_mode': params['trunk_mode'],
-                'replan_every_actions': replan_interval(params, horizon), 'last_chunk_rows': self.last_rows}
+        return {**metrics, **backend.monitor(), 'robot_type': self.embodiment, 'model': backend.service['model'][:512],
+                'revision': backend.revision, 'horizon': horizon, 'task': self.task[:512],
+                'pipelined': int(params['pipelined']), 'trunk_mode': params['trunk_mode'],
+                'replan_every_actions': replan_interval(params, horizon)}
 
 
 def monitor(context):

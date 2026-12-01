@@ -15,7 +15,15 @@ policy sage_maas switch-task "用双臂把黑白两根线分开"
 monitor sage_maas
 ```
 
-同一来源出现多个实例时，百工需要分别注册可用的机器人身份。`robot_id` 中可使用 `{instance}`，例如 `lab-{instance}` 展开为 `lab-sage_maas-0`。填写的 Key 须授权对应身份与路由。可用 `policy <实例> config set params.model_config_path <文件>` 给当前实例重初始化配置；保存使用 `policy <实例> config save`。修改已有 JSON 后，对同一路径执行上述 set 也会重新读取。
+同一来源出现多个实例时，百工需要分别注册可用的机器人身份。`robot_id` 中可使用 `{instance}`，例如 `lab-{instance}` 展开为 `lab-sage_maas-0`。填写的 Key 须授权对应身份与路由。
+
+切换模型时，将另一份完整的百工配置放在该策略目录下。假设文件名为 `profiles/alternate.json`，可在 TUI 中执行以下命令。
+
+```text
+policy sage_maas switch-model profiles/alternate.json
+```
+
+路径相对于策略来源目录，也可填写容器可读的绝对路径。命令先在当前实例校验文件，校验成功后 RC 冷重载该实例，再用新配置连接网关。切换成功后保持暂停，输入 `resume` 继续执行。要让下次加载也使用这份配置，执行 `policy sage_maas config save`。已有部署可运行 `./setup.sh --config-only` 将新命令合并到本地 manifest，再重新加载策略。原有的 `config set params.model_config_path` 仍支持在当前进程内重新初始化。
 
 ## 观测、动作与会话
 
@@ -23,6 +31,19 @@ monitor sage_maas
 - 支持两种双臂绝对关节布局。仅含 `joint_pos` 时使用 RC 原生 14 列，即左六关节、左夹爪、右六关节、右夹爪。单列 `gripper` 时，`joint_pos` 为先左后右的 12 个关节，`gripper` 为两个从 0（合）到 1（开）的值。观测按本机开合端点归一化并限制到有效区间，返回值线性映射回本机坐标。只在状态和动作布局一致、列序与模型卡匹配时使用。策略不额外阈值化夹爪。
 - 按序号、单调观测时间、动作模式、控制频率、每段行列数及有限值检查回包。单次回复可包含 1 至握手 horizon 行。网关协议负责模型内部的字段和动作转换；观测发送当前三路中要求的视角，没有项目私有 `/v1/a2` 的历史帧字段。[百工机器人协议](https://baigong.shlab.org.cn/docs/client-protocol)
 - 普通 resume 保留活动模型会话。显式 reset 或切任务需要网关确认 reset 后切换 episode。网关 `stop` 会终止当前回合，RC 丢弃结束轮动作并保持当前目标，再次 resume 建立新会话。断线、超时和非法回复走 RC 故障路径，预测不会自动重发。网关 `stop` 不会上报任务成功。
+
+## 查看网关请求
+
+使用 `monitor sage_maas` 或 `monitor sage_maas_lift2`，链中填写具体实例名。面板可在等待网关回包时刷新。
+
+| 想查看的内容 | monitor 字段 |
+| --- | --- |
+| 发起过几次推理 | `request_count` 从准备观测时计数，`inference_count` 仅计收到有效动作块的次数。握手、reset 和直接复用缓存均不计入。已进入发送阶段的请求失败时，`failed_requests` 加一。网关正常返回 stop 不计作失败。 |
+| 当前请求等了多久 | `pending` 为 1 表示请求进行中，`pending_age_ms` 和 `pending_remaining_ms` 显示已经过的毫秒数及剩余期限。 |
+| 耗时花在哪里 | `predict_ms` 为最近一次推理从准备观测到请求结束的耗时。`last_latency_ms`、`avg_latency_ms`、`median_latency_ms` 从开始发送计时，到回包处理结束。`last_resize_ms`、`last_pack_ms`、`last_response_wait_ms` 等可定位具体阶段。网关提供有效 `server_ms` 时，`last_server_ms` 显示其值，否则显示 `—`。 |
+| 收发了多少数据 | `last_source_image_bytes` 和 `last_image_bytes` 分别统计本次请求所选视角缩放前后的 RGB 字节数。`last_request_bytes`、`last_response_bytes` 统计 MessagePack 请求与回复的负载字节数。 |
+
+累计统计属于当前实例的 context，普通 reset 保留。成功切换模型后，新实例从零计数。
 
 ## A2 补块与异步融合
 
