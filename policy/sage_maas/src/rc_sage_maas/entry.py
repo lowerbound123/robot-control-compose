@@ -62,6 +62,8 @@ class SagePolicy:
         horizon = backend.contract.horizon
         x = replan_interval(p, horizon)
         if len(old) > max(0, self.last_rows - x):
+            if backend.contract.history:
+                backend.contract.observe_history(images)
             self._record(cached_actions=len(old))
             return old
         timeout = p['inference_timeout_s']
@@ -123,6 +125,15 @@ class SagePolicy:
 
 def monitor(context):
     return context.monitor()
+
+
+def wants_observations(context):
+    return bool(context.backend.contract.history)
+
+
+def observe(context, state, images, config, *, runtime):
+    if not context.stopped and not context.failed and config['params']['task'] == context.task:
+        context.backend.contract.observe_history(images)
 
 
 def resume_context(context):

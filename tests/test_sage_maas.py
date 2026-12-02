@@ -28,7 +28,7 @@ ROLES = {'front': [4, 6], 'wrist_left': [6, 3], 'wrist_right': [3, 4]}
 
 
 @contextmanager
-def gateway(*, split=True, respond=None, hello_patch=None):
+def gateway(*, split=True, respond=None, hello_patch=None, max_size=2**20):
     from websockets.sync.server import serve
     from websockets.exceptions import ConnectionClosed
 
@@ -62,7 +62,7 @@ def gateway(*, split=True, respond=None, hello_patch=None):
         except ConnectionClosed:
             pass
 
-    with serve(handler, '127.0.0.1', 0, close_timeout=.5) as listener:
+    with serve(handler, '127.0.0.1', 0, close_timeout=.5, max_size=max_size) as listener:
         seen.url = f'http://127.0.0.1:{listener.socket.getsockname()[1]}/gateway'
         thread = Thread(target=listener.serve_forever)
         thread.start()
@@ -102,6 +102,73 @@ def tick(count=0, defer=False):
 
 
 @pytest.mark.parametrize('source,embodiment,opened', MACHINES)
+def test_negotiated_image_history_in_observations(tmp_path, source, embodiment, opened):
+    from rc_policy_sdk.images import ImageBatch
+
+    requires = dict(images=ROLES, state=['joint_pos', 'gripper'],
+                    image_history={'front': {'frames': 33, 'fps': 2}})
+    with gateway(hello_patch={'requires': requires}) as remote:
+        entry, config = entry_config(tmp_path, source, remote.url)
+        ctx = entry.initialize(config, runtime=tick())
+        state, frames = observation(opened)
+
+        def batch(stamp, pixel):
+            images = ImageBatch({'head': {'timestamp': stamp}})
+            images.update(frames)
+            images['head'] = np.full((*ROLES['front'], 3), pixel, dtype=np.uint8)
+            return images
+
+        def history_values():
+            request = remote.requests[-1]
+            assert set(request['image_history']) == {'front'}
+            history = request['image_history']['front']
+            assert all(frame.shape == (*ROLES['front'], 3) and frame.dtype == np.uint8
+                       for frame in history)
+            assert request['images']['front'].shape == (*ROLES['front'], 3)
+            return [int(frame[0, 0, 0]) for frame in history]
+
+        try:
+            assert entry.wants_observations(ctx)
+            old = entry.policy(ctx, state, [], batch(100, 1), config, runtime=tick())
+            assert history_values() == [1] * 33
+            for i in range(1, 36):
+                images = batch(100 + i / 2, i + 1)
+                if i % 2:
+                    entry.observe(ctx, state, images, config, runtime=tick())
+                else:
+                    entry.policy(ctx, state, old, images, config, runtime=tick())
+                images['head'][:] = 250  # The SDK may release/reuse this lease immediately.
+                entry.observe(ctx, state, batch(100 + i / 2 + .1, 240), config, runtime=tick())
+            entry.policy(ctx, state, [], batch(118, 37), config, runtime=tick())
+            assert history_values() == list(range(5, 38))
+            assert len(remote.requests) == 2
+            entry.reset_context(ctx)
+            entry.policy(ctx, state, [], batch(118.1, 77), config, runtime=tick())
+            assert history_values() == [77] * 33
+            config['params']['task'] = 'A new episode'
+            entry.observe(ctx, state, batch(118.5, 88), config, runtime=tick())
+            entry.policy(ctx, state, [], batch(119, 99), config, runtime=tick())
+            assert history_values() == [99] * 33
+        finally:
+            entry.release(ctx)
+
+
+def test_history_sampling_gaps_and_late_requests():
+    from rc_sage_maas.history import CameraHistory
+
+    history = CameraHistory((1, 1), frames=4, fps=2)
+    def frame(n):
+        return np.full((1, 1, 3), n, np.uint8)
+
+    history.observe(2.0, frame(1))
+    history.observe(3.0, frame(3))
+    history.observe(4.0, frame(5))
+    # The observation thread already saw 4.0 when an older inference request is packed.
+    assert [f.item(0) for f in history.window(3.5, frame(4))] == [1, 1, 3, 4]
+    assert [f.item(0) for f in history.window(9.0, frame(9))] == [9, 9, 9, 9]
+
+
+@pytest.mark.parametrize('source,embodiment,opened', MACHINES)
 @pytest.mark.parametrize('split', [False, True])
 def test_gateway_round_trip(tmp_path, source, embodiment, opened, split):
     with gateway(split=split) as remote:
@@ -125,6 +192,8 @@ def test_gateway_round_trip(tmp_path, source, embodiment, opened, split):
             assert hello['robot_id'] == f'unit-{source}'
             assert remote.paths[0].startswith('/gateway/v1/robot/route-fixture/act?')
             obs, = remote.requests
+            assert not entry.wants_observations(ctx)
+            assert 'image_history' not in obs
             assert obs['instruction'] == config['params']['task']
             assert {k: list(v.shape[:2]) for k, v in obs['images'].items()} == ROLES
             for i, role in enumerate(ROLES, 1):
@@ -287,7 +356,8 @@ def test_worker_defers_fusion_until_publication_and_releases_shared_images(tmp_p
         assert proceed.wait(5)
         return dict(reply, server_ms=2.75)
 
-    with gateway(respond=delayed) as remote:
+    requires = dict(images=ROLES, state=['joint_pos', 'gripper'], image_history={'front': {'frames': 3, 'fps': 2}})
+    with gateway(respond=delayed, hello_patch={'requires': requires}) as remote:
         source = 'sage_maas_lift2'
         _, config = entry_config(tmp_path, source, remote.url)
         config['id'] = source + '-1'
@@ -300,6 +370,7 @@ def test_worker_defers_fusion_until_publication_and_releases_shared_images(tmp_p
         buffer.install(old)
         pool = ImagePool(cameras=tuple(frames))
         lease = None
+        observed = None
         def monitor():
             assert worker.submit_monitor(1)
             packet = wait(worker.poll_monitor, timeout=2)
@@ -318,6 +389,15 @@ def test_worker_defers_fusion_until_publication_and_releases_shared_images(tmp_p
                                action_chunk=buffer.remaining_payload(),
                                runtime={'control_epoch': 1, 'consumed_actions': 0, 'defer_action_transition': True}))
             assert waiting.wait(4)
+            assert worker.supports_observe
+            pool.publish('head', np.full((*ROLES['front'], 3), 17, np.uint8), 1.5)
+            observed = pool.acquire()
+            assert worker.observe(dict(request_id=2, generation=1, config_version=1,
+                                       state={}, images=observed.descriptors))
+            ack = wait(worker.poll_observation, timeout=2)
+            assert ack['type'] == 'observed' and ack['images_released'], ack
+            observed.release()
+            observed = None
             pending = monitor()
             assert pending['pending'] == pending['request_count'] == pending['pipelined'] == 1
             assert pending['pending_age_ms'] > 0 and pending['pending_remaining_ms'] > 0
@@ -344,11 +424,21 @@ def test_worker_defers_fusion_until_publication_and_releases_shared_images(tmp_p
             buffer.invalidate()
             assert not buffer.accept(token, value)
             assert remote.hellos[0]['robot_id'] == 'unit-sage_maas_lift2-1'
+            pool.publish('head', np.full((*ROLES['front'], 3), 32, np.uint8), 2.)
+            lease = pool.acquire()
+            worker.submit(dict(request_id=3, generation=1, config_version=1,
+                               state={'qpos': state['qpos'].tolist()}, images=lease.descriptors,
+                               action_chunk=[], runtime={'control_epoch': 1}))
+            assert wait(worker.poll)['images_released']
+            history = remote.requests[-1]['image_history']['front']
+            assert [int(frame.max()) for frame in history] == [1, 17, 32]
         finally:
             proceed.set()
             worker.close()
             if lease is not None and worker.cleanup_confirmed:
                 lease.release()
+            if observed is not None and worker.cleanup_confirmed:
+                observed.release()
             pool.close()
 
 
@@ -411,6 +501,37 @@ def test_config_changes_are_staged_and_scoped(tmp_path):
 def test_incompatible_route_is_rejected_during_initialize(tmp_path, patch):
     with gateway(hello_patch=patch) as remote:
         entry, config = entry_config(tmp_path, 'sage_maas_lift2', remote.url)
+        with pytest.raises(RuntimeError, match='A2'):
+            entry.initialize(config, runtime=tick())
+        assert not remote.requests
+
+
+def test_history_payload_at_acone_route_dimensions(tmp_path):
+    sizes = {'front': [360, 640], 'wrist_left': [480, 640], 'wrist_right': [480, 640]}
+    requires = dict(images=sizes, state=['joint_pos', 'gripper'], image_history={'front': {'frames': 33, 'fps': 2}})
+    with gateway(hello_patch={'requires': requires}, max_size=64 * 1024**2) as remote:
+        entry, config = entry_config(tmp_path, 'sage_maas', remote.url)
+        ctx = entry.initialize(config, runtime=tick())
+        try:
+            state, images = observation(-3.4)
+            entry.policy(ctx, state, [], images, config, runtime=tick())
+            history = remote.requests[0]['image_history']['front']
+            assert len(history) == 33 and all(frame.shape == (360, 640, 3) for frame in history)
+            assert entry.monitor(ctx)['last_image_bytes'] == (34 * 360 + 2 * 480) * 640 * 3
+        finally:
+            entry.release(ctx)
+
+
+@pytest.mark.parametrize('history', [
+    {'unknown': {'frames': 33, 'fps': 2}},
+    {'front': {'frames': 0, 'fps': 2}},
+    {'front': {'frames': 33, 'fps': float('nan')}},
+    {'front': {'frames': 4096, 'fps': 2}},
+])
+def test_invalid_history_is_rejected_at_handshake(tmp_path, history):
+    requires = dict(images={'front': [360, 640]}, state=['joint_pos', 'gripper'], image_history=history)
+    with gateway(hello_patch={'requires': requires}) as remote:
+        entry, config = entry_config(tmp_path, 'sage_maas', remote.url)
         with pytest.raises(RuntimeError, match='A2'):
             entry.initialize(config, runtime=tick())
         assert not remote.requests
