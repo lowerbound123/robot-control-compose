@@ -2,7 +2,7 @@
 from time import monotonic
 import uuid
 
-from rc_internvla_maas.backend import MaasBackend, MaasError
+from rc_internvla_maas.backend import CAMERAS, MaasBackend, MaasError
 from rc_internvla_maas.codec import pack
 from rc_internvla_maas.images import resize_rgb
 
@@ -37,12 +37,22 @@ class SageBackend(MaasBackend):
             source_bytes = sum(frame.nbytes for frame in frames.values())
             with self._timings.measure('resize'):
                 frames = {role: resize_rgb(frame, self.contract.sizes[role]) for role, frame in frames.items()}
+        message = dict(type='obs', seq=seq, t=observed_at, episode_id=self._episode,
+                       instruction=instruction, images=frames, state=state)
+        image_bytes = sum(frame.nbytes for frame in frames.values())
+        if self.contract.history:
+            history = {}
+            for name, sampler in self.contract.history.items():
+                role = CAMERAS[name]
+                stamp = self.contract.capture_time(images, name, observed_at)
+                history[role] = sampler.window(stamp, frames[role])
+                image_bytes += sum(frame.nbytes for frame in history[role])
+            message['image_history'] = history
         with self._timings.measure('pack'):
-            payload = pack(dict(type='obs', seq=seq, t=observed_at, episode_id=self._episode,
-                                instruction=instruction, images=frames, state=state))
+            payload = pack(message)
         self._seq += 1
         self._timings.set_values(last_source_image_bytes=source_bytes, last_request_bytes=len(payload),
-                                 last_image_bytes=sum(frame.nbytes for frame in frames.values()))
+                                 last_image_bytes=image_bytes)
 
         async def exchange():
             self._metrics.start()
@@ -80,3 +90,5 @@ class SageBackend(MaasBackend):
             self._episode = uuid.uuid4().hex
 
         self._call(reset, self.service['connect_timeout_s'])
+        for sampler in self.contract.history.values():
+            sampler.clear()

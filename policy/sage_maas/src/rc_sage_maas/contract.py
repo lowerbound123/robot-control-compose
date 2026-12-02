@@ -1,9 +1,11 @@
 """Translate negotiated Baigong joint targets into RC's interleaved 14 columns."""
 from math import isclose, isfinite
+from time import monotonic
 
 import numpy as np
 
 from rc_internvla_maas.backend import CAMERAS, MaasError
+from .history import CameraHistory
 
 JOINTS = (0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12)
 GRIPPERS = (6, 13)
@@ -30,7 +32,25 @@ class Contract:
         for size in self.sizes.values():
             if not isinstance(size, list) or len(size) != 2 or any(type(v) is not int or v <= 0 for v in size):
                 raise MaasError('invalid A2 camera dimensions')
-        if sum(h*w*3 for h, w in self.sizes.values()) > 64 * 1024**2:
+        image_bytes = sum(h*w*3 for h, w in self.sizes.values())
+        history = requires.get('image_history', {})
+        if not isinstance(history, dict) or history.keys() - self.sizes.keys():
+            raise MaasError('invalid A2 image_history roles')
+        self.history = {}
+        for camera, role in CAMERAS.items():
+            if role not in history:
+                continue
+            spec = history[role]
+            if not isinstance(spec, dict):
+                raise MaasError(f'invalid A2 image_history for {role}')
+            count, fps = spec.get('frames'), spec.get('fps')
+            if (type(count) is not int or not 1 <= count <= 4096 or
+                    type(fps) not in (int, float) or not 0 < fps <= service['expected_control_hz']):
+                raise MaasError(f'invalid A2 image_history frames/fps for {role}')
+            h, w = self.sizes[role]
+            image_bytes += count * h * w * 3
+            self.history[camera] = CameraHistory((h, w), count, fps)
+        if image_bytes > 64 * 1024**2:
             raise MaasError('A2 camera requirements exceed 64 MiB')
         self.layout = layout(requires['state'])
         if (requires.get('sensors') or layout(provides['fields']) != self.layout
@@ -44,6 +64,22 @@ class Contract:
             raise MaasError('A2 control_hz differs from configured RC frequency')
         self.closed, self.opened = service['gripper_closed'], service['gripper_open']
 
+    @staticmethod
+    def camera_frame(images, name):
+        frame = np.asarray(images[name])
+        if frame.ndim != 3 or frame.shape[-1] != 3 or frame.dtype != np.uint8 or not frame.size:
+            raise MaasError(f'{name} must be nonempty RGB uint8')
+        return frame
+
+    @staticmethod
+    def capture_time(images, name, fallback):
+        return getattr(images, 'descriptors', {}).get(name, {}).get('timestamp', fallback)
+
+    def observe_history(self, images):
+        now = monotonic()
+        for name, sampler in self.history.items():
+            sampler.observe(self.capture_time(images, name, now), self.camera_frame(images, name))
+
     def observation(self, qpos, images):
         q = np.asarray(qpos, dtype=np.float32)
         if q.shape != (14,) or not np.isfinite(q).all():
@@ -55,10 +91,7 @@ class Contract:
         frames = {}
         for name, role in CAMERAS.items():
             if role in self.sizes:
-                frame = np.asarray(images[name])
-                if frame.ndim != 3 or frame.shape[-1] != 3 or frame.dtype != np.uint8 or not frame.size:
-                    raise MaasError(f'{name} must be nonempty RGB uint8')
-                frames[role] = frame
+                frames[role] = self.camera_frame(images, name)
         return state, frames
 
     def actions(self, reply, seq, observed_at):

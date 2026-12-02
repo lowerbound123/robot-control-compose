@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from rc_sage_maas.configuration import configure, switch_model, validate_config
-from rc_sage_maas.entry import SagePolicy, monitor, resume_context, switch_task
+from rc_sage_maas.entry import SagePolicy, monitor, observe, resume_context, switch_task, wants_observations
 
 
 def initialize(config, *, runtime):
