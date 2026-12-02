@@ -28,10 +28,7 @@ class SageBackend(MaasBackend):
             robot.update(field_dims={'gripper': len(GRIPPERS)}, action_fields=['gripper'])
         return robot
 
-    def infer(self, qpos, images, instruction, timeout):
-        observed_at = monotonic()
-        seq = self._seq
-        # Encode within the policy callback. The network task only owns bytes.
+    def _pack_observation(self, qpos, images, instruction, seq, observed_at):
         with self._timings.measure('prepare'):
             state, frames = self.contract.observation(qpos, images)
             source_bytes = sum(frame.nbytes for frame in frames.values())
@@ -45,14 +42,24 @@ class SageBackend(MaasBackend):
             for name, sampler in self.contract.history.items():
                 role = CAMERAS[name]
                 stamp = self.contract.capture_time(images, name, observed_at)
-                history[role] = sampler.window(stamp, frames[role])
-                image_bytes += sum(frame.nbytes for frame in history[role])
+                window = sampler.window(stamp, frames[role])
+                history[role] = [
+                    {'t': observed_at - (len(window) - 1 - i) / sampler.fps, 'image': frame}
+                    for i, frame in enumerate(window)
+                ]
+                image_bytes += sum(frame.nbytes for frame in window)
             message['image_history'] = history
         with self._timings.measure('pack'):
             payload = pack(message)
-        self._seq += 1
         self._timings.set_values(last_source_image_bytes=source_bytes, last_request_bytes=len(payload),
                                  last_image_bytes=image_bytes)
+        return payload
+
+    def infer(self, qpos, images, instruction, timeout):
+        observed_at = monotonic()
+        seq = self._seq
+        payload = self._pack_observation(qpos, images, instruction, seq, observed_at)
+        self._seq += 1
 
         async def exchange():
             self._metrics.start()
