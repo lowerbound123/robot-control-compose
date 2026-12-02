@@ -100,8 +100,7 @@ it('keeps a cancelled accepted operation pending until its receipt is reconciled
 it.each([false, true])('associates recovery with the original AI request after a subsequent query (unknown=%s)', async unknown => {
   await store.start()
   if (unknown) {
-    const original = mock.call.getMockImplementation()!
-    mock.call.mockImplementation((name, ...args) => name === 'take' ? Promise.reject(Error('network')) : original(name, ...args))
+    mock.call.mockRejectedValueOnce(Error('network'))
     await store.submit('复位')
   } else {
     const running = store.submit('复位'); await flush()
@@ -111,7 +110,9 @@ it.each([false, true])('associates recovery with the original AI request after a
   await store.submit('查询状态')
   if (unknown) store.acknowledgeUnknown()
   else { pending.set('op-1', true); await store.reconcile() }
-  store.exportLog()
+  const exporting = store.exportLog(); await flush()
+  if (store.unresolved) pending.set(store.unresolved, true)
+  await vi.advanceTimersByTimeAsync(200); await exporting
   const log = JSON.parse(await (mock.download.mock.calls.at(-1)![0] as Blob).text())
   const event = log.events.find((event: any) => event.type === (unknown ? 'recovery.acknowledged' : 'recovery.result'))
   expect(event.requestId).toBe(1)
@@ -207,26 +208,78 @@ it('preserves the unknown operation record while read-only queries remain availa
 })
 
 for (const owner of ['policy', 'mcp']) for (const llm of [true, false]) {
-  it.each(['pause', 'resume', 'reset'] as const)(`toolbar %s uses one human TUI command (owner=${owner}, llm=${llm})`, async action => {
+  it.each(['pause', 'resume', 'reset', 'export'] as const)(`toolbar %s respects ownership and receipts (owner=${owner}, llm=${llm})`, async action => {
     direct = !llm
-    state = { ...state, state: action === 'resume' ? 'paused' : 'running', control_owner: owner }
+    state = { ...state, state: action === 'pause' ? 'running' : 'paused', control_owner: owner }
     const before = { ...state }
     await store.start(); await flush()
-    expect(store.canReset).toBe(true)
-    expect(store.canTogglePause).toBe(true)
-    const running = action === 'reset' ? store.reset() : store.togglePause(); await flush()
-    expect(store.phase).toBe('executing')
-    expect(mock.call).toHaveBeenCalledWith('tui_command', { text: action, wait: false }, before)
-    pending.set('op-1', true); await vi.advanceTimersByTimeAsync(200); await running
-    expect(mock.call.mock.calls.filter(([name]) => ['take', 'return', 'command', 'return_and_wait'].includes(name))).toEqual([])
-    expect(mock.call.mock.calls.filter(([name]) => name === 'tui_command')).toHaveLength(1)
-    expect(store.phase).toBe(action === 'resume' && owner === 'mcp' ? 'error' : 'success')
-    if (action === 'resume' && owner === 'mcp') expect(state.state).toBe('paused')
+    store.createLiveSession().audit('live.call.requested', {})
+    const run = action === 'reset' ? store.reset() : action === 'export' ? store.exportLog() : store.togglePause()
+    await flush()
+    const writes = () => mock.call.mock.calls.filter(([name]) => name !== 'get_operation')
+    if (action !== 'pause' && owner !== 'mcp') {
+      expect(writes()).toEqual([['take', { wait: false }, before, undefined]])
+      expect(mock.download).not.toHaveBeenCalled()
+      if (action === 'export') await store.exportLog()
+      pending.set('op-1', true); await vi.advanceTimersByTimeAsync(200)
+    }
+    const guard = { ...before, ...(owner !== 'mcp' && action !== 'pause'
+      ? { control_owner: 'mcp', control_epoch: before.control_epoch + 1, generation: before.generation + 1 } : {}) }
+    const actions = writes().filter(([name]) => name !== 'take')
+    if (action === 'export') expect(actions).toEqual([])
+    else {
+      if (action === 'resume') expect(actions).toEqual([['return', { wait: false }, guard, undefined]])
+      if (action === 'reset') expect(actions).toEqual([['command', { line: 'reset', wait: false }, guard, undefined]])
+      if (action === 'pause') expect(actions).toEqual([['tui_command', { text: 'pause', wait: false }, guard]])
+      pending.set('op-' + id, true); await vi.advanceTimersByTimeAsync(200)
+    }
+    await run
+    expect(writes().filter(([name]) => name === 'take')).toHaveLength(action !== 'pause' && owner !== 'mcp' ? 1 : 0)
+    expect(mock.download).toHaveBeenCalledTimes(action === 'export' ? 1 : 0)
+    if (action !== 'export') expect(store.phase).toBe('success')
+    expect(state.control_owner).toBe(action === 'resume' ? 'policy' : action === 'pause' ? owner : 'mcp')
     expect(mock.translate).not.toHaveBeenCalled()
     expect(store.history).toEqual([])
-    expect(state.control_owner).toBe(owner)
   })
 }
+
+it.each(['resume', 'reset', 'export'] as const)('stops toolbar %s when the take receipt fails', async action => {
+  await store.start(); await flush()
+  store.createLiveSession().audit('live.call.requested', {})
+  const run = action === 'reset' ? store.reset() : action === 'export' ? store.exportLog() : store.togglePause()
+  await flush()
+  rejected.add('op-1'); pending.set('op-1', true)
+  await vi.advanceTimersByTimeAsync(200); await run
+  expect(mock.call.mock.calls.map(([name]) => name)).toEqual(['take', 'get_operation'])
+  expect(mock.download).not.toHaveBeenCalled()
+  if (action === 'export') expect(store.logError).toContain('导出失败')
+  else expect(store.phase).toBe('error')
+})
+
+it('does not export if control changes after the take receipt, and keeps the log for another click', async () => {
+  await store.start(); await flush()
+  store.createLiveSession().audit('live.call.requested', {})
+  const original = mock.call.getMockImplementation()!
+  mock.call.mockImplementation(async (name, ...args) => {
+    const response = await original(name, ...args)
+    if (name === 'get_operation') state = { ...state, control_epoch: state.control_epoch + 1, control_owner: 'policy' }
+    return response
+  })
+  const run = store.exportLog(); await flush()
+  expect(store.showRecovery).toBe(false)
+  pending.set('op-1', true); await vi.advanceTimersByTimeAsync(200); await run
+  expect(mock.download).not.toHaveBeenCalled()
+  expect(store.logError).toContain('代次')
+  expect(store.canExportLog).toBe(true)
+})
+
+it('does not take control to resume a policy that already resumed since the last UI poll', async () => {
+  await store.start(); await flush()
+  state.state = 'running'
+  await store.togglePause()
+  expect(mock.call).not.toHaveBeenCalled()
+  expect(store.phase).toBe('error')
+})
 
 it('manual pause supersedes in-flight AI without allowing its late reset plan to execute', async () => {
   state = { ...state, state: 'running' }

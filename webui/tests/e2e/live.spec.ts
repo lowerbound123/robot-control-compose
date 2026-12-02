@@ -13,7 +13,7 @@ test.use({ permissions: ['microphone'], launchOptions: {
   args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required'],
 } })
 
-test('Live voice queries RC and applies the English task once over a local WebRTC call', async ({ page, request }) => {
+test('Live voice queries RC and applies the English task once over a local WebRTC call', async ({ page, request }, info) => {
   test.skip(!!process.env.RC_WEBUI_E2E_URL, '使用本地 example 模拟任务接口')
   const api = process.env.RC_WEBUI_TEST_API || 'http://127.0.0.1:18766'
   expect((await request.post(api + '/test/reset')).ok()).toBeTruthy()
@@ -26,6 +26,14 @@ test('Live voice queries RC and applies the English task once over a local WebRT
       if (data.params?.name === 'policy_command') writes.push(data.params.arguments)
     }
   })
+  let releaseReceipt!: () => void
+  const receiptGate = new Promise<void>(resolve => { releaseReceipt = resolve })
+  await page.route('**/mcp', async route => {
+    const req = route.request()
+    if (req.method() === 'POST' && req.postDataJSON()?.params?.name === 'get_operation' && writes.length)
+      await receiptGate
+    await route.continue()
+  })
   // Answer with a second real WebRTC peer. Only the OpenAI service and microphone source are simulated.
   let calls = 0
   await page.route('**/ai/live/session', async route => {
@@ -33,7 +41,8 @@ test('Live voice queries RC and applies the English task once over a local WebRT
       const peer = new RTCPeerConnection()
       const results: Record<string, unknown>[] = []
       const imageCameras: string[] = []
-      Object.assign(window, { liveMock: { peer, results, imageCameras } })
+      const announcements: string[] = []
+      Object.assign(window, { liveMock: { peer, results, imageCameras, announcements } })
       peer.ondatachannel = ({ channel }) => {
         let step = 0, delegation = 'delegate'
         const send = (event: unknown) => channel.send(JSON.stringify(event))
@@ -57,6 +66,7 @@ test('Live voice queries RC and applies the English task once over a local WebRT
         channel.onmessage = ({ data }) => {
           const msg = JSON.parse(data)
           if (msg.type === 'response.item.create' && msg.item.type === 'function_call_output') results.push(JSON.parse(msg.item.output))
+          if (msg.type === 'session.commentary.append') announcements.push(msg.content)
           if (msg.item?.type === 'message' && msg.item.content[1]?.image_url?.startsWith('data:image/jpeg;base64,/9j/'))
             imageCameras.push(msg.item.content[0].text)
           if (msg.type === 'response.create' && scenario === 3) {
@@ -68,14 +78,20 @@ test('Live voice queries RC and applies the English task once over a local WebRT
                 tool('mcp_catalog', { name: null }, 'catalog')
                 break
               case 1: tool('mcp_call', { name: 'record', arguments_json: '{"action":"status"}' }, 'record-status'); break
-              case 2: tool('mcp_call', { name: 'policy_command', arguments_json: JSON.stringify({
+              case 2: tool('mcp_call', { name: 'policy_command', wait_for_completion: true, arguments_json: JSON.stringify({
                 instance_id: 'example', command: 'set-message', args: ['Sage MCP fixture'],
               }) }, 'policy-write'); break
               case 3: tool('camera_snapshot', {}, 'photo'); break
               case 4: tool('camera_snapshot', {}, 'reuse-denied'); break
             }
-          } else if (msg.type === 'response.create' && step++ === 0)
-            tool('change_task', { instance_id: 'example', task_english: english }, 'write')
+          } else if (msg.type === 'response.create') {
+            if (step++ === 0) tool('change_task', { instance_id: 'example', task_english: english }, 'write')
+            else if (step === 2) {
+              delegation = 'progress'
+              send({ type: 'session.delegation.created', delegation: { id: delegation } })
+              tool('background_status', { job_id: results[1]?.job_id }, 'progress-read')
+            }
+          }
           if (msg.type === 'session.close') send({ type: 'session.closed' })
         }
       }
@@ -96,7 +112,25 @@ test('Live voice queries RC and applies the English task once over a local WebRT
   await page.getByRole('button', { name: '开始语音通话' }).click()
   await expect(page.getByRole('img', { name: '麦克风实时输入波形' })).toBeVisible()
   await expect(input).toHaveCount(0)
+  const history = page.getByRole('region', { name: 'Agent 操作历史' })
+  const toggle = page.getByRole('button', { name: 'History · Agent 操作历史' })
+  await toggle.click()
+  const action = history.getByRole('listitem').filter({ hasText: 'change_task' })
+  try {
+    await expect(action).toContainText(/已受理|执行中/)
+    await expect.poll(() => page.evaluate(() => (window as any).liveMock.results[2])).toMatchObject({
+      jobs: [{ tool: 'change_task', status: expect.stringMatching(/queued|running/) }],
+    })
+    await page.screenshot({ path: info.outputPath('history-pending.png') })
+    await toggle.click()
+    await expect(history).toBeHidden()
+  } finally { releaseReceipt() }
   await expect(page.getByRole('status')).toContainText(english, { timeout: 18000 })
+  await toggle.click()
+  await expect(action).toContainText('已完成')
+  await page.keyboard.press('Escape')
+  await expect(history).toBeHidden()
+  await expect.poll(() => page.evaluate(() => (window as any).liveMock.announcements)).toEqual([expect.stringContaining('任务描述已更新')])
   const result = await (await request.get(api + '/test/batch-state')).json()
   expect(result.config.params.message).toBe(english)
   expect(writes).toEqual([expect.objectContaining({ instance_id: 'example', command: 'switch-task', args: [english],
@@ -109,7 +143,8 @@ test('Live voice queries RC and applies the English task once over a local WebRT
         can_change_task: true,
       })]),
     }),
-    expect.objectContaining({ task_english: english, status: 'succeeded', control_owner: 'mcp', state: 'paused' }),
+    expect.objectContaining({ tool: 'change_task', operation_id: expect.any(String), background: true }),
+    expect.objectContaining({ jobs: expect.any(Array) }),
   ])
   const during = await downloadEvents(page)
   expect(during.every(event => event.liveCallId === 1)).toBe(true)
@@ -117,7 +152,7 @@ test('Live voice queries RC and applies the English task once over a local WebRT
     'live.call.connected', 'live.input_transcript.delta', 'live.output_transcript.delta', 'live.delegation.created',
   ]))
   expect(during.filter(event => event.type === 'live.tool.called').map(event => event.data)).toEqual([
-    { tool: 'robot_status' }, { tool: 'change_task' },
+    { tool: 'robot_status' }, { tool: 'change_task' }, { tool: 'background_status' },
   ])
   expect(during).toEqual(expect.arrayContaining([
     expect.objectContaining({ type: 'live.rc.result', data: { tool: 'robot_status', status: 'succeeded' } }),

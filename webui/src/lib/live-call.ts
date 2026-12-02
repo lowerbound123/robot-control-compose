@@ -7,7 +7,8 @@ import type { CameraId } from './camera/types'
 
 export type LivePhase = 'connecting' | 'connected' | 'closing' | 'ended'
 type Update = (phase: LivePhase, message: string) => void
-type PendingResponse = { id: string; calls: Payload[] }
+type ReasoningOutcome = 'succeeded' | 'failed' | 'cancelled'
+type PendingResponse = { id: string; calls: Payload[]; finish: (state: ReasoningOutcome) => void }
 
 // Only completed Responses turns may submit tools. Partial speech and argument deltas have no side effects.
 export class LiveCall {
@@ -24,7 +25,7 @@ export class LiveCall {
   private lastInputEnd = 0
   private lastInputAt = -Infinity
   private imageGrant?: { delegation: string; cameras: CameraId[] }
-  constructor(private audio: HTMLAudioElement, private session: { run: LiveTool; audit: AuditSink; cameraFrames(cameras: CameraId[], signal: AbortSignal): Promise<CameraFrame[]> }, private update: Update,
+  constructor(private audio: HTMLAudioElement, private session: { run: LiveTool; audit: AuditSink; beginReasoning(): (state: ReasoningOutcome) => void; cameraFrames(cameras: CameraId[], signal: AbortSignal): Promise<CameraFrame[]> }, private update: Update,
     private onMicrophone: (stream: MediaStream) => void) {}
 
   private log(type: string, data?: Payload) { audit(this.session.audit, `live.${type}`, data) }
@@ -120,8 +121,11 @@ export class LiveCall {
     if (message.type !== 'response.event' || !object(event) || typeof delegation !== 'string') return
     const response = object(event.response) ? event.response : undefined
     if (event.type === 'response.created' && typeof response?.id === 'string') {
+      const previous = this.pending.get(delegation)
+      if (previous?.id === response.id) return
+      previous?.finish('cancelled')
       this.log('delegation.response.started')
-      this.pending.set(delegation, { id: response.id, calls: [] })
+      this.pending.set(delegation, { id: response.id, calls: [], finish: this.session.beginReasoning() })
       return
     }
     const turn = this.pending.get(delegation)
@@ -135,16 +139,18 @@ export class LiveCall {
     if (response?.id !== turn.id) return
     if (['response.failed', 'response.incomplete', 'response.cancelled'].includes(String(event.type))) {
       this.log('delegation.response.ended', { status: String(event.type).slice('response.'.length) })
+      turn.finish(event.type === 'response.cancelled' ? 'cancelled' : 'failed')
       this.pending.delete(delegation)
       this.update(this.phase, '语音委托未完成。')
       return
     }
     if (event.type !== 'response.completed') return
     this.log('delegation.response.ended', { status: 'completed' })
+    turn.finish('succeeded')
     this.pending.delete(delegation)
     for (const call of turn.calls) {
       let output: Payload
-      const tool = typeof call.name === 'string' && ['robot_status', 'change_task', 'mcp_catalog', 'mcp_call', 'camera_snapshot'].includes(call.name) ? call.name : 'unknown'
+      const tool = typeof call.name === 'string' && ['robot_status', 'change_task', 'mcp_catalog', 'mcp_call', 'camera_snapshot', 'background_status'].includes(call.name) ? call.name : 'unknown'
       let images: Payload[] = []
       try {
         if (turn.calls.length !== 1 || typeof call.name !== 'string' || typeof call.arguments !== 'string')
@@ -163,8 +169,13 @@ export class LiveCall {
           this.imageGrant = undefined
           images = items
           output = { cameras: grant.cameras, status: 'captured' }
-        } else output = await this.session.run(call.name, args, this.abort.signal)
-        this.log('tool.finished', { tool, status: 'succeeded' })
+        } else output = await this.session.run(call.name, args, this.abort.signal, delegation, content => {
+          if (this.phase !== 'connected' || this.events?.readyState !== 'open') return
+          // Responses delegation IDs are not client delegation IDs; use general session context.
+          try { this.send({ type: 'session.commentary.append', delegation_id: null, content }) }
+          catch { this.log('work.notification_failed') }
+        })
+        this.log('tool.finished', { tool, status: output.background ? 'accepted' : 'succeeded' })
       } catch (error) {
         this.log('tool.finished', { tool, status: this.abort.signal.aborted ? 'cancelled' : 'failed' })
         output = { error: error instanceof Error ? error.message : '语音工具失败。' }
@@ -192,6 +203,8 @@ export class LiveCall {
   private finish(message: string, reason: string) {
     if (this.phase === 'ended') return
     this.phase = 'ended'
+    for (const turn of this.pending.values()) turn.finish('cancelled')
+    this.pending.clear()
     this.inputText = ''
     this.imageGrant = undefined
     this.log('call.ended', { reason })

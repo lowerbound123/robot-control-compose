@@ -4,6 +4,8 @@ import { requestDecision, type ApiConfig, type TranslationProgress } from './tra
 import { sameControl, type Payload, type PlanExecutor } from './commands'
 import { audit, type AuditSink } from './session-log'
 import { requestedCameras } from './camera-request'
+import type { CameraFrame } from './camera-request'
+import type { CameraId } from './camera/types'
 
 export type AgentRunOptions = {
   config: ApiConfig; input: string; gateway: AgentGateway; executor: PlanExecutor; history: ConversationTurn[];
@@ -12,6 +14,7 @@ export type AgentRunOptions = {
   onPhase?: (phase: 'generating' | 'executing') => void;
   onProgress?: (round: number, value: TranslationProgress) => void;
   onTool?: (round: number, call: ToolCall, result?: Payload) => void;
+  readFrames?: (cameras: CameraId[], signal?: AbortSignal) => Promise<CameraFrame[]>;
   emit?: (value: Payload) => void;
   audit?: AuditSink;
 }
@@ -24,8 +27,9 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentCompletio
   let expected = await gateway.status()
   try {
     const cameras = requestedCameras(options.input)
-    if (cameras.length && !gateway.cameraFrames) throw Error('当前连接无法读取相机快照。')
-    const frames = cameras.length ? await gateway.cameraFrames!(cameras, signal) : undefined
+    const readFrames = options.readFrames ?? gateway.cameraFrames?.bind(gateway)
+    if (cameras.length && !readFrames) throw Error('当前连接无法读取相机快照。')
+    const frames = cameras.length ? await readFrames!(cameras, signal) : undefined
     for (let index = 0; index <= MAX_TOOL_CALLS; index++) {
       check()
       const round = index + 1

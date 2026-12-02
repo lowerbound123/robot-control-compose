@@ -1,9 +1,13 @@
 import { discoverCapabilities, object, prepareToolCall, type AgentGateway, type CapabilitySnapshot } from './agent-capabilities'
-import { sameControl, type Payload, type PlanExecutor, type RcStatus } from './commands'
+import { sameControl, PlanExecutor, type Payload, type RcStatus } from './commands'
 import { audit, type AuditSink } from './session-log'
 import { compactToolResult } from './agent-prompt'
 
-export type LiveTool = (name: string, args: unknown, signal: AbortSignal) => Promise<Payload>
+export type LiveTool = (name: string, args: unknown, signal: AbortSignal, delegation?: string, notify?: (message: string) => void) => Promise<Payload>
+export type LiveHooks = {
+  lockWrite(): void
+  receipt(tool: string, value: Payload): void
+}
 
 function englishTask(value: string) {
   const task = value.trim()
@@ -40,11 +44,13 @@ async function connectionSummary(gateway: AgentGateway, snapshot: CapabilitySnap
 }
 
 // A task write is bound to the control generation observed in this conversation.
-export function liveTools(gateway: AgentGateway, executor: PlanExecutor, emit: (value: Payload) => void, observer?: AuditSink): LiveTool {
+export function liveTools(gateway: AgentGateway, executor: PlanExecutor, emit: (value: Payload) => void, observer?: AuditSink) {
   let observed: RcStatus | undefined
-  function receiptsFor(tool: string) {
+  let revision = 0
+  function receiptsFor(tool: string, hooks?: LiveHooks) {
     let lastStatus: string | undefined
     return (value: Payload) => {
+      hooks?.receipt(tool, value)
       if (typeof value.operation_id === 'string' && typeof value.status === 'string' && value.status !== lastStatus) {
         lastStatus = value.status
         const status = ['queued', 'running', 'succeeded', 'failed', 'cancelled'].includes(lastStatus) ? lastStatus : 'unknown'
@@ -53,9 +59,11 @@ export function liveTools(gateway: AgentGateway, executor: PlanExecutor, emit: (
       emit(value)
     }
   }
-  return async (name, args, signal) => {
+  return async (name: string, args: unknown, signal: AbortSignal, hooks?: LiveHooks): Promise<Payload> => {
     if (!object(args)) throw Error('语音工具参数无效。')
     signal.throwIfAborted()
+    const turn = ++revision
+    const remember = (status: RcStatus) => { if (turn === revision) observed = status }
     if (name === 'mcp_catalog') {
       observed = undefined
       if (Object.keys(args).some(key => key !== 'name') || (args.name != null && typeof args.name !== 'string')) throw Error('工具名无效。')
@@ -63,7 +71,7 @@ export function liveTools(gateway: AgentGateway, executor: PlanExecutor, emit: (
       signal.throwIfAborted()
       const tool = snapshot.tools.find(t => t.name === args.name)
       if (args.name != null && !tool) throw Error('该工具未向助手开放。')
-      observed = snapshot.status
+      remember(snapshot.status)
       if (tool) return { name: tool.name, description: tool.description, parameters: tool.inputSchema }
       return { instructions: snapshot.instructions, tools: snapshot.tools.map(t => ({
         name: t.name, description: t.description?.slice(0, 300), read_only: t.annotations?.readOnlyHint,
@@ -83,8 +91,11 @@ export function liveTools(gateway: AgentGateway, executor: PlanExecutor, emit: (
           && params.args.length === 1 && typeof params.args[0] === 'string') englishTask(params.args[0])
       signal.throwIfAborted()
       audit(observer, 'live.mcp.called', { tool: prepared.name })
-      const result = await executor.runTool(prepared, snapshot.status, receiptsFor(prepared.name), signal)
-      if (!result.shutdownAccepted) observed = result.control
+      if (!prepared.readOnly) hooks?.lockWrite()
+      // Each overlapping read has its own generation guard and cannot clear a writer's pending receipt.
+      const runner = prepared.readOnly && (executor.busy || !executor.unresolvedOperation) ? new PlanExecutor(gateway) : executor
+      const result = await runner.runTool(prepared, snapshot.status, receiptsFor(prepared.name, hooks), signal, true)
+      if (!result.shutdownAccepted) remember(result.control)
       if (prepared.readOnly) audit(observer, 'live.rc.result', { tool: prepared.name, status: 'succeeded' })
       return { tool: prepared.name, result: compactToolResult(result.payload),
         ...(result.shutdownAccepted ? { shutdown_accepted: true } : {}) }
@@ -94,9 +105,9 @@ export function liveTools(gateway: AgentGateway, executor: PlanExecutor, emit: (
       const snapshot = await discoverCapabilities(gateway)
       const connector = await connectionSummary(gateway, snapshot, signal)
       signal.throwIfAborted()
-      observed = snapshot.status
+      remember(snapshot.status)
       audit(observer, 'live.rc.result', { tool: 'robot_status', status: 'succeeded' })
-      return { project: 'robot-control-compose', state: observed.state, control_owner: observed.control_owner, policy: observed.policy,
+      return { project: 'robot-control-compose', state: snapshot.status.state, control_owner: snapshot.status.control_owner, policy: snapshot.status.policy,
         connector, frequency_hz: typeof snapshot.props.frequency_hz === 'number' ? snapshot.props.frequency_hz : null,
         installed_sources: (snapshot.policies.result as unknown[]).filter(object)
           .filter(row => row.valid === true && typeof row.id === 'string').map(row => row.id),
@@ -115,13 +126,14 @@ export function liveTools(gateway: AgentGateway, executor: PlanExecutor, emit: (
     const change = { name: 'policy_command', arguments: { instance_id: args.instance_id, command: 'switch-task', args: [task] } }
     // Check target and command before taking ownership. Check again after take.
     let prepared = prepareToolCall(change, snapshot)
+    hooks?.lockWrite()
     if (snapshot.status.control_owner !== 'mcp') {
       const take = prepareToolCall({ name: 'take', arguments: {} }, snapshot)
-      const receipt = await executor.runTool(take, snapshot.status, receiptsFor('take'), signal)
+      const receipt = await executor.runTool(take, snapshot.status, receiptsFor('take', hooks), signal, true)
       snapshot = await discoverCapabilities(gateway, receipt.control)
       prepared = prepareToolCall(change, snapshot)
     }
-    const result = await executor.runTool(prepared, snapshot.status, receiptsFor('policy_command'), signal)
+    const result = await executor.runTool(prepared, snapshot.status, receiptsFor('policy_command', hooks), signal, true)
     return { instance_id: args.instance_id, task_english: task, status: result.payload.status,
       operation_id: result.payload.operation_id, state: result.control.state, control_owner: result.control.control_owner }
   }

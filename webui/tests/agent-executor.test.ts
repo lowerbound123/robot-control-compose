@@ -116,3 +116,22 @@ it('stops before a write when cancelled during its final state check', async () 
   await expect(executor.runTool(prepareToolCall(decision('take').tool_call, snapshot), snapshot.status, undefined, abort.signal)).rejects.toThrow()
   expect(g.call.mock.calls.length).toBe(count)
 })
+
+it('tracks a healthy long-running background operation across multiple receipt deadlines', async () => {
+  vi.useFakeTimers()
+  try {
+    const g = fixtureGateway(), snapshot = await discoverCapabilities(g)
+    const executor = new PlanExecutor(g, { pollMs: 20, receiptTimeoutMs: 60 })
+    let complete = false
+    g.call.mockImplementation(async name => name === 'take' || !complete
+      ? { operation_id: 'long', status: name === 'take' ? 'queued' : 'running' }
+      : receipt(g.state, { operation_id: 'long' }))
+    const run = executor.runTool(prepareToolCall(decision('take').tool_call, snapshot), snapshot.status, () => {}, undefined, true)
+    await vi.advanceTimersByTimeAsync(200)
+    expect(executor.busy).toBe(true)
+    complete = true
+    await vi.advanceTimersByTimeAsync(20)
+    expect((await run).payload.status).toBe('succeeded')
+    expect(g.call.mock.calls.filter(([name]) => name === 'take')).toHaveLength(1)
+  } finally { vi.useRealTimers() }
+})

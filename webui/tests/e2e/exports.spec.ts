@@ -83,6 +83,7 @@ test('exports full AI attempts and receipts while a folded transcript keeps reco
   await exportLog.click()
   const download = await waiting, path = info.outputPath('ai.json')
   await download.saveAs(path)
+  expect((await (await page.request.get(`${rc}/health`)).json()).control_owner).toBe('mcp')
   const log = JSON.parse(await readFile(path, 'utf8'))
   expect(log.complete).toBe(true)
   expect(log.events.filter((e: any) => e.type === 'request.started')).toHaveLength(2)
