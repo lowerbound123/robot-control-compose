@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef } from 'vue'
+import { computed, defineAsyncComponent, ref, shallowRef } from 'vue'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faArrowUp, faStop, faChevronDown, faCircleCheck, faCircleExclamation, faMicrophone, faSpinner } from '@fortawesome/free-solid-svg-icons'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { useControlStore } from '@/stores/control'
 import { useDictation } from '@/lib/dictation'
-import LiveVoice from './LiveVoice.vue'
+const LiveVoice = defineAsyncComponent(() => import('./LiveVoice.vue'))
 import MicrophoneWaveform from './MicrophoneWaveform.vue'
 import AiTranscript from './AiTranscript.vue'
 const control = useControlStore()

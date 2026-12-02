@@ -5,6 +5,7 @@ import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faDisplay, faDownload, faMoon, faPause, faPlay, faRotateLeft, faSun } from '@fortawesome/free-solid-svg-icons'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import AgentHistory from '@/components/AgentHistory.vue'
 import CommandComposer from '@/components/CommandComposer.vue'
 import { useControlStore } from '@/stores/control'
 import { useCameraStore } from '@/stores/camera'
@@ -43,7 +44,7 @@ onBeforeUnmount(() => { theme.stop(); camera.dispose(); pose.dispose(); control.
           :title="control.policyRunning ? '暂停当前策略运行' : '恢复策略运行'" @click="control.togglePause">
           <FontAwesomeIcon :icon="control.policyRunning ? faPause : faPlay" />{{ control.policyRunning ? '暂停' : '恢复' }}
         </Button>
-        <Button variant="outline" size="sm" :disabled="!control.logCount" title="导出 AI 运行日志" aria-label="导出 AI 运行日志" @click="control.exportLog">
+        <Button variant="outline" size="sm" :disabled="!control.canExportLog" title="导出 AI 运行日志，未接管时会先接管并暂停策略" aria-label="导出 AI 运行日志" @click="control.exportLog">
           <FontAwesomeIcon :icon="faDownload" />导出
         </Button>
         <Button variant="outline" size="sm" :disabled="!control.canReset" title="移动到配置的复位姿态，并保持暂停" @click="control.reset">
@@ -58,5 +59,6 @@ onBeforeUnmount(() => { theme.stop(); camera.dispose(); pose.dispose(); control.
       <TabsContent :value="current" class="monitor-content"><RouterView /></TabsContent>
     </main>
     <CommandComposer />
+    <AgentHistory />
   </Tabs>
 </template>

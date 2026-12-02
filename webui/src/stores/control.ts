@@ -4,7 +4,8 @@ import { McpGateway } from '@/lib/mcp'
 import { PlanExecutor, type Payload, type RcStatus } from '@/lib/commands'
 import { readConfig, type ApiConfig } from '@/lib/translator'
 import { useCommandPresentation } from '@/lib/command-presentation'
-import { liveTools, type LiveTool } from '@/lib/live-tools'
+import { backgroundLiveTools } from '@/lib/live-background'
+import { useAgentActivity, activityReceipt, type Activity } from '@/lib/agent-activity'
 import { runAgent } from '@/lib/agent'
 import { audit, SessionLog, type AuditSink } from '@/lib/session-log'
 import type { CameraId } from '@/lib/camera/types'
@@ -18,6 +19,7 @@ export type CameraStatus = {
 export const useControlStore = defineStore('control', () => {
   const logCount = ref(0), logError = ref(''), transcriptCollapsed = ref(false)
   const sessionLog = new SessionLog(() => { logCount.value = sessionLog.count; logError.value = sessionLog.error })
+  const activity = useAgentActivity()
   let liveCallCount = 0
   let auditScope: AuditSink | undefined
   let recoveryAudit: AuditSink | undefined
@@ -32,18 +34,20 @@ export const useControlStore = defineStore('control', () => {
   const configError = ref('')
   const connectionError = ref('')
   const busy = ref(false)
+  const exportingLog = ref(false)
   const translating = ref(false)
   const message = ref('')
   const failed = ref(false)
   const details = ref<Payload[]>([])
   const unresolved = ref<string | null>(null)
   const uncertain = ref(false)
-  const showRecovery = computed(() => !busy.value && (!!unresolved.value || uncertain.value))
+  const showRecovery = computed(() => !busy.value && !exportingLog.value && (!!unresolved.value || uncertain.value))
   const visible = ref(!document.hidden)
   const apiReady = computed(() => config.value?.enabled === true && !!config.value.model)
   const directMode = computed(() => config.value?.llm === false)
   const inputReady = computed(() => !!config.value && (directMode.value || apiReady.value))
-  const canReset = computed(() => connected.value && (!busy.value || translating.value) && !unresolved.value && !uncertain.value)
+  const canExportLog = computed(() => connected.value && logCount.value > 0 && !exportingLog.value)
+  const canReset = computed(() => connected.value && !exportingLog.value && (!busy.value || translating.value) && !unresolved.value && !uncertain.value)
   const policyRunning = computed(() => status.value?.state === 'running')
   const canTogglePause = computed(() => canReset.value && !status.value?.returning && ['running', 'paused'].includes(status.value?.state || ''))
   let translation: AbortController | null = null
@@ -161,7 +165,7 @@ export const useControlStore = defineStore('control', () => {
     void gateway.close()
   }
   async function submit(text: string) {
-    if (busy.value) return
+    if (busy.value || exportingLog.value) return
     if (!config.value || !inputReady.value) { message.value = configError.value; failed.value = true; return }
     const token = ++serial
     const requestAudit = directMode.value ? undefined : sessionLog.scope({ requestId: token })
@@ -177,7 +181,11 @@ export const useControlStore = defineStore('control', () => {
     message.value = directMode.value ? '正在提交命令批次…' : '正在理解指令…'
     const request = new AbortController()
     translation = request
-    const emitCurrent = (value: Payload) => { if (token === serial) emit(value) }
+    let toolActivity: Activity | undefined
+    const emitCurrent = (value: Payload) => {
+      if (toolActivity) activityReceipt(toolActivity, value, executor.pendingRunId)
+      if (token === serial) emit(value)
+    }
     try {
       const original = await gateway.status()
       if (token !== serial || request.signal.aborted) throw Error('已取消提交，未发送新指令。')
@@ -188,7 +196,7 @@ export const useControlStore = defineStore('control', () => {
       }
       const active = () => token === serial && !request.signal.aborted
       const result = await runAgent({ config: config.value, input: text, gateway, executor, signal: request.signal,
-        audit: requestAudit,
+        audit: requestAudit, readFrames: (cameras, signal) => captureFrames('文字', cameras, signal),
         history: history.value.map(entry => ({ input: entry.input, message: entry.finalAnswer ?? entry.status,
           status: entry.status, outcome: entry.outcome, facts: entry.facts })),
         onRound: round => { if (active()) { auditScope = sessionLog.scope({ requestId: token, roundId: round }); presentation.beginRound(round) } },
@@ -205,6 +213,12 @@ export const useControlStore = defineStore('control', () => {
         },
         onTool: (roundId, call, payload) => {
           if (token !== serial) return
+          if (!payload) toolActivity = activity.begin('文字', call.name, call.arguments)
+          else if (toolActivity) {
+            if (!toolActivity.operationId) toolActivity.state = 'succeeded'
+            else if (['queued', 'running'].includes(toolActivity.state)) toolActivity.state = 'unknown'
+            toolActivity = undefined
+          }
           const current = presentation.entry()
           const round = current?.rounds.find(round => round.id === roundId)
           if (round) { round.tool = call; round.status = payload ? String(payload.status ?? 'succeeded') : 'running' }
@@ -222,6 +236,10 @@ export const useControlStore = defineStore('control', () => {
       message.value = result.message
       presentation.finish(result.outcome === 'terminated' ? 'neutral' : result.outcome, message.value)
     } catch (error) {
+      if (toolActivity && !['failed','cancelled','terminated'].includes(toolActivity.state)) {
+        toolActivity.state = executor.unresolvedOperation || executor.uncertainSubmission ? 'unknown' : request.signal.aborted ? 'cancelled' : 'failed'
+        toolActivity.detail = error instanceof Error ? error.message : '工具执行失败'
+      }
       requestAudit?.('request.error', { message: error instanceof Error ? error.message : String(error), cancelled: request.signal.aborted })
       if (token === serial) {
         message.value = error instanceof Error ? error.message : '执行失败'
@@ -248,39 +266,49 @@ export const useControlStore = defineStore('control', () => {
       }
     }
   }
+  async function captureFrames(source: Activity['source'], cameras: CameraId[], signal?: AbortSignal) {
+    const row = activity.begin(source, 'camera_snapshot', { scope: cameras.join(' · ') })
+    try {
+      const frames = await gateway.cameraFrames(cameras, signal)
+      row.state = 'succeeded'
+      return frames
+    } catch (error) {
+      row.state = signal?.aborted ? 'cancelled' : 'failed'
+      throw error
+    }
+  }
   function createLiveSession() {
     const observer = sessionLog.scope({ liveCallId: ++liveCallCount })
-    const run = liveTools(gateway, executor, emit, observer)
-    const runLiveTool: LiveTool = async (name, args, signal) => {
-      if (busy.value || (name === 'change_task' && (unresolved.value || uncertain.value))) throw Error('已有操作正在执行或等待回执。')
-      busy.value = true
-      failed.value = false
-      details.value = []
-      const request = new AbortController()
-      translation = request
-      try {
-        const result = await run(name, args, AbortSignal.any([request.signal, signal]))
-        if (name === 'change_task') message.value = `已修改 ${result.instance_id} 的任务 · ${result.task_english}`
-        else if (name === 'mcp_call') message.value = `已收到 ${result.tool} 的回执`
-        else if (name === 'mcp_catalog') message.value = '已查询 MCP 工具目录'
-        else message.value = '已查询机器人状态'
-        return result
-      } catch (error) {
-        message.value = error instanceof Error ? error.message : '语音工具执行失败。'
-        failed.value = true
-        throw error
-      } finally {
-        translation = null
-        busy.value = false
-        persist()
-      }
+    const run = backgroundLiveTools({ gateway, executor, activity, observer, persist,
+      lockWrite() {
+        if (busy.value || exportingLog.value || executor.unresolvedOperation || executor.uncertainSubmission)
+          throw Error('已有控制操作正在执行或等待确认。')
+        busy.value = true
+      },
+      releaseWrite() { busy.value = false },
+      feedback(text, isError) { message.value = text; failed.value = isError },
+    })
+    function beginReasoning() {
+      const row = activity.begin('语音', 'backend_response')
+      return (state: 'succeeded' | 'failed' | 'cancelled') => { row.state = state }
     }
-    return { run: runLiveTool, audit: observer, async cameraFrames(cameras: CameraId[], signal: AbortSignal) {
+    return { run, audit: observer, beginReasoning, async cameraFrames(cameras: CameraId[], signal: AbortSignal) {
       audit(observer, 'live.mcp.called', { tool: 'state' })
-      const frames = await gateway.cameraFrames(cameras, signal)
+      const frames = await captureFrames('语音', cameras, signal)
       audit(observer, 'live.rc.result', { tool: 'state', status: 'succeeded' })
       return frames
     } }
+  }
+  async function toolbarWrite(name: 'take' | 'return' | 'command', args: Payload, guard: RcStatus, onReceipt: (value: Payload) => void) {
+    const { control } = await executor.runTool({ name, args: { ...args, wait: false }, readOnly: false, episode: false, shutdown: false }, guard, onReceipt)
+    return control
+  }
+  async function requireToolbarControl(original: RcStatus, onReceipt: (value: Payload) => void) {
+    if (original.returning) throw Error('控制权正在归还，请稍后再试。')
+    if (original.control_owner === 'mcp') return original
+    const held = await toolbarWrite('take', {}, original, onReceipt)
+    if (held.control_owner !== 'mcp' || held.returning) throw Error('未确认 MCP 持有控制权，操作已停止。')
+    return held
   }
   async function runDirect(action: 'reset' | 'pause' | 'resume') {
     if (action === 'reset' ? !canReset.value : !canTogglePause.value) return
@@ -299,9 +327,16 @@ export const useControlStore = defineStore('control', () => {
     try {
       const original = await gateway.status()
       if (token !== serial || token === cancelledSerial) throw Error('已停止提交，未发送新指令。')
-      // An explicit toolbar click is human input, like direct command mode.
-      // Keep the shared receipt/guard handling, without an implicit MCP take.
-      await executor.runText(action, original, value => { if (token === serial) emit(value) })
+      const onReceipt = (value: Payload) => { if (token === serial) emit(value) }
+      if (action === 'pause') {
+        await executor.runText('pause', original, onReceipt)
+      } else {
+        if (action === 'resume' && original.state !== 'paused') throw Error('当前策略未处于暂停状态，无法恢复。')
+        const held = await requireToolbarControl(original, onReceipt)
+        if (token !== serial || token === cancelledSerial) throw Error('已停止提交，未发送新指令。')
+        if (action === 'resume') await toolbarWrite('return', {}, held, onReceipt)
+        else await toolbarWrite('command', { line: 'reset' }, held, onReceipt)
+      }
       if (token !== serial) return
       message.value = action === 'reset' ? '复位指令已完成 · 保持暂停' : action === 'pause' ? '已暂停策略运行' : '已恢复策略运行'
       presentation.finish('success', message.value)
@@ -326,14 +361,19 @@ export const useControlStore = defineStore('control', () => {
     executor.cancel()
   }
   async function reconcile() {
-    if (busy.value) return
+    if (busy.value || exportingLog.value) return
     const token = serial
     const observer = recoveryAudit
     auditScope = observer
     observer?.('recovery.requested', { operation_id: executor.unresolvedOperation })
     const id = history.value.find(value => value.operationId === executor.unresolvedOperation)?.id ?? null
     try {
+      const runId = executor.pendingRunId
       const receipt = await executor.reconcile()
+      if (receipt && runId) {
+        const row = activity.rows.value.find(r => r.operationId === receipt.operation_id && r.runId === runId)
+        if (row) activityReceipt(row, receipt)
+      }
       observer?.('recovery.result', receipt)
       const terminated = receipt?.status === 'succeeded' && (receipt.result as Payload | undefined)?.outcome === 'terminated'
       const outcome = executor.unresolvedOperation ? 'pending' : terminated ? 'neutral' : receipt?.status === 'succeeded' ? 'success'
@@ -369,13 +409,24 @@ export const useControlStore = defineStore('control', () => {
     uncertainHistoryId = undefined
     if (unresolved.value) presentation.setPhase('pending')
   }
-  function exportLog() {
-    if (!logCount.value) return
-    try { downloadBlob(new Blob([JSON.stringify(sessionLog.snapshot(), null, 2)], { type: 'application/json' }), `robot-control-ai-${fileTime()}.json`) }
-    catch { logError.value = 'AI 日志导出失败，请重试；原记录仍然保留。' }
+  async function exportLog() {
+    if (!canExportLog.value) return
+    exportingLog.value = true
+    try {
+      const original = await gateway.status()
+      if (stopped) return
+      if (original.control_owner !== 'mcp' && busy.value && !translating.value) throw Error('正在执行其他操作，暂时无法接管。')
+      if (original.control_owner !== 'mcp') auditScope?.('toolbar.take_requested', { action: 'export_log' })
+      await requireToolbarControl(original, persist)
+      if (stopped) return
+      downloadBlob(new Blob([JSON.stringify(sessionLog.snapshot(), null, 2)], { type: 'application/json' }), `robot-control-ai-${fileTime()}.json`)
+      logError.value = sessionLog.error
+    } catch (error) {
+      logError.value = `AI 日志导出失败：${error instanceof Error ? error.message : '无法下载文件。'}`
+    } finally { exportingLog.value = false; persist() }
   }
-  return { liveReady: computed(() => config.value?.live === true), createLiveSession, connected, status, cameras, configError, connectionError, apiReady, directMode, inputReady, busy, translating, message, failed,
+  return { activities: activity.rows, liveReady: computed(() => config.value?.live === true), createLiveSession, connected, status, cameras, configError, connectionError, apiReady, directMode, inputReady, busy, translating, message, failed,
     details, unresolved, uncertain, visible, canReset, canTogglePause, policyRunning, phase, history, showRecovery,
-    logCount, logError, transcriptCollapsed, exportLog,
+    logCount, logError, canExportLog, transcriptCollapsed, exportLog,
     start, stop, submit, reset, togglePause, cancel, reconcile, acknowledgeUnknown }
 })

@@ -92,12 +92,12 @@ export class PlanExecutor {
     return status
   }
 
-  private async receipt(payload: Payload, emit: (value: Payload) => void) {
+  private async receipt(payload: Payload, emit: (value: Payload) => void, followActiveReceipt = false) {
     const id = payload.operation_id
     if (typeof id !== 'string') throw new ToolRejectedError(String(payload.error || 'RC 未返回操作回执。'))
     this.unresolvedOperation = id
     emit(payload)
-    const deadline = Date.now() + this.receiptTimeoutMs
+    let deadline = Date.now() + this.receiptTimeoutMs
     const query = this.pendingKind === 'policy_episode' ? 'get_policy_result' : 'get_operation'
     while (!terminal.has(String(payload.status))) {
       if (this.detached || (this.cancelled && this.pendingKind !== 'tui_batch') || Date.now() >= deadline) {
@@ -108,9 +108,12 @@ export class PlanExecutor {
         if (this.batchCancelError) throw Error('停止请求尚未确认，请查询原回执；批次不会重发。')
       }
       await delay(this.pollMs)
+      const previousStatus = payload.status
       try { payload = await this.gateway.call(query, { operation_id: id }) }
       catch { continue } // Read retries are safe; the accepted write is never repeated.
-      if (this.pendingKind === 'tui_batch' && !terminal.has(String(payload.status))) emit(payload)
+      if (followActiveReceipt && payload.operation_id === id && ['queued', 'running'].includes(String(payload.status)))
+        deadline = Date.now() + this.receiptTimeoutMs
+      if ((this.pendingKind === 'tui_batch' || previousStatus !== payload.status) && !terminal.has(String(payload.status))) emit(payload)
     }
     this.unresolvedOperation = null
     this.pendingRunId = null
@@ -120,7 +123,7 @@ export class PlanExecutor {
     return payload
   }
 
-  async runTool(tool: PreparedTool, initial: RcStatus, emit: (value: Payload) => void = () => {}, signal?: AbortSignal) {
+  async runTool(tool: PreparedTool, initial: RcStatus, emit: (value: Payload) => void = () => {}, signal?: AbortSignal, followActiveReceipt = false) {
     if (this.busy) throw Error('已有指令正在执行。')
     if (!tool.readOnly && (this.unresolvedOperation || this.uncertainSubmission)) throw Error('上一条操作尚待确认，暂不能提交新的控制指令。')
     this.busy = true
@@ -164,7 +167,7 @@ export class PlanExecutor {
         emit(accepted)
         return { payload: accepted, control: before, shutdownAccepted: true }
       }
-      const completed = await this.receipt(accepted, emit)
+      const completed = await this.receipt(accepted, emit, followActiveReceipt)
       const live = await this.gateway.status()
       const proof = completed.completion_control ?? (isStatus(completed.result) ? completed.result : undefined)
       if (!proof || typeof proof !== 'object' || Array.isArray(proof)) throw Error('RC 回执缺少完成代次，请同步升级 RC；后续工具已停止。')
