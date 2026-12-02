@@ -29,7 +29,7 @@ policy sage_maas switch-model profiles/alternate.json
 
 - 初始化按指定路由握手。RC 的 `head`、`left_wrist`、`right_wrist` 分别对应 `front`、`wrist_left`、`wrist_right`。`obs.images` 携带各视角当前的 RGB 帧，按握手的高宽等比缩放并居中补黑边。`obs.state` 携带本次实测状态。模型需要的额外传感器或未知视角会在握手时报错。
 - 若握手声明 `requires.image_history`，策略按每个指定相机的采集时间和 `fps` 采样，推理等待期间也通过 RC 的观察回调继续采集。每个实例单独保存图像副本，复位和切换任务会清空历史。窗口按从早到晚排列，末帧取本次观测；回合开始时用最早可用帧向前补齐，窗口内缺采样时沿用前一帧。ACOne 模型卡的 `front: {frames: 33, fps: 2}` 对应 16 秒窗口。
-- 当前客户端将历史放在同一条 MessagePack 消息的 `obs.image_history[角色]` 中，值为定长 RGB 数组列表。百工公开 API 明确了 `obs.images` 的单帧格式，公开示例未定义历史帧的上行字段和编码。以上扩展已用模拟网关验证，真实网关是否将它传入模型仍待核实。`last_image_bytes` 包含当前帧和历史帧的像素字节数。以 33 张 360 × 640 头相机历史帧和模型卡的三路当前图像计，每次约 24.2 MiB。
+- 历史放在同一条 MessagePack 消息的 `obs.image_history[角色]` 中，每个采样点为 `{"t": 采样时刻, "image": RGB数组}`。`t` 和 `obs.t` 使用同一单调时间轴，末项等于 `obs.t`，各项按 `1 / fps` 间隔排列。ACOne 路由 `SageVLA-A2_acone_new` 已用合成图像验证该格式，客户端从网关回包中解码得到 50 步、每步 14 维的有限目标。`last_image_bytes` 包含当前帧和历史帧的像素字节数。以 33 张 360 × 640 头相机历史帧和模型卡的三路当前图像计，每次约 24.2 MiB。
 - 支持两种双臂绝对关节布局。仅含 `joint_pos` 时使用 RC 原生 14 列，即左六关节、左夹爪、右六关节、右夹爪。单列 `gripper` 时，握手声明 `dof=12`、`field_dims.gripper=2` 和 `action_fields=["gripper"]`。`joint_pos` 为先左后右的 12 个关节，`gripper` 为两个从 0（合）到 1（开）的值。观测按本机开合端点归一化并限制到有效区间，返回值线性映射回本机坐标。只在状态和动作布局一致、列序与模型卡匹配时使用。策略不额外阈值化夹爪。
 - 出现 `incompatible` 或 `bad_obs` 时，RC 错误日志会附上网关返回的 `problems` 字段摘要，可用来定位被拒的相机角色或状态维度。
 - 按序号、单调观测时间、动作模式、控制频率、每段行列数及有限值检查回包。单次回复可包含 1 至握手 horizon 行。网关负责模型内部字段和动作的转换。[百工 API 参考](https://baigong.shlab.org.cn/docs/api) · [百工机器人协议](https://baigong.shlab.org.cn/docs/client-protocol)

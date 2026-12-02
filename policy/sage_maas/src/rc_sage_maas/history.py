@@ -18,22 +18,21 @@ class CameraHistory:
         with self._lock:
             self._samples.clear()
 
-    def _remember(self, slot, image):
+    def _remember(self, slot, capture):
         if self._samples and slot <= self._samples[-1][0]:
             return
-        frame = resize_rgb(image, self.size)
-        # resize_rgb can return the borrowed input unchanged.
-        self._samples.append((slot, frame.copy() if frame is image else frame))
+        self._samples.append((slot, resize_rgb(capture(), self.size)))
 
-    def observe(self, timestamp, image):
+    def observe(self, timestamp, capture):
+        """Call capture for an owned image only if this time slot needs a sample."""
         with self._lock:
-            self._remember(floor(timestamp * self.fps), image)
+            self._remember(floor(timestamp * self.fps), capture)
 
     def window(self, timestamp, current):
-        """Return oldest to newest, ending with this request's own resized image."""
+        """Return oldest to newest, ending with the request's owned, resized image."""
         slot = floor(timestamp * self.fps)
         with self._lock:
-            self._remember(slot, current)
+            self._remember(slot, lambda: current)
             samples = {i: frame for i, frame in self._samples if slot - self.frames < i < slot}
         # Left-pad a new episode with its first available frame. A missed slot
         # within this window holds the preceding sample.

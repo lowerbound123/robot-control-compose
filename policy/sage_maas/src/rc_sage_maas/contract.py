@@ -65,8 +65,9 @@ class Contract:
         self.closed, self.opened = service['gripper_closed'], service['gripper_open']
 
     @staticmethod
-    def camera_frame(images, name):
-        frame = np.asarray(images[name])
+    def copy_camera_frame(images, name):
+        # Errors can retain these locals in a traceback until after the SDK unmaps images.
+        frame = np.array(images[name], copy=True)
         if frame.ndim != 3 or frame.shape[-1] != 3 or frame.dtype != np.uint8 or not frame.size:
             raise MaasError(f'{name} must be nonempty RGB uint8')
         return frame
@@ -78,7 +79,7 @@ class Contract:
     def observe_history(self, images):
         now = monotonic()
         for name, sampler in self.history.items():
-            sampler.observe(self.capture_time(images, name, now), self.camera_frame(images, name))
+            sampler.observe(self.capture_time(images, name, now), lambda: self.copy_camera_frame(images, name))
 
     def observation(self, qpos, images):
         q = np.asarray(qpos, dtype=np.float32)
@@ -91,7 +92,7 @@ class Contract:
         frames = {}
         for name, role in CAMERAS.items():
             if role in self.sizes:
-                frames[role] = self.camera_frame(images, name)
+                frames[role] = self.copy_camera_frame(images, name)
         return state, frames
 
     def actions(self, reply, seq, observed_at):

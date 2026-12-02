@@ -122,10 +122,13 @@ def test_negotiated_image_history_in_observations(tmp_path, source, embodiment, 
             request = remote.requests[-1]
             assert set(request['image_history']) == {'front'}
             history = request['image_history']['front']
+            assert all(set(sample) == {'t', 'image'} for sample in history)
+            assert [sample['t'] for sample in history] == [request['t'] - (32 - i) / 2 for i in range(33)]
+            frames = [sample['image'] for sample in history]
             assert all(frame.shape == (*ROLES['front'], 3) and frame.dtype == np.uint8
-                       for frame in history)
+                       for frame in frames)
             assert request['images']['front'].shape == (*ROLES['front'], 3)
-            return [int(frame[0, 0, 0]) for frame in history]
+            return [int(frame[0, 0, 0]) for frame in frames]
 
         try:
             assert entry.wants_observations(ctx)
@@ -160,9 +163,9 @@ def test_history_sampling_gaps_and_late_requests():
     def frame(n):
         return np.full((1, 1, 3), n, np.uint8)
 
-    history.observe(2.0, frame(1))
-    history.observe(3.0, frame(3))
-    history.observe(4.0, frame(5))
+    history.observe(2.0, lambda: frame(1))
+    history.observe(3.0, lambda: frame(3))
+    history.observe(4.0, lambda: frame(5))
     # The observation thread already saw 4.0 when an older inference request is packed.
     assert [f.item(0) for f in history.window(3.5, frame(4))] == [1, 1, 3, 4]
     assert [f.item(0) for f in history.window(9.0, frame(9))] == [9, 9, 9, 9]
@@ -431,7 +434,7 @@ def test_worker_defers_fusion_until_publication_and_releases_shared_images(tmp_p
                                action_chunk=[], runtime={'control_epoch': 1}))
             assert wait(worker.poll)['images_released']
             history = remote.requests[-1]['image_history']['front']
-            assert [int(frame.max()) for frame in history] == [1, 17, 32]
+            assert [int(sample['image'].max()) for sample in history] == [1, 17, 32]
         finally:
             proceed.set()
             worker.close()
@@ -516,10 +519,41 @@ def test_history_payload_at_acone_route_dimensions(tmp_path):
             state, images = observation(-3.4)
             entry.policy(ctx, state, [], images, config, runtime=tick())
             history = remote.requests[0]['image_history']['front']
-            assert len(history) == 33 and all(frame.shape == (360, 640, 3) for frame in history)
+            assert len(history) == 33 and all(sample['image'].shape == (360, 640, 3) for sample in history)
             assert entry.monitor(ctx)['last_image_bytes'] == (34 * 360 + 2 * 480) * 640 * 3
         finally:
             entry.release(ctx)
+
+
+@pytest.mark.parametrize('failure', ['gateway', 'prepare', 'observe'])
+def test_errors_release_mapped_history_images(tmp_path, failure):
+    from rc_policy_sdk.images import ImagePool, map_images
+
+    requires = dict(images=ROLES, state=['joint_pos', 'gripper'],
+                    image_history={'front': {'frames': 33, 'fps': 2}})
+    rejection = dict(type='error', code='bad_obs', message='invalid history payload')
+    with gateway(hello_patch={'requires': requires}, respond=lambda req, reply: rejection) as remote:
+        entry, config = entry_config(tmp_path, 'sage_maas', remote.url)
+        ctx = entry.initialize(config, runtime=tick())
+        state, frames = observation(-3.4)
+        pool = ImagePool(cameras=tuple(frames))
+        try:
+            for camera, role in zip(frames, ROLES):
+                bad = (failure == 'prepare' and camera == 'right_wrist') or (failure == 'observe' and camera == 'head')
+                shape = ROLES[role] if bad else (*ROLES[role], 3)
+                pool.publish(camera, np.zeros(shape, np.uint8), 1.)
+            expected = 'bad_obs.*invalid history payload' if failure == 'gateway' else 'must be nonempty RGB'
+            with pool.acquire() as lease:
+                with pytest.raises(RuntimeError, match=expected):
+                    with map_images(lease.descriptors) as images:
+                        if failure == 'observe':
+                            entry.observe(ctx, state, images, config, runtime=tick())
+                        else:
+                            entry.policy(ctx, state, [], images, config, runtime=tick())
+            assert len(remote.requests) == int(failure == 'gateway')
+        finally:
+            entry.release(ctx)
+            pool.close()
 
 
 @pytest.mark.parametrize('history', [
