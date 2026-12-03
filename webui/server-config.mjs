@@ -2,16 +2,26 @@
 function invalid() { throw Error('Invalid WebUI server API configuration') }
 
 const OPENAI_CHAT_ENDPOINT = 'https://api.openai.com/v1/chat/completions'
+const DEEPSEEK_CHAT_ENDPOINT = 'https://api.deepseek.com/chat/completions'
 
-function parseConfig(value, openaiKey) {
+const GOOGLE_HOST = 'generativelanguage.googleapis.com'
+const GOOGLE_API = 'https://' + GOOGLE_HOST + '/v1beta/'
+
+function parseConfig(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)
-      || Object.keys(value).some(key => !['llm', 'provider', 'endpoint', 'model', 'api_key', 'timeout_s', 'effort', 'live'].includes(key))) invalid()
-  if (value.provider !== undefined && !['compatible', 'openai'].includes(value.provider)) invalid()
-  const official = value.provider === 'openai'
+      || Object.keys(value).some(key => !['llm', 'provider', 'endpoint', 'model', 'api_key', 'openai_api_key', 'gemini_api_key', 'timeout_s', 'effort', 'live'].includes(key))) invalid()
+  if (value.provider !== undefined && !['compatible', 'openai', 'gemini', 'deepseek'].includes(value.provider)) invalid()
+  const gemini = value.provider === 'gemini'
+  const openai = value.provider === 'openai'
+  const deepseek = value.provider === 'deepseek'
+  const official = openai || gemini || deepseek
   // The pinned njs CLI doesn't support object spread. Validate keys before
   // copying so Object.assign cannot interpret an untrusted __proto__ key.
-  value = Object.assign(value.llm === false || official ? { llm: true, endpoint: '', model: '', api_key: '', timeout_s: 30 }
+  value = Object.assign(value.llm === false || official ? { llm: true, endpoint: '', model: gemini ? 'gemini-4-neon' : '', api_key: '', timeout_s: 30 }
     : { llm: true }, value)
+  const openaiKey = value.openai_api_key === undefined ? '' : value.openai_api_key
+  const geminiKey = value.gemini_api_key === undefined ? '' : value.gemini_api_key
+  if ([value.api_key, openaiKey, geminiKey].some(key => typeof key !== 'string' || key.length > 8192 || !/^[A-Za-z0-9._~+/=-]*$/.test(key))) invalid()
   const effort = value.effort === undefined ? null : value.effort
   if (effort !== null && !['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(effort)) invalid()
   if (typeof value.llm !== 'boolean'
@@ -19,16 +29,21 @@ function parseConfig(value, openaiKey) {
       || typeof value.timeout_s !== 'number' || !Number.isFinite(value.timeout_s)
       || value.timeout_s <= 0 || value.timeout_s > 120
       || /[\x00-\x1f\x7f]/.test(value.model)) invalid()
-  if (value.live !== undefined && typeof value.live !== 'boolean') invalid()
+  const providers = Array.isArray(value.live) ? value.live : value.live === true ? ['openai'] : []
+  if (value.live !== undefined && typeof value.live !== 'boolean' && !Array.isArray(value.live)) invalid()
+  if (providers.some((p, i) => !['openai', 'gemini'].includes(p) || providers.indexOf(p) !== i)) invalid()
+  if (gemini && effort !== null && !['low', 'medium', 'high', 'xhigh'].includes(effort)) invalid()
   let endpoint = value.endpoint
-  let apiKey = value.api_key
-  if (official) {
-    if (endpoint && endpoint !== OPENAI_CHAT_ENDPOINT) invalid()
-    endpoint = OPENAI_CHAT_ENDPOINT
-    if (value.llm && !apiKey) apiKey = openaiKey || ''
+  // The text key is scoped to the selected provider. An unrelated compatible
+  // endpoint must never receive either provider's dedicated key.
+  const apiKey = value.api_key || (openai ? openaiKey : gemini ? geminiKey : '')
+  if (deepseek) {
+    endpoint = endpoint || DEEPSEEK_CHAT_ENDPOINT
+  } else if (openai || gemini) {
+    const preset = gemini ? GOOGLE_API + 'openai/chat/completions' : OPENAI_CHAT_ENDPOINT
+    if (endpoint && endpoint !== preset) invalid()
+    endpoint = preset
   }
-  const liveKey = value.live ? openaiKey || '' : ''
-  if ([apiKey, liveKey].some(key => typeof key !== 'string' || key.length > 8192 || !/^[A-Za-z0-9._~+/=-]*$/.test(key))) invalid()
   let host = '', tls_name = ''
   if (endpoint) {
     // RFC3986 ASCII URI characters. No userinfo, fragment, whitespace or
@@ -41,13 +56,19 @@ function parseConfig(value, openaiKey) {
     const path = match[4] || '/'
     endpoint = match[1] + '://' + host + (path[0] === '?' ? '/' : '') + path
   }
+  // Older deployments selected DeepSeek through the generic compatible preset.
+  const deepseekText = deepseek || (!official && (tls_name.toLowerCase().replace(/\.$/, '') === 'api.deepseek.com' ||
+    /(?:^|\/)deepseek(?:$|[-_./:])/i.test(value.model.trim())))
+  const liveKey = !deepseekText && providers.includes('openai') ? openaiKey || (openai ? apiKey : '') : ''
+  const geminiLiveKey = !deepseekText && providers.includes('gemini') ? geminiKey || (gemini ? apiKey : '') : ''
   return { llm: value.llm, endpoint, model: value.model, api_key: apiKey, timeout_s: value.timeout_s, effort,
-    live_key: liveKey, enabled: value.llm && !!endpoint && !!value.model.trim() && (!official || !!apiKey), host, tls_name }
+    live_key: liveKey, gemini_live_key: geminiLiveKey, enabled: value.llm && !!endpoint && !!value.model.trim() && (!official || !!apiKey), host, tls_name }
 }
 
 function publicConfig(config) {
   const result = { llm: config.llm, enabled: config.enabled, model: config.model, timeout_s: config.timeout_s, effort: config.effort }
-  if (config.live_key) result.live = true
+  if (config.live_key || config.gemini_live_key) result.live = true
+  if (config.gemini_live_key) result.live_providers = config.live_key ? ['openai', 'gemini'] : ['gemini']
   return result
 }
 
@@ -68,13 +89,14 @@ function nginxLocation(config) {
   // current Root YE hierarchy presents leaf + three CA certificates, so the
   // default depth rejects a valid chain with "unable to get local issuer
   // certificate" (502). Keep a small margin above the current chain length.
-  function upstreamProxy(endpoint, host, tlsName, key) {
+  function upstreamProxy(endpoint, host, tlsName, key, googleKey, query) {
     return `
     set $ai_endpoint ${nginxQuote(endpoint.replace(/\$/g, '%24'))};
-    proxy_pass $ai_endpoint;
+    proxy_pass $ai_endpoint${query || ''};
     proxy_pass_request_headers off;
     proxy_set_header Host ${nginxQuote(host)};
     proxy_set_header Authorization ${nginxQuote(key ? 'Bearer ' + key : '')};
+    ${googleKey ? 'proxy_set_header x-goog-api-key ' + nginxQuote(googleKey) + ';' : ''}
     proxy_set_header Content-Type application/json;
     proxy_set_header Accept "text/event-stream, application/json";
     proxy_set_header Accept-Encoding "";
@@ -125,6 +147,25 @@ location = /_webui_live_session {
     internal;
     ${upstreamProxy('https://api.openai.com/v1/live/sessions', 'api.openai.com', 'api.openai.com', config.live_key)}
 }` : ''}
+${config.gemini_live_key ? ['session', 'delegate', 'voices'].map(action => {
+    const suffix = { session: 'auth_tokens', delegate: 'models/gemini-4-neon:generateContent', voices: 'voices' }[action]
+    const limit = action === 'delegate' ? '4m' : '8k'
+    return `location = /ai/live/gemini/${action} {
+    default_type application/json;
+    add_header Cache-Control "no-store" always;
+    if ($request_method != POST) { return 405; }
+    if ($webui_ai_request_origin != $webui_origin) { return 403; }
+    if ($http_content_type !~* "^application/json(;.*)?$") { return 415; }
+    client_max_body_size ${limit};
+    client_body_buffer_size ${limit};
+    subrequest_output_buffer_size 512k;
+    js_content live.gemini;
+}
+location = /_webui_gemini_${action} {
+    internal;
+    ${upstreamProxy(GOOGLE_API + suffix, GOOGLE_HOST, GOOGLE_HOST, '', config.gemini_live_key, action === 'voices' ? '?$args' : '')}
+}`
+  }).join('\n') : ''}
 location /ai/ { return 404; }
 location = /_webui_ai_error.json {
     internal;

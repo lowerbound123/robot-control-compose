@@ -9,7 +9,6 @@ services:
       robot-control: {condition: service_started}
     extra_hosts: ["host.docker.internal:host-gateway"]
     environment:
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ROBOT_CONTROL_MCP_TOKEN: ${ROBOT_CONTROL_MCP_TOKEN:-}
       RC_WEBUI_UPSTREAM: ${RC_WEBUI_UPSTREAM:-http://robot-control:4000}
     ports:

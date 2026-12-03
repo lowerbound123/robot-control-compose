@@ -6,8 +6,9 @@ import { requestedCameras, liveImageMessage, type CameraFrame } from './camera-r
 import type { CameraId } from './camera/types'
 
 export type LivePhase = 'connecting' | 'connected' | 'closing' | 'ended'
-type Update = (phase: LivePhase, message: string) => void
+export type LiveUpdate = (phase: LivePhase, message: string) => void
 type ReasoningOutcome = 'succeeded' | 'failed' | 'cancelled'
+export type LiveSession = { run: LiveTool; audit: AuditSink; beginReasoning(): (state: ReasoningOutcome) => void; cameraFrames(cameras: CameraId[], signal: AbortSignal): Promise<CameraFrame[]> }
 type PendingResponse = { id: string; calls: Payload[]; finish: (state: ReasoningOutcome) => void }
 
 // Only completed Responses turns may submit tools. Partial speech and argument deltas have no side effects.
@@ -25,8 +26,8 @@ export class LiveCall {
   private lastInputEnd = 0
   private lastInputAt = -Infinity
   private imageGrant?: { delegation: string; cameras: CameraId[] }
-  constructor(private audio: HTMLAudioElement, private session: { run: LiveTool; audit: AuditSink; beginReasoning(): (state: ReasoningOutcome) => void; cameraFrames(cameras: CameraId[], signal: AbortSignal): Promise<CameraFrame[]> }, private update: Update,
-    private onMicrophone: (stream: MediaStream) => void) {}
+  constructor(private audio: HTMLAudioElement, private session: LiveSession, private update: LiveUpdate,
+    private onMicrophone: (stream: MediaStream) => void, private voice = 'marin') {}
 
   private log(type: string, data?: Payload) { audit(this.session.audit, `live.${type}`, data) }
 
@@ -66,7 +67,7 @@ export class LiveCall {
       const offer = await peer.createOffer()
       await peer.setLocalDescription(offer)
       const response = await fetch('/ai/live/session', { method: 'POST', mode: 'same-origin', redirect: 'error',
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sdp: offer.sdp }), signal: this.abort.signal })
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sdp: offer.sdp, voice: this.voice }), signal: this.abort.signal })
       this.log('handshake', { httpStatus: response.status })
       if (!response.ok) throw Error(`无法建立 GPT-Live 会话（HTTP ${response.status}）。`)
       const answer = await response.json()

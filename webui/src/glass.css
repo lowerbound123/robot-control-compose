@@ -160,3 +160,15 @@
   .composer, .nav-tabs { background: rgb(248 250 252 / 97%); }
   .transcript-glass { background: linear-gradient(to top, #f5f7fa 55%, transparent); }
 }
+
+.live-controls { position: relative; display: flex; align-items: center; gap: 4px; }
+.live-preferences { position: relative; }
+.voice-settings-button { width: 32px; height: 38px; border-radius: 12px; color: var(--muted-foreground); cursor: pointer; }
+.voice-settings-button:hover, .voice-settings-button[aria-expanded=true] { color: var(--foreground); background: var(--muted); }
+.voice-settings-button:disabled { opacity: .45; cursor: default; }
+.voice-settings-panel { position: absolute; z-index: 10; right: -48px; bottom: calc(100% + 12px); width: min(264px, 85vw);
+  display: grid; gap: 12px; padding: 16px; border: 1px solid var(--border); border-radius: 16px; background: var(--background); box-shadow: var(--glass-shadow); }
+.voice-settings-panel label { display: grid; gap: 4px; font-size: 12px; color: var(--muted-foreground); }
+.voice-settings-panel select, .voice-settings-panel input { width: 100%; padding: 6px 8px; border: 1px solid var(--border);
+  border-radius: 7px; background: var(--background); color: var(--foreground); font-size: 14px; }
+.voice-settings-panel small { color: var(--muted-foreground); }

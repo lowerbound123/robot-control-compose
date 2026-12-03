@@ -98,7 +98,8 @@ export function buildAgentRequest(config: ApiConfig, prompt: AgentPromptInput): 
           result: compactToolResult(exchange.result, excerptLimit) }) },
       ]),
     ]
-    const body = { model: config.model, stream: true, messages, ...(config.effort ? { reasoning_effort: config.effort } : {}) }
+    const body = { model: config.model, stream: true, messages,
+      ...(config.model === 'gemini-4-neon' ? { response_format: { type: 'json_object' } } : {}), ...(config.effort ? { reasoning_effort: config.effort } : {}) }
     if (new TextEncoder().encode(JSON.stringify(body)).byteLength <= MAX_REQUEST_BYTES) {
       if (prompt.frames?.length) {
         inputMessage.content = [{ type: 'text', text: prompt.input }]

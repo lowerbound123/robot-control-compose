@@ -37,6 +37,7 @@ test('Live voice queries RC and applies the English task once over a local WebRT
   // Answer with a second real WebRTC peer. Only the OpenAI service and microphone source are simulated.
   let calls = 0
   await page.route('**/ai/live/session', async route => {
+    expect(route.request().postDataJSON().voice).toBe('quartz')
     const sdp = await page.evaluate(async ({ offer, english, scenario }) => {
       const peer = new RTCPeerConnection()
       const results: Record<string, unknown>[] = []
@@ -107,6 +108,9 @@ test('Live voice queries RC and applies the English task once over a local WebRT
     await route.fulfill({ status: 201, json: { session: { id: 'live_mock' }, transport: { type: 'webrtc', sdp } } })
   })
   await page.goto('/monitor')
+  await page.getByRole('button', { name: '通话设置' }).click()
+  await page.getByLabel('预设音色').selectOption('quartz')
+  await page.keyboard.press('Escape')
   const input = page.getByRole('textbox', { name: '命令输入' })
   await input.fill('草稿')
   await page.getByRole('button', { name: '开始语音通话' }).click()
@@ -293,4 +297,134 @@ test('microphone waveform follows input amplitude and restores the draft on a fa
     expect(events.map(event => event.type)).not.toContain('live.call.connected')
     expect(events.at(-1)).toMatchObject({ type: 'live.call.ended', data: { reason: 'connect_error' } })
   } finally { finishHandshake() }
+})
+
+test('remembers separate GPT and Gemini presets and runs a Neon delegation during PCM audio capture', async ({ page }) => {
+  await page.route('**/config.json', route => route.fulfill({ json: {
+    llm: false, enabled: false, live: true, live_providers: ['openai', 'gemini'], model: '', timeout_s: 3,
+  } }))
+  await page.route('**/ai/live/gemini/voices', route => route.fulfill({ json: { voices: ['CatalogFixture'], next: '' } }))
+  await page.route('**/ai/live/gemini/session', route => {
+    expect(route.request().postDataJSON()).toEqual({ voice: 'CatalogFixture' })
+    return route.fulfill({ json: { name: 'auth_tokens/test' } })
+  })
+  let rounds = 0
+  const receipt = '已查询后台任务'
+  await page.route('**/ai/live/gemini/delegate', route => {
+    const { contents } = route.request().postDataJSON()
+    if (++rounds === 2) {
+      expect(contents[1].parts[0].thoughtSignature).toBe('signature')
+      expect(contents[2].parts[0].functionResponse.response.jobs).toBeInstanceOf(Array)
+    }
+    const parts = rounds === 1 ? [{ thoughtSignature: 'signature', functionCall: { name: 'background_status', args: { job_id: null } } }] : [{ text: receipt }]
+    return route.fulfill({ json: { candidates: [{ finishReason: 'STOP', content: { role: 'model', parts } }] } })
+  })
+  let packets = 0
+  const replies: unknown[] = []
+  await page.routeWebSocket('wss://generativelanguage.googleapis.com/**', ws => {
+    expect(new URL(ws.url()).searchParams.get('access_token')).toBe('auth_tokens/test')
+    ws.onMessage(data => {
+      const event = JSON.parse(data.toString())
+      if (event.setup) {
+        expect(event.setup.model).toBe('models/gemini-4-live')
+        ws.send(JSON.stringify({ setupComplete: {} }))
+      }
+      if (event.realtimeInput) {
+        expect(event.realtimeInput.audio.mimeType).toBe('audio/pcm;rate=16000')
+        expect(Buffer.from(event.realtimeInput.audio.data, 'base64').length).toBe(640)
+        if (++packets === 1) {
+          ws.send(JSON.stringify({ serverContent: { inputTranscription: { text: '后台任务怎样了', finished: true },
+            modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: 'AAAAAA==' } }] } } }))
+          ws.send(JSON.stringify({ serverContent: { interrupted: true } }))
+          const call = JSON.stringify({ toolCall: { functionCalls: [{ id: 'delegation-1', name: 'delegate', args: { request: '查询后台任务' } }] } })
+          ws.send(call)
+          ws.send(call)
+        }
+      }
+      if (event.toolResponse) replies.push(...event.toolResponse.functionResponses)
+    })
+  })
+  await page.goto('/monitor')
+  const settings = page.getByRole('button', { name: '通话设置' })
+  const provider = page.getByLabel('通话模型'), voice = page.getByLabel('预设音色')
+  await settings.click()
+  await voice.selectOption('cedar')
+  await provider.selectOption('gemini')
+  await page.getByLabel('搜索音色').fill('Fixture')
+  await voice.selectOption('CatalogFixture')
+  await page.reload()
+  await settings.click()
+  await expect(provider).toHaveValue('gemini')
+  await expect(voice).toHaveValue('CatalogFixture')
+  await provider.selectOption('openai')
+  await expect(voice).toHaveValue('cedar')
+  await provider.selectOption('gemini')
+  await settings.click()
+  await page.getByRole('button', { name: '开始语音通话' }).click()
+  await expect(settings).toBeDisabled()
+  await expect.poll(() => replies).toEqual([{ id: 'delegation-1', name: 'delegate', response: { result: receipt }, scheduling: 'WHEN_IDLE' }])
+  expect(rounds).toBe(2)
+  expect(packets).toBeGreaterThan(0)
+  await page.getByRole('button', { name: '结束通话' }).click()
+  await expect(settings).toBeEnabled()
+  const events = await downloadEvents(page)
+  for (const text of ['auth_tokens', '后台任务怎样了', 'signature', 'AAAAAA==']) expect(JSON.stringify(events)).not.toContain(text)
+})
+
+test('Gemini delegates one task change to Neon and reports the final mock RC receipt', async ({ page, request }) => {
+  test.skip(!!process.env.RC_WEBUI_E2E_URL, '仅使用本地 example 模拟任务接口')
+  const api = process.env.RC_WEBUI_TEST_API || 'http://127.0.0.1:18766'
+  expect((await request.post(api + '/test/reset')).ok()).toBeTruthy()
+  const task = 'Pick up the red cup with the left hand.'
+  let writes = 0, rounds = 0
+  page.on('request', r => {
+    if (r.url().endsWith('/mcp') && r.method() === 'POST' && r.postDataJSON().params?.name === 'policy_command') writes++
+  })
+  await page.route('**/config.json', route => route.fulfill({ json: {
+    llm: false, enabled: false, live: true, live_providers: ['gemini'], model: '', timeout_s: 3,
+  } }))
+  await page.route('**/ai/live/gemini/session', route => route.fulfill({ json: { name: 'auth_tokens/test' } }))
+  await page.route('**/ai/live/gemini/delegate', route => {
+    const { contents } = route.request().postDataJSON()
+    const call = ++rounds === 1 ? { name: 'robot_status', args: {} } : {
+      name: 'change_task', args: { instance_id: 'example', task_english: task, wait_for_completion: false },
+    }
+    if (rounds === 2) expect(contents.at(-1).parts[0].functionResponse.response.instances[0].instance_id).toBe('example')
+    const parts = rounds <= 2 ? [{ functionCall: call }] : [{ text: '任务描述已更新。' }]
+    return route.fulfill({ json: { candidates: [{ finishReason: 'STOP', content: { role: 'model', parts } }] } })
+  })
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/mcp', async route => {
+    if (route.request().method() === 'POST' && route.request().postDataJSON().params?.name === 'get_operation' && writes) await gate
+    await route.continue()
+  })
+  const responses: { response: { result?: string; error?: string } }[] = []
+  await page.routeWebSocket('wss://generativelanguage.googleapis.com/**', ws => {
+    ws.onMessage(data => {
+      const event = JSON.parse(data.toString())
+      if (event.setup) {
+        ws.send(JSON.stringify({ setupComplete: {} }))
+        const call = JSON.stringify({ toolCall: { functionCalls: [{
+          id: 'task-1', name: 'delegate', args: { request: '把当前策略的任务改成用左手拿起红色杯子' },
+        }] } })
+        ws.send(call)
+        ws.send(call)
+      }
+      if (event.toolResponse) responses.push(...event.toolResponse.functionResponses)
+    })
+  })
+  await page.goto('/monitor')
+  await page.getByRole('button', { name: '开始语音通话' }).click()
+  try {
+    await expect.poll(() => writes).toBe(1)
+    await expect(page.getByText(/后台任务 #\d+ 已受理/)).toBeVisible()
+    expect(responses).toHaveLength(0)
+  } finally { release() }
+  await expect.poll(() => responses).toHaveLength(1)
+  expect(responses[0].response.result).toContain('任务描述已更新')
+  expect((await (await request.get(api + '/test/batch-state')).json()).config.params.message).toBe(task)
+  expect(rounds).toBe(2)
+  expect(writes).toBe(1)
+  await page.getByRole('button', { name: '结束通话' }).click()
 })
