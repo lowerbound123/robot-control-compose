@@ -13,7 +13,7 @@ try {
   const path = process.env.RC_WEBUI_CONFIG_PATH || '/run/robot-control-webui/config.json'
   const content = fs.readFileSync(path, 'utf8')
   if (content.length > 65536) throw Error('oversized config')
-  const config = configuration.parseConfig(JSON.parse(content), process.env.OPENAI_API_KEY)
+  const config = configuration.parseConfig(JSON.parse(content))
   fs.writeFileSync('/tmp/webui-public.json', JSON.stringify(configuration.publicConfig(config)), { mode: 0o600 })
   fs.writeFileSync('/tmp/webui-ai.conf', configuration.nginxLocation(config), { mode: 0o600 })
   fs.writeFileSync('/tmp/webui-ai-error.json', '{"error":"AI proxy request failed"}', { mode: 0o600 })

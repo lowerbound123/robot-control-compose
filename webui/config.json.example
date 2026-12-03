@@ -5,6 +5,8 @@
   "endpoint": "",
   "model": "",
   "api_key": "",
+  "openai_api_key": "",
+  "gemini_api_key": "",
   "timeout_s": 30,
   "effort": null
 }

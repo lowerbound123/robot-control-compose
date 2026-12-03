@@ -425,7 +425,7 @@ export const useControlStore = defineStore('control', () => {
       logError.value = `AI 日志导出失败：${error instanceof Error ? error.message : '无法下载文件。'}`
     } finally { exportingLog.value = false; persist() }
   }
-  return { activities: activity.rows, liveReady: computed(() => config.value?.live === true), createLiveSession, connected, status, cameras, configError, connectionError, apiReady, directMode, inputReady, busy, translating, message, failed,
+  return { activities: activity.rows, liveProviders: computed(() => config.value?.live_providers ?? ['openai'] as const), liveReady: computed(() => config.value?.live === true), createLiveSession, connected, status, cameras, configError, connectionError, apiReady, directMode, inputReady, busy, translating, message, failed,
     details, unresolved, uncertain, visible, canReset, canTogglePause, policyRunning, phase, history, showRecovery,
     logCount, logError, canExportLog, transcriptCollapsed, exportLog,
     start, stop, submit, reset, togglePause, cancel, reconcile, acknowledgeUnknown }

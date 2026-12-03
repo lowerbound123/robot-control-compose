@@ -54,11 +54,14 @@ it('sanitizes config and proxies a no-CORS API with server-owned target and key'
     origin: undefined, cookie: undefined, body: { model: 'fixture' } }])
 })
 
-it.each(['openai', 'compatible'])('runs Sage tool and camera turns through the %s text proxy', async provider => {
-  const official = provider === 'openai'
-  const model = official ? 'gpt-5.4-mini' : 'deepseek-fixture'
-  const endpoint = official ? 'https://api.openai.com/v1/chat/completions' : 'https://compatible.example/v1/chat/completions'
-  const origin = await proxy('', { provider, model, endpoint: official ? '' : endpoint, api_key: official ? '' : 'compatible-key' })
+it.each(['openai', 'gemini', 'compatible'])('runs Sage tool and camera turns through the %s text proxy', async provider => {
+  const official = provider !== 'compatible'
+  const gemini = provider === 'gemini'
+  const model = gemini ? 'gemini-4-neon' : official ? 'gpt-5.4-mini' : 'deepseek-fixture'
+  const endpoint = gemini ? 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'
+    : official ? 'https://api.openai.com/v1/chat/completions' : 'https://compatible.example/v1/chat/completions'
+  const origin = await proxy('', { provider, model, endpoint: official ? '' : endpoint, api_key: official ? '' : 'compatible-key',
+    openai_api_key: 'openai-key', gemini_api_key: 'gemini-key' })
   const localFetch = globalThis.fetch
   const image = 'data:image/jpeg;base64,/9j/2Q=='
   const cameraFrames = vi.fn(async () => [{ camera: 'head' as const, url: image }])
@@ -67,9 +70,10 @@ it.each(['openai', 'compatible'])('runs Sage tool and camera turns through the %
   let round = 0
   const upstream = vi.fn(async (url, init) => {
     expect(url).toBe(endpoint)
-    expect(init.headers.Authorization).toBe('Bearer ' + (official ? 'openai-key' : 'compatible-key'))
+    expect(init.headers.Authorization).toBe('Bearer ' + (gemini ? 'gemini-key' : official ? 'openai-key' : 'compatible-key'))
     const body = JSON.parse(init.body.toString())
     expect(body).toMatchObject({ model, stream: true })
+    if (gemini) expect(body.response_format).toEqual({ type: 'json_object' })
     expect(body.messages[0].content).toContain('你叫 Sage')
     expect(JSON.parse(body.messages[1].content).capabilities.tools).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'status' })]))
     if (round < 2) expect(body.messages[2].content).toBe('查询当前状态')
@@ -81,7 +85,6 @@ it.each(['openai', 'compatible'])('runs Sage tool and camera turns through the %
     return new Response(chunks.map(chunk => 'data: ' + JSON.stringify({ object: 'chat.completion.chunk', choices: [{ index: 0, ...chunk }] })
       + '\n\n').join('') + 'data: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } })
   })
-  vi.stubEnv('OPENAI_API_KEY', 'openai-key')
   vi.stubGlobal('fetch', upstream)
   try {
     const config = readConfig(await (await localFetch(origin + '/config.json')).json())
@@ -92,7 +95,7 @@ it.each(['openai', 'compatible'])('runs Sage tool and camera turns through the %
     expect(await run('看看头部相机画面')).toMatchObject({ executed: 0, message: finalDecision.message })
     expect(cameraFrames).toHaveBeenCalledTimes(1)
     expect(upstream).toHaveBeenCalledTimes(3)
-  } finally { vi.unstubAllGlobals(); vi.unstubAllEnvs() }
+  } finally { vi.unstubAllGlobals() }
 })
 
 it('blocks cross-origin requests, wrong methods and unconfigured AI before calling upstream', async () => {
@@ -198,26 +201,23 @@ it('forwards visual chat requests above the text budget without expanding the Li
     const value = JSON.parse(Buffer.concat(body).toString())
     res.end(JSON.stringify({ received: value.messages[0].content[0].image_url.url === image }))
   })
-  vi.stubEnv('OPENAI_API_KEY', 'local-only')
-  try {
-    const origin = await proxy(upstream, { live: true })
-    const init = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-      messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: image } }] }],
-    }) }
-    expect(await (await fetch(origin + '/ai/chat/completions', init)).json()).toEqual({ received: true })
-    expect((await fetch(origin + '/ai/live/session', init)).status).toBe(413)
-  } finally { vi.unstubAllEnvs() }
+  const origin = await proxy(upstream, { live: true, openai_api_key: 'local-only' })
+  const init = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+    messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: image } }] }],
+  }) }
+  expect(await (await fetch(origin + '/ai/chat/completions', init)).json()).toEqual({ received: true })
+  expect((await fetch(origin + '/ai/live/session', init)).status).toBe(413)
 })
 
 it('creates Live sessions using only the supplied SDP and a dedicated server key', async () => {
   const localFetch = globalThis.fetch
   const key = 'live-test-only'
-  vi.stubEnv('OPENAI_API_KEY', key)
   const upstream = vi.fn(async (url, options) => {
     expect(url).toBe('https://api.openai.com/v1/live/sessions')
     expect(options.headers.Authorization).toBe('Bearer ' + key)
     const { session, transport } = JSON.parse(options.body.toString())
     expect(session.model).toBe('gpt-live-1.1')
+    expect(session.audio.output.voice).toBe('cedar')
     expect(session.instructions).toContain('实际执行只提交英文任务文本')
     expect(session.delegation.responses.instructions).toContain('实际执行只提交英文任务文本')
     for (const instructions of [session.instructions, session.delegation.responses.instructions]) {
@@ -232,15 +232,83 @@ it('creates Live sessions using only the supplied SDP and a dedicated server key
   })
   vi.stubGlobal('fetch', upstream)
   try {
-    const origin = await proxy('https://unrelated.example', { live: true, llm: false })
+    const origin = await proxy('https://unrelated.example', { live: true, llm: false, openai_api_key: key })
     const request = (body: unknown, requestOrigin = origin) => localFetch(origin + '/ai/live/session', {
       method: 'POST', headers: { 'Content-Type': 'application/json', Origin: requestOrigin }, body: JSON.stringify(body),
     })
     expect((await request({ sdp: 'v=0\r\nlocal', session: {} })).status).toBe(400)
     expect((await request({ sdp: 'v=0\r\nlocal' }, 'https://unrelated.example')).status).toBe(403)
-    const response = await request({ sdp: 'v=0\r\nlocal' })
+    expect((await request({ sdp: 'v=0\r\nlocal', voice: 'Puck' })).status).toBe(400)
+    const response = await request({ sdp: 'v=0\r\nlocal', voice: 'cedar' })
     expect(response.status).toBe(201)
     expect(await response.json()).toMatchObject({ session: { id: 'offline' } })
     expect(upstream).toHaveBeenCalledTimes(1)
-  } finally { vi.unstubAllGlobals(); vi.unstubAllEnvs() }
+  } finally { vi.unstubAllGlobals() }
+})
+
+it('provisions constrained Gemini calls and proxies only the preset catalog and fixed Neon model', async () => {
+  const origin = await proxy('', { llm: false, live: ['openai', 'gemini'], endpoint: '',
+    gemini_api_key: 'private-gemini-key', openai_api_key: 'private-openai-key' })
+  const localFetch = globalThis.fetch
+  const google = vi.fn(async (url: string, init: RequestInit) => {
+    expect(init.headers).toMatchObject({ 'x-goog-api-key': 'private-gemini-key' })
+    expect(init.headers).not.toHaveProperty('Authorization')
+    if (url.endsWith('/auth_tokens')) {
+      expect(JSON.parse(String(init.body))).toMatchObject({ uses: 1, bidiGenerateContentSetup: {
+        model: 'models/gemini-4-live', generationConfig: { speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Kore' } } } },
+        tools: [{ functionDeclarations: [{ name: 'delegate', behavior: 'NON_BLOCKING' }] }],
+      } })
+      return Response.json({ name: 'auth_tokens/mock', internal: 'hidden' })
+    }
+    if (url.includes('/voices?')) {
+      expect(url).toContain('type=prebuilt&page_size=100&page_token=next%2B')
+      expect(init.method).toBe('GET')
+      return Response.json({ voices: [{ type: 'prebuilt', id: 'Kore' }, { type: 'replicated', id: 'private' }], next_page_token: 'more' })
+    }
+    expect(url).toMatch(/\/models\/gemini-4-neon:generateContent$/)
+    expect(JSON.parse(String(init.body)).tools[0].functionDeclarations).toContainEqual(expect.objectContaining({ name: 'robot_status' }))
+    return Response.json({ candidates: [] })
+  })
+  vi.stubGlobal('fetch', google)
+  try {
+    const post = (action: string, value: unknown) => localFetch(origin + '/ai/live/gemini/' + action, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value),
+    })
+    const config = await (await localFetch(origin + '/config.json')).json()
+    expect(readConfig(config).live_providers).toEqual(['openai', 'gemini'])
+    expect(JSON.stringify(config)).not.toContain('private-')
+    expect((await post('session', { voice: 'Kore', setup: {} })).status).toBe(400)
+    expect(await (await post('session', { voice: 'Kore' })).json()).toEqual({ name: 'auth_tokens/mock' })
+    expect(await (await post('voices', { page: 'next+' })).json()).toEqual({ voices: ['Kore'], next: 'more' })
+    expect(await (await post('delegate', { contents: [{ role: 'user', parts: [{ text: '查询状态' }] }] })).json()).toEqual({ candidates: [] })
+    expect(google).toHaveBeenCalledTimes(3)
+  } finally { vi.unstubAllGlobals() }
+})
+
+it('ignores environment keys for official text and voice and returns 404 for every disabled Live route', async () => {
+  vi.stubEnv('GEMINI_API_KEY', 'environment-google')
+  vi.stubEnv('OPENAI_API_KEY', 'environment-openai')
+  try {
+    for (const provider of ['openai', 'gemini', 'deepseek']) {
+      const deepseek = provider === 'deepseek'
+      const key = deepseek ? 'deepseek-test-key' : ''
+      const textUpstream = await listen((req, res) => {
+        expect(req.headers.authorization).toBe('Bearer deepseek-test-key')
+        res.end('{"ok":true}')
+      })
+      const origin = await proxy('', { provider, endpoint: deepseek ? textUpstream + '/chat/completions' : '',
+        api_key: key, live: ['openai', 'gemini'],
+        openai_api_key: deepseek ? 'configured-openai' : '', gemini_api_key: deepseek ? 'configured-google' : '' })
+      const config = await (await fetch(origin + '/config.json')).json()
+      expect(readConfig(config).live).toBeUndefined()
+      expect(config).not.toHaveProperty('live_providers')
+      expect(config.enabled).toBe(deepseek)
+      const init = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }
+      for (const route of ['session', 'gemini/session', 'gemini/voices', 'gemini/delegate'])
+        expect((await fetch(origin + '/ai/live/' + route, init)).status).toBe(404)
+      const response = await fetch(origin + '/ai/chat/completions', init)
+      if (deepseek) expect(await response.json()).toEqual({ ok: true })
+      else expect(response.status).toBe(503)
+    }
+  } finally { vi.unstubAllEnvs() }
 })

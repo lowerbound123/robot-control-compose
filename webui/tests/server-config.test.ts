@@ -29,38 +29,40 @@ describe('server-only API configuration', () => {
     expect(implementation.nginxLocation(parsed)).toContain('return 503;')
   })
 
-  it('resolves the OpenAI preset for both proxies and keeps its deployment key private', async () => {
+  it('scopes OpenAI keys from the file to text and opted-in calls', async () => {
     const { parseConfig, publicConfig, nginxLocation } = await serverModule()
     const settings = { provider: 'openai', model: 'gpt-5.4-mini' }
-    const config = parseConfig(settings, 'openai-env-key')
+    const config = parseConfig({ ...settings, openai_api_key: 'openai-file-key' })
     expect(publicConfig(config)).toEqual({ llm: true, enabled: true, model: settings.model, timeout_s: 30, effort: null })
     const nginx = nginxLocation(config)
     expect(nginx).toContain('https://api.openai.com/v1/chat/completions')
     expect(nginx).toContain('proxy_ssl_name "api.openai.com"')
-    expect(nginx).toContain('Bearer openai-env-key')
+    expect(nginx).toContain('Bearer openai-file-key')
     expect(config.live_key).toBe('')
-    const separate = parseConfig({ ...settings, api_key: 'text-key', live: true }, 'voice-key')
+    const separate = parseConfig({ ...settings, api_key: 'text-key', openai_api_key: 'voice-key', live: true })
     expect(separate).toMatchObject({ api_key: 'text-key', live_key: 'voice-key' })
+    expect(parseConfig({ ...settings, api_key: 'shared', live: true })).toMatchObject({ api_key: 'shared', live_key: 'shared' })
     expect(parseConfig(settings).enabled).toBe(false)
-    expect(parseConfig({ ...settings, model: '' }, 'key').enabled).toBe(false)
-    expect(parseConfig({ ...settings, llm: false }, 'key').enabled).toBe(false)
+    expect(parseConfig({ ...settings, model: '', api_key: 'key' }).enabled).toBe(false)
+    expect(parseConfig({ ...settings, llm: false, api_key: 'key' }).enabled).toBe(false)
   })
 
-  it('never resolves an OpenAI environment key for a custom endpoint', async () => {
+  it('keeps dedicated provider keys away from compatible text endpoints', async () => {
     const { parseConfig } = await serverModule()
     for (const patch of [{}, { provider: 'compatible' }]) {
-      const config = parseConfig({ ...privateConfig, ...patch, api_key: '', live: true }, 'voice-key')
+      const config = parseConfig({ ...privateConfig, ...patch, api_key: '', openai_api_key: 'voice-key', live: true })
       expect(config).toMatchObject({ endpoint: privateConfig.endpoint, enabled: true, api_key: '', live_key: 'voice-key' })
     }
-    expect(() => parseConfig({ ...privateConfig, provider: 'openai' }, 'voice-key')).toThrow()
+    expect(() => parseConfig({ ...privateConfig, provider: 'openai', openai_api_key: 'voice-key' })).toThrow()
     expect(() => parseConfig({ ...privateConfig, provider: 'typo' })).toThrow()
-    expect(() => parseConfig({ provider: 'openai', model: 'fixture' }, 'bad\nkey')).toThrow()
+    expect(() => parseConfig({ provider: 'openai', model: 'fixture', openai_api_key: 'bad\nkey' })).toThrow()
   })
 
   it.each([
     { endpoint: 'file:///tmp/secret' }, { endpoint: 'https://user:pass@example.com/v1' },
     { endpoint: 'https://@example.com/v1' }, { endpoint: 'https://example.com/v1#fragment' },
     { endpoint: 'https://example.com:99999/v1' }, { endpoint: 'https://example.com/";return 200;#' },
+    { openai_api_key: null }, { gemini_api_key: 42 }, { gemini_api_key: 'private-canary\n' },
     { api_key: 'private-canary\r\nInjected: true' }, { timeout_s: 0 }, { timeout_s: 121 },
     { timeout_s: true }, { arbitrary: 'private-canary' }, { model: 123 },
   ])('rejects invalid settings without including values in errors (%j)', async patch => {
@@ -142,10 +144,48 @@ it('keeps GPT-Live independently opt-in and the deployment key out of the public
   const key = 'deployment-test-only'
   const direct = { llm: false, live: true }
   expect(implementation.publicConfig(implementation.parseConfig(direct))).not.toHaveProperty('live')
-  expect(implementation.publicConfig(implementation.parseConfig({ ...direct, live: false }, key))).not.toHaveProperty('live')
-  const config = implementation.parseConfig(direct, key)
+  expect(implementation.publicConfig(implementation.parseConfig({ ...direct, live: false, openai_api_key: key }))).not.toHaveProperty('live')
+  const config = implementation.parseConfig({ ...direct, openai_api_key: key })
   expect(implementation.publicConfig(config)).toMatchObject({ enabled: false, live: true })
   expect(JSON.stringify(implementation.publicConfig(config))).not.toContain(key)
   expect(implementation.nginxLocation(config)).toContain('https://api.openai.com/v1/live/sessions')
-  expect(() => implementation.parseConfig(direct, 'bad\nsecret')).toThrow()
+  expect(() => implementation.parseConfig({ ...direct, openai_api_key: 'bad\nsecret' })).toThrow()
+})
+
+it('keeps Gemini text and live separately configurable and scopes the Google key to the official host', async () => {
+  const { parseConfig, publicConfig, nginxLocation } = await serverModule()
+  const gemini = parseConfig({ provider: 'gemini', live: ['gemini'], api_key: 'gemini-fixture' })
+  expect(publicConfig(gemini)).toMatchObject({ enabled: true, model: 'gemini-4-neon', live_providers: ['gemini'] })
+  expect(publicConfig(parseConfig({ llm: false, live: ['gemini'], openai_api_key: 'only-openai' }))).not.toHaveProperty('live')
+  expect(nginxLocation(gemini)).toContain('models/gemini-4-neon:generateContent')
+  expect(nginxLocation(gemini)).not.toContain('api.openai.com')
+  expect(() => parseConfig({ provider: 'gemini', endpoint: 'https://elsewhere.invalid/', gemini_api_key: 'key' })).toThrow()
+  expect(() => parseConfig({ provider: 'gemini', effort: 'none' })).toThrow()
+})
+
+it.each([
+  { provider: 'deepseek', endpoint: '', model: 'deployment-alias' },
+  { provider: 'deepseek', endpoint: 'https://gateway.example/chat/completions', model: 'deployment-alias' },
+  { endpoint: 'https://API.DEEPSEEK.COM:443/v1/chat/completions', model: 'deployment-alias' },
+  { provider: 'compatible', endpoint: 'http://localhost:8000/v1/chat/completions', model: 'deepseek-ai/DeepSeek-R1' },
+])('disables all Live routes for DeepSeek while preserving text requests', async settings => {
+  const { parseConfig, publicConfig, nginxLocation } = await serverModule()
+  const config = parseConfig({ ...privateConfig, ...settings, live: ['openai', 'gemini'],
+    openai_api_key: 'unused-openai', gemini_api_key: 'unused-gemini' })
+  expect(config).toMatchObject({ enabled: true, api_key: privateConfig.api_key, live_key: '', gemini_live_key: '' })
+  if (!settings.endpoint) expect(config.endpoint).toBe('https://api.deepseek.com/chat/completions')
+  expect(publicConfig(config)).not.toHaveProperty('live')
+  expect(publicConfig(config)).not.toHaveProperty('live_providers')
+  const nginx = nginxLocation(config)
+  expect(nginx).toContain('/ai/chat/completions')
+  expect(nginx).not.toMatch(/location = \/ai\/live|unused-openai|unused-gemini/)
+})
+
+it('supports both Live providers with independent local keys and leaves other compatible providers eligible', async () => {
+  const { parseConfig } = await serverModule()
+  const config = parseConfig({ ...privateConfig, endpoint: 'https://api.deepseek.com.other.example/chat/completions',
+    live: ['openai','gemini'], openai_api_key: 'openai', gemini_api_key: 'gemini' })
+  expect(config).toMatchObject({ live_key: 'openai', gemini_live_key: 'gemini', api_key: privateConfig.api_key })
+  expect(parseConfig({ provider: 'gemini', api_key: 'google-only', live: ['openai','gemini'] }))
+    .toMatchObject({ live_key: '', gemini_live_key: 'google-only' })
 })

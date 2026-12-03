@@ -1,8 +1,11 @@
 import { expect, test } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
+import configuration from '../../server-config.mjs'
 
 test('Sage uses the structured MCP catalog and sends DeepSeek images only for a current visual request', async ({ page }) => {
-  await page.route('**/config.json', route => route.fulfill({ json: { llm: true, enabled: true, model: 'deepseek-flash', timeout_s: 5 } }))
+  const settings = configuration.parseConfig({ provider: 'deepseek', model: 'deepseek-flash', timeout_s: 5,
+    api_key: 'test-text', live: ['openai', 'gemini'], openai_api_key: 'test-openai', gemini_api_key: 'test-gemini' })
+  await page.route('**/config.json', route => route.fulfill({ json: configuration.publicConfig(settings) }))
   const requests: { names: string[]; cameras: string[]; imageCount: number }[] = []
   let snapshots = 0
   page.on('request', r => {
@@ -26,6 +29,9 @@ test('Sage uses the structured MCP catalog and sends DeepSeek images only for a 
   })
   await page.goto('/monitor')
   const input = page.getByRole('textbox', { name: '自然语言指令' })
+  await expect(page.getByRole('button', { name: '语音转文字' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '开始语音通话' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '通话设置' })).toHaveCount(0)
   const send = page.getByRole('button', { name: '发送指令' })
   for (const [text, round] of [['查询录制状态', 2], ['看看头部和右腕相机画面', 3], ['不要看图，查询当前状态', 4]] as const) {
     await input.fill(text)

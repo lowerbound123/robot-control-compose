@@ -25,21 +25,45 @@ chmod 600 webui/config.json
 
 点击发送键左侧的话筒“语音转文字”并允许使用麦克风。默认听写普通话，识别文字显示在光标位置，选中文字时会替换选区。点击“结束听写”后可以核对、修改，再按 Enter 或点击发送。文字助手模式按自然语言指令处理，人工命令模式按输入框中的 TUI 命令逐行提交。
 
-听写可独立于 GPT‑Live 使用，无需 OpenAI Key。识别由浏览器的 Web Speech API 提供，部分浏览器会将音频发送给浏览器厂商的识别服务，实际可用性取决于浏览器、网络和麦克风权限。听写与实时通话共用麦克风，两者一次使用一个。[浏览器语音识别说明](https://developer.mozilla.org/en-US/docs/Web/API/SpeechRecognition)
+听写可独立于实时通话使用，无需模型 API 密钥。识别由浏览器的 Web Speech API 提供，部分浏览器会将音频发送给浏览器厂商的识别服务，实际可用性取决于浏览器、网络和麦克风权限。听写与实时通话共用麦克风，两者一次使用一个。[浏览器语音识别说明](https://developer.mozilla.org/en-US/docs/Web/API/SpeechRecognition)
 
-### GPT-Live 实时语音
+### Sage 实时语音与预设音色
 
-GPT-Live 语音助手和文字助手都叫 **Sage**。文字助手可使用 OpenAI 官方 API、DeepSeek 或其他兼容服务。两者使用当前 RC 发布的全部结构化 MCP 工具，可查询状态和配置，管理策略、策略链、连接器和录制，按实际参数发送运动或归还控制权。以 RC 的接管要求、参数校验和回执判断结果。人工文本批次及其取消工具保留给操作者。
+Sage 提供两种实时通话。GPT-Live 使用 `gpt-live-1.1` 对话，将后台任务委托给 `gpt-6-luna`。Gemini 使用 `gemini-4-live` 对话，将后台任务委托给 `gemini-4-neon`。两者都能边通话边查询或执行，使用当前 RC 发布的结构化 MCP 工具。已受理的操作可在 History 中查看。
 
-在部署机的私有 `webui/config.json` 中加入 `"live": true`，并在启动 Compose 的环境或项目私有 `.env` 中设置 `OPENAI_API_KEY`。`live` 默认关闭。语音和文本助手可独立配置，例如仅使用语音和人工文本命令时，文件内容可为 `{"llm":false,"live":true}`。Live 使用官方 OpenAI 接口，创建会话需要访问 `gpt-live-1.1` 和用于处理工具请求的 `gpt-6-luna`。文本助手继续使用原有模型配置。
+在部署机私有的 `webui/config.json` 中配置文字助手和可用的通话服务。下面的组合使用 Neon 处理文字，并允许操作者在拨号前选择 GPT 或 Gemini。
 
-重建 WebUI 并按原部署覆盖参数重新创建 WebUI 容器。开发模式在启动 Vite 的环境中设置同名密钥。开启 Live 并提供密钥后，输入框右侧会显示独立的电话按钮“开始语音通话”。通过 localhost 或 HTTPS 访问，允许浏览器使用麦克风。浏览器需要能通过 WebRTC 连接 OpenAI，麦克风音频在通话期间发送。麦克风开始采集后，文字输入框切换为随本地音量变化的实时波形，静音时显示水平线。点击“结束通话”后恢复文字输入和原有草稿。媒体、会话创建和工具协议见 [OpenAI WebRTC 文档](https://developers.openai.com/api/docs/guides/voice-webrtc?api=live) 与 [Live 工具委托文档](https://developers.openai.com/api/docs/guides/live-delegation)。
+```json
+{
+  "provider": "gemini",
+  "model": "gemini-4-neon",
+  "gemini_api_key": "<Gemini API Key>",
+  "openai_api_key": "<OpenAI API Key>",
+  "live": ["openai", "gemini"],
+  "timeout_s": 60
+}
+```
+
+| 使用方式 | 私有配置中的 `live` | `webui/config.json` 中的通话密钥 |
+| --- | --- | --- |
+| 仅 GPT-Live 通话 | `true` 或 `["openai"]` | `openai_api_key` |
+| 仅 Gemini 通话 | `["gemini"]` | `gemini_api_key` |
+| 两种通话都启用 | `["openai", "gemini"]` | 分别填写两家的密钥 |
+| 关闭通话 | `false` 或省略 | 可留空 |
+
+同一家提供文字和通话时，设置 `provider` 为 `openai` 或 `gemini` 并只填写 `api_key` 即可。需要区分同一家服务的文字和通话用量时，将文字密钥填入 `api_key`，通话密钥填入对应的 `openai_api_key` 或 `gemini_api_key`。使用两家服务时分别填写对应字段。浏览器的模型列表仅显示已启用且具有密钥的通话服务。
+
+使用旧版环境变量的部署，请将 `OPENAI_API_KEY` 和 `GEMINI_API_KEY` 的值分别迁至私有文件的 `openai_api_key` 和 `gemini_api_key`。Vite 和 Compose 都从该文件读取模型密钥。按原部署参数重建并重新创建 WebUI 容器后刷新网页。只使用通话和人工命令时可设置 `"llm": false`。选择 DeepSeek 时，电话按钮、音色设置和两家的通话接口均关闭；麦克风听写仍可使用。
+
+打开电话按钮旁的**通话设置**，选择模型和预设音色，再拨号。GPT 提供 38 种预设，初始为 `marin`。Gemini 初始为 `Kore`，支持按名称搜索，从 Google 分页加载扩展预设目录；目录暂时不可用时仍可选择内置音色。浏览器分别记住两种服务的音色，挂断后可为下一通电话更换。[GPT-Live 音色](https://developers.openai.com/api/reference/resources/live/methods/create/) · [Gemini Live 音色](https://aistudio.google.com/docs/live-api/capabilities#change-voice-and-language)
+
+通过 localhost 或 HTTPS 访问并允许麦克风。GPT 通过 WebRTC 收发音频。Gemini 由 WebUI 服务端签发限定模型、音色及工具的单次短期令牌，浏览器通过 WebSocket 收发音频；Neon 请求经同源代理发送。长期密钥保存在服务端。通话中输入框显示本地麦克风波形，挂断后恢复草稿。[GPT-Live WebRTC](https://developers.openai.com/api/docs/guides/voice-webrtc?api=live) · [Gemini 短期令牌](https://aistudio.google.com/docs/live-api/ephemeral-tokens)
 
 可问“这个工程里 RC、connector 和 policy 怎么分工？”或“现在用的连接器和策略是什么？”。每次新建通话时，语音模型和委托模型都会收到相同的工程背景。涉及当前部署时，助手通过 `robot_status` 查询控制频率、连接配置来源及连接状态、控制权、已安装策略和已加载实例的用途。连接配置来源不能证明已经在真机上执行任务。
 
 也可说“把当前策略的任务改成用左手拿起红色杯子”。Live 用中文交流，查询当前实例后，把任务翻译成英文，如 `Pick up the red cup with the left hand.`，再提交给该实例已注册的 `switch-task`。有多个可用实例且目标含糊时，助手应先询问。修改成功后仍由 MCP 持有控制权并保持暂停，网页显示实际提交的英文任务。已受理操作以 RC 回执为准。对其他操作，语音后台使用 `mcp_catalog` 发现工具和参数，再用 `mcp_call` 逐条调用。WebUI 在执行前复核实例、参数和控制代次。
 
-**按需看图。** 可以说或输入“看看头部相机画面”“看看左腕和右腕相机画面”或“看看三路相机画面”。明确看图但未点名视角时使用头部。文字助手将 MCP 的单次 `state` 快照作为带相机名的 `image_url` 发给当前配置的视觉模型；语音会话的 `camera_snapshot` 只接受当次用户语音指明的视角，将 JPEG 交给委托模型。普通状态查询和运动默认只传结构化数据。语音图片按 WebRTC 的消息大小上限缩放，日志只记录看图操作的元数据。
+**按需看图。** 可以说或输入“看看头部相机画面”“看看左腕和右腕相机画面”或“看看三路相机画面”。明确看图但未点名视角时使用头部。文字助手将 MCP 的单次 `state` 快照作为带相机名的 `image_url` 发给当前配置的视觉模型；语音会话的 `camera_snapshot` 只接受当次用户语音指明的视角，将 JPEG 交给委托模型。普通状态查询和运动默认只传结构化数据。GPT 语音图片按 WebRTC 的消息大小上限缩放，Gemini 将授权快照随 Neon 请求发送，日志只记录看图操作的元数据。
 
 点击左下角 **History** 查看本页文字和语音 Agent 的工具操作。每项显示来源、时间、工具、目标、状态，以及 RC 提供的操作 ID。按钮上的数字表示进行中的操作。再次点击按钮、面板关闭键或按 Esc 可收起，收起期间仍会更新。本页保留进行中、待确认的操作和最近 100 个已结束操作；刷新会清空这份展示记录。
 
@@ -130,15 +154,32 @@ unset RC_WEBUI_UPSTREAM
 {
   "llm": true,
   "provider": "openai",
-  "model": "gpt-5.4-mini"
+  "model": "gpt-5.4-mini",
+  "api_key": "<OpenAI API Key>"
 }
 ```
 
-在启动 Vite 或 Compose 的环境中设置 `OPENAI_API_KEY`。文字助手会向固定的 `https://api.openai.com/v1/chat/completions` 发送请求，`endpoint` 可省略。若文字模型使用独立密钥，在私有文件中设置 `api_key` 即可优先用于文字请求。缺少密钥或模型时，文字发送不可用。需要同时通话时保留 `"live": true`，语音仍使用环境中的密钥。[Chat Completions 接口](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)
+文字助手使用私有文件中的 `api_key`，留空时使用 `openai_api_key`。请求发往官方 Chat Completions 地址，`endpoint` 可省略。缺少密钥或模型时，文字发送不可用。[Chat Completions 接口](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)
+
+### Gemini 官方文字模型
+
+将 `provider` 设为 `"gemini"`，省略 `model` 即使用 `gemini-4-neon`。文字助手优先读取私有文件中的 `api_key`，留空时使用 `gemini_api_key`。Neon 支持 `low`、`medium`、`high` 和 `xhigh` 四档推理强度，省略 `effort` 使用模型默认值。[Gemini 4 Neon](https://aistudio.google.com/docs/models/gemini-4-neon) · [Google 兼容接口](https://aistudio.google.com/docs/openai)
 
 ### DeepSeek 与其他兼容服务
 
-原有配置可以直接使用。`provider` 省略或设为 `"compatible"` 时，地址和密钥均取自私有配置文件，`OPENAI_API_KEY` 仅供启用的 GPT-Live 通话使用。
+选择 `"provider": "deepseek"` 后，WebUI 使用文字助手并关闭实时通话，即使配置中仍有 `live` 和其他供应商的密钥。DeepSeek 默认使用官方 Chat Completions 地址，也可填写自建网关的完整 `endpoint`。[DeepSeek API](https://api-docs.deepseek.com/)
+
+```json
+{
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "api_key": "<DeepSeek API Key>"
+}
+```
+
+旧配置省略 `provider` 或使用 `"compatible"` 时，WebUI 可通过 `api.deepseek.com` 主机名或标准 DeepSeek 模型名识别并关闭通话。自建网关同时使用自定义域名与模型别名时，请显式设置 `"provider": "deepseek"`。
+
+其他兼容服务继续使用 `endpoint` 和 `api_key` 配置文字请求。
 
 ```json
 {
@@ -155,7 +196,7 @@ unset RC_WEBUI_UPSTREAM
 
 ### 应用配置
 
-私有文件只读挂载到 `/run/robot-control-webui/config.json`，位于网页目录之外。固定基础镜像自带的 njs 仅在容器启动时运行一次，校验配置并生成权限为 0600 的 Nginx 代理配置。浏览器读取的 `/config.json` 包含 `llm`、`enabled`、`model`、`timeout_s`、`effort` 与可选的 `live`。密钥和上游地址仅用于服务端代理。
+私有文件只读挂载到 `/run/robot-control-webui/config.json`，位于网页目录之外。固定基础镜像自带的 njs 仅在容器启动时运行一次，校验配置并生成权限为 0600 的 Nginx 代理配置。浏览器读取的 `/config.json` 包含 `llm`、`enabled`、`model`、`timeout_s`、`effort` 与可选的 `live`、`live_providers`。密钥和上游地址仅用于服务端代理。
 
 修改私有文件后重新创建 WebUI 容器，再刷新页面；仅修改配置不需要 build：
 
@@ -202,7 +243,7 @@ AI 模式默认发送 `stream: true`，通过同源代理实时接收 SSE。输�
 
 日志区域左右增加边线，顶部中央圆角三角按钮控制展开／收起。默认展开，收起后仍记录输出，新消息不自动展开；折叠状态在站内路由切换时保留。折叠不隐藏执行状态、取消按钮和回执恢复入口，也不改变 AI 执行。
 
-顶部“导出”下载本次页面会话的完整 AI 运行日志 JSON，不受最近 50 次展示和操作详情条数上限影响。文字助手的记录包含用户输入、每轮实际模型请求、收到的原始响应片段、正文和真实思考字段、模型提出的工具调用、实际提交参数、完整 MCP 返回和操作回执、校验拒绝、错误、取消与最终状态。失败的命令尝试及中断前已收到的部分同样保留，沿用现有响应大小限制。语音通话的诊断字段见上文“GPT-Live 实时语音”。
+顶部“导出”下载本次页面会话的完整 AI 运行日志 JSON，不受最近 50 次展示和操作详情条数上限影响。文字助手的记录包含用户输入、每轮实际模型请求、收到的原始响应片段、正文和真实思考字段、模型提出的工具调用、实际提交参数、完整 MCP 返回和操作回执、校验拒绝、错误、取消与最终状态。失败的命令尝试及中断前已收到的部分同样保留，沿用现有响应大小限制。语音通话的诊断字段见上文“Sage 实时语音与预设音色”。
 
 可在执行过程中导出截至点击时刻的快照，下载不会中断执行。JSON 包含格式版本、会话标识、开始／导出时间、顺序号、请求与轮次关联，以及 `complete` 和 `recordingError` 记录完整性字段；`complete` 表示记录过程没有检测到丢失，并不表示其中每个操作已经执行完毕。日志保存在本页内存中，刷新清空，不采集鉴权头或服务端私有配置；导出文件可能包含用户指令和工具返回的业务信息。
 
