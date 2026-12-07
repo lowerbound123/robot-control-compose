@@ -37,3 +37,10 @@ def test_report_rejects_changed_manifest_and_retains_skip_reason(tmp_path):
     manifest.write_text(manifest.read_text().replace('b' * 64, 'c' * 64))
     with pytest.raises(ValueError, match='candidate'):
         report(manifest, results)
+
+
+def test_sdk_changes_select_v2_offline_boundaries():
+    scope = select(['packages/policy-sdk/src/rc_policy_sdk/session.py'])
+    assert scope['sdk'] and scope['policies'] == ['example', 'hold']
+    assert {'tests/test_policy_v2_offline.py', 'tests/test_policy_v2_review.py'} <= set(scope['core'])
+    assert '--level direct' in (ROOT / '.github/workflows/ci.yml').read_text()

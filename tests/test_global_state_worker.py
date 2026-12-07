@@ -11,21 +11,23 @@ from test_host_transport import Host, wait_for
 
 SOURCE = '''
 import time
-def initialize(config, *, runtime):
-    g = runtime.globals
-    g['initialized'] = g.get('initialized', 0) + 1
-    return {'g': g, 'config': config}
-def policy(context, state, action_chunk, images, config, *, runtime):
-    runtime.globals['inference'] = True
-    return [state['qpos']]
-def reset_context(context): context['g']['reset'] = True
-def release(context):
-    if context:
-        time.sleep(context['config']['params'].get('release_delay',0))
-        context['g']['released'] = True
-def write(context):
-    context['g']['command'] = 'ok'
-    return context['g']['initialized']
+from rc_policy_sdk import BasePolicy
+class Policy(BasePolicy):
+    def initialize(self, config, *, services):
+        super().initialize(config, services=services)
+        self.g = services.globals
+        self.g['initialized'] = self.g.get('initialized', 0) + 1
+    def step(self, state, action_chunk, images, *, call):
+        self.services.globals['inference'] = True
+        return self.make_result([state['qpos']])
+    def reset(self): self.g['reset'] = True
+    def close(self):
+        if hasattr(self, 'g'):
+            time.sleep(self.policy_config['params'].get('release_delay', 0))
+            self.g['released'] = True
+    def write(self):
+        self.g['command'] = 'ok'
+        return self.g['initialized']
 '''
 
 
@@ -73,9 +75,12 @@ def test_initialize_inference_reset_and_release_can_commit(tmp_path, release_del
 
 
 def test_proxy_requires_negotiated_capability():
-    from rc_policy_sdk.runtime import PolicyRuntime
+    from types import SimpleNamespace
+    from rc_policy_sdk.host_services import HostPolicyServices
+    services = HostPolicyServices(SimpleNamespace(context_id='context'),
+        source_id='a', instance_id='a-0', policy_root='.')
     with pytest.raises(RuntimeError, match='global'):
-        PolicyRuntime(object()).globals
+        services.globals
 
 
 def test_native_chain_duplicate_members_share_one_store(tmp_path):

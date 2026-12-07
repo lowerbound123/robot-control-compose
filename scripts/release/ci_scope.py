@@ -67,7 +67,8 @@ def select(changes):
         if name.startswith('packages/connector-sdk/') or name.startswith('connector/'):
             core.update(('tests/test_connector_buffer.py', 'tests/test_sdk_wire_conformance.py'))
         elif name.startswith('packages/policy-sdk/'):
-            core.add('tests/test_sdk_wire_conformance.py')
+            core.update(('tests/test_sdk_wire_conformance.py', 'tests/test_policy_v2_offline.py',
+                         'tests/test_policy_v2_review.py'))
         elif not matches and not (ROOT / exact).is_file() and not is_release:
             core.add('tests/test_example_controller.py')
     return {'core': sorted(core), 'policies': sorted(policies), 'web': web, 'sdk': sdk}

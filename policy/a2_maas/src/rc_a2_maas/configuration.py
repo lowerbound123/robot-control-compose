@@ -78,7 +78,7 @@ def validate_config(config):
             raise ValueError('invalid params.gripper_' + key)
 
 
-def configure(context, config, key, value, callback):
+def configure_candidate(config, key, value, callback):
     section, _, leaf = key.partition('.')
     if not ((section == 'params' and leaf in DEFAULTS.keys() | GRIPPER_PARAMS)
             or (section == 'execution' and leaf in ('mode', 'control_mode', 'call_every_actions', 'tui_command_workers'))):

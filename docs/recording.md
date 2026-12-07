@@ -92,7 +92,7 @@ RC 按相机保留最近成功发布帧的只读数组引用，用 `pool_id/fram
 
 新会话在 `session.jsonl` 的 `record.started` 和 `configs/initial.json` 写入 `recording_format_version: 1`。初始配置包含发行或源码身份、已安装包版本和策略实例绑定。缺少原始证据的版本或摘要记为 `null`。未标版本的旧录制按 legacy 读取。对停止的会话执行 `python scripts/verify_recording.py <会话目录>` 检查已提交的文本前缀、实例绑定及视频索引引用。输出的未封口引用需结合 writer 错误和停止边界解释。
 
-`runtime.emit_event(PolicyEvent(...))` 使用 `policy_events_v1` 能力，支持任意业务 namespace。每次调用生成独立事件 ID。相同实例与 context 内重复传送同一事件只写一次。业务字段均位于 `document.payload`，外层身份由 host 与 RC 填写。`begin/result/end` 标明区间开始、得到中间结果和区间结束，`info` 留下诊断；录制停止时，开放区间写出 `policy.event_incomplete`。
+`self.services.events.emit(PolicyEvent(...))` 使用 `policy_events_v1` 能力，支持任意业务 namespace（接口见 [策略作者规范](policy-authoring.md#服务事件与图像)）。每次调用生成独立事件 ID。相同运行实例与 context 绑定内重复传送同一事件只写一次。业务字段均位于 `document.payload`，外层身份由 host 与 RC 填写。`begin/result/end` 标明区间开始、得到中间结果和区间结束，`info` 留下诊断；录制停止时，开放区间写出 `policy.event_incomplete`。
 
 实时读取方从 `policy_events.jsonl` 消费事件。需要旧 `llm_failure.jsonl` 时，在 llm_failure 策略环境中执行 `python -m rc_llm_failure.recording_export <会话目录>`。旧录制文件可继续读取。
 

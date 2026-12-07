@@ -4,11 +4,11 @@ from test_native_chain_process import SOURCE, frames as frames, rows, setup_chai
 
 
 def configure(worker, *, pause=False):
-    source = SOURCE.replace("    event(config, 'policy')", """
-    runtime.finish(config['id'] + ' result', outcome='terminated')
-    if config['id'] == 'b' and config['params'].get('pause'):
-        runtime.pause('operator')
-    event(config, 'policy')""")
+    source = SOURCE.replace("        event(config, 'policy')", """
+        control = FinishRequest(config['id'] + ' result', outcome='terminated')
+        if config['id'] == 'b' and config['params'].get('pause'):
+            control = PauseRequest('operator')
+        event(config, 'policy')""")
     for member in worker.record.members:
         member.config['params']['pause'] = pause
         (member.directory / 'main.py').write_text(source)

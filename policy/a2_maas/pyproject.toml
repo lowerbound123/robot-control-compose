@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rc-a2-maas-policy"
-version = "0.1.0"
+version = "0.2.0"
 description = "A2 MaaS CPU client for ACOne and LIFT2"
 requires-python = ">=3.11"
-dependencies = ["numpy>=1.26,<3", "rc-policy-sdk==0.19.0", "websockets==15.0.1",
+dependencies = ["numpy>=1.26,<3", "rc-policy-sdk>=0.20.0,<0.21", "websockets==15.0.1",
                 "msgpack==1.1.2", "Pillow==12.3.0"]
 
 [tool.setuptools.packages.find]

@@ -1,3 +1,4 @@
+from llm_failure_helpers import initialize_failure, failure_step, assert_action_equal
 import json
 import threading
 
@@ -256,14 +257,14 @@ def test_diagnostics_scrub_reflected_api_key_and_authorization(server, kind, cap
     else:
         body['choices'][0]['message'][kind if kind == 'refusal' else 'content'] = echoed
     server.responses.append(item)
-    instance, runtime = FailurePolicy(manifest(), provider_settings(base_url=server.url, api_key=secret)), Runtime()
+    instance, runtime = initialize_failure(manifest(), provider_settings(base_url=server.url, api_key=secret)), Runtime()
     chunk = [[0.] * 14]
     try:
-        instance.policy(chunk, images(), runtime)
+        failure_step(instance, chunk, images(), runtime)
         runtime.consumed_actions = 60
-        instance.policy(chunk, images(), runtime)
+        failure_step(instance, chunk, images(), runtime)
         done(instance)
-        assert instance.policy(chunk, {}, runtime) is chunk
+        assert_action_equal(failure_step(instance, chunk, {}, runtime), chunk)
         assert instance.monitor()['failed_requests'] == 1
     finally:
         instance.close()
@@ -286,18 +287,18 @@ def test_http_duration_excludes_completed_response_waiting_for_collection(server
     monkeypatch.setattr(runtime_module, 'monotonic', lambda: clock[0])
     monkeypatch.setattr(providers_module, 'monotonic', lambda: clock[0], raising=False)
     server.responses.append({'wait': gate, 'body': response_for('deepseek', {'failed': False})})
-    instance, runtime = runtime_module.FailurePolicy(manifest(), provider_settings(base_url=server.url, timeout_s=30.)), Runtime()
+    instance, runtime = initialize_failure(manifest(), provider_settings(base_url=server.url, timeout_s=30.)), Runtime()
     chunk = [[0.] * 14]
     try:
-        instance.policy(chunk, images(), runtime)
+        failure_step(instance, chunk, images(), runtime)
         runtime.consumed_actions = 60
-        instance.policy(chunk, images(), runtime)
+        failure_step(instance, chunk, images(), runtime)
         assert server.received.wait(2)
         clock[0] = 102.
         gate.set()
         done(instance)
         clock[0] = 120.
-        instance.policy(chunk, {}, runtime)
+        failure_step(instance, chunk, {}, runtime)
         values = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
         terminal = next(value for value in values if value['event'] == 'llm_failure.request.completed')
         collected = values[-1]
@@ -319,14 +320,14 @@ def test_escaped_unicode_response_is_bounded_as_complete_json_lines(server, caps
     body = response_for('deepseek', {'failed': False})
     body['choices'][0]['message']['content'] = '\x00\\"失败💥' * 5000
     server.responses.append({'body': body})
-    instance, runtime = FailurePolicy(manifest(), provider_settings(base_url=server.url)), Runtime()
+    instance, runtime = initialize_failure(manifest(), provider_settings(base_url=server.url)), Runtime()
     chunk = [[0.] * 14]
     try:
-        instance.policy(chunk, images(), runtime)
+        failure_step(instance, chunk, images(), runtime)
         runtime.consumed_actions = 60
-        instance.policy(chunk, images(), runtime)
+        failure_step(instance, chunk, images(), runtime)
         done(instance)
-        assert instance.policy(chunk, {}, runtime) is chunk
+        assert_action_equal(failure_step(instance, chunk, {}, runtime), chunk)
         assert instance.monitor()['failed_requests'] == 1
     finally:
         instance.close()
@@ -377,14 +378,14 @@ def test_small_raw_response_is_retained_in_full_even_when_contract_is_invalid(se
     body['choices'][0]['message']['content'] = content
     body['usage']['completion_tokens'] = 128
     server.responses.append({'body': body})
-    instance, runtime = FailurePolicy(manifest(), provider_settings(base_url=server.url)), Runtime()
+    instance, runtime = initialize_failure(manifest(), provider_settings(base_url=server.url)), Runtime()
     chunk = [[0.] * 14]
     try:
-        instance.policy(chunk, images(), runtime)
+        failure_step(instance, chunk, images(), runtime)
         runtime.consumed_actions = 60
-        instance.policy(chunk, images(), runtime)
+        failure_step(instance, chunk, images(), runtime)
         done(instance)
-        assert instance.policy(chunk, {}, runtime) is chunk
+        assert_action_equal(failure_step(instance, chunk, {}, runtime), chunk)
         assert instance.monitor()['failed_requests'] == 1
     finally:
         instance.close()
@@ -417,14 +418,14 @@ def test_decisions_real_sdk_preserves_history_and_diagnostics(server, monkeypatc
         original(handler)
     monkeypatch.setattr(server.RequestHandlerClass, 'end_headers', headers)
     server.responses.append({'body': decision_response(choice)})
-    instance, runtime = FailurePolicy(manifest(), decision_settings(server)), Runtime()
+    instance, runtime = initialize_failure(manifest(), decision_settings(server)), Runtime()
     chunk = [[0.] * 14]
     try:
-        instance.policy(chunk, images(), runtime)
+        failure_step(instance, chunk, images(), runtime)
         runtime.consumed_actions = 60
-        instance.policy(chunk, images(), runtime)
+        failure_step(instance, chunk, images(), runtime)
         done(instance)
-        instance.policy(chunk, {}, runtime)
+        failure_step(instance, chunk, {}, runtime)
     finally:
         instance.close()
     events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
@@ -518,14 +519,14 @@ def test_decisions_runtime_keeps_backend_metadata_and_scrubs_profile_key(server,
     body['usage']['output_tokens_details'] = {'reasoning_tokens': 1}
     body['extra'] = 'decision-private-key'
     server.responses.append({'body': body})
-    instance, runtime = FailurePolicy(manifest(), decision_settings(server, timeout_s=7.)), Runtime()
+    instance, runtime = initialize_failure(manifest(), decision_settings(server, timeout_s=7.)), Runtime()
     chunk = [[0.] * 14]
     try:
-        instance.policy(chunk, images(), runtime)
+        failure_step(instance, chunk, images(), runtime)
         runtime.consumed_actions = 60
-        instance.policy(chunk, images(), runtime)
+        failure_step(instance, chunk, images(), runtime)
         done(instance)
-        instance.policy(chunk, {}, runtime)
+        failure_step(instance, chunk, {}, runtime)
     finally:
         instance.close()
     text = capsys.readouterr().out
@@ -544,17 +545,17 @@ def test_decisions_reset_discards_late_true_and_recording_keeps_backend(server, 
     from robot_control.recording_writer import SessionFiles
     from rc_llm_failure.recording_export import legacy_rows
     server.responses.append({'body': decision_response()})
-    instance = FailurePolicy(manifest(), decision_settings(server))
+    instance = initialize_failure(manifest(), decision_settings(server))
     runtime, chunk = Runtime(), [[0.] * 14]
     captured = []
     runtime.emit_event = captured.append
     try:
-        instance.policy(chunk, images(), runtime)
+        failure_step(instance, chunk, images(), runtime)
         runtime.consumed_actions = 60
-        instance.policy(chunk, images(), runtime)
+        failure_step(instance, chunk, images(), runtime)
         done(instance)
-        instance.reset_context()
-        instance.policy(chunk, images(), runtime)
+        instance.reset()
+        failure_step(instance, chunk, images(), runtime)
         assert runtime.finishes == []
     finally:
         instance.close()
@@ -601,22 +602,22 @@ def test_episode_monitor_uses_http_duration_and_actual_total_usage_only(server, 
         # Parsing/collection delay must not become an HTTP duration sample.
         clock[0] += 7.
     monkeypatch.setattr(providers_module.ProviderClient, '_capture_http', advance)
-    instance, runtime = runtime_module.FailurePolicy(manifest(), settings), Runtime()
+    instance, runtime = initialize_failure(manifest(), settings), Runtime()
     chunk = [[0.] * 14]
     try:
-        instance.policy(chunk, images(), runtime)
+        failure_step(instance, chunk, images(), runtime)
         for index, (step, duration) in enumerate(((60, 2.), (120, 4.), (180, 6.), (240, 8.))):
             runtime.consumed_actions = step
-            instance.policy(chunk, images(), runtime)
+            failure_step(instance, chunk, images(), runtime)
             wait(lambda: len(server.requests) == index + 1)
             clock[0] += duration
             gates[index].set()
             done(instance)
             clock[0] += 11.
-            instance.policy(chunk, {}, runtime)
+            failure_step(instance, chunk, {}, runtime)
         assert instance.monitor() == {'in_flight': 0, 'avg_http_s': 5., 'max_http_s': 8.,
                                       'avg_total_tokens': 20., 'max_total_tokens': 30, 'failed_requests': 0}
-        instance.reset_context()
+        instance.reset()
         assert instance.monitor()['avg_total_tokens'] == instance.monitor()['avg_http_s'] == '—'
     finally:
         for gate in gates:
@@ -648,23 +649,23 @@ def test_real_supplier_failure_is_passthrough_then_next_normal_check_succeeds(se
     server.responses.extend([item, {'body': success}])
     timeout = .5 if failure == 'timeout' else 2.
     settings = decision_settings(server, timeout_s=timeout) if decision_api else provider_settings(base_url=server.url, timeout_s=timeout)
-    instance, runtime = FailurePolicy(manifest(), settings), Runtime()
+    instance, runtime = initialize_failure(manifest(), settings), Runtime()
     chunk = [[0.] * 14]
     try:
-        instance.policy(chunk, images(), runtime)
+        failure_step(instance, chunk, images(), runtime)
         runtime.consumed_actions = 60
-        instance.policy(chunk, images(), runtime)
+        failure_step(instance, chunk, images(), runtime)
         done(instance)
-        assert instance.policy(chunk, {}, runtime) is chunk
+        assert_action_equal(failure_step(instance, chunk, {}, runtime), chunk)
         assert instance.monitor()['failed_requests'] == 1
         assert runtime.finishes == []
         runtime.consumed_actions = 119
-        instance.policy(chunk, {}, runtime)
+        failure_step(instance, chunk, {}, runtime)
         assert len(server.requests) == 1
         runtime.consumed_actions = 120
-        instance.policy(chunk, images(), runtime)
+        failure_step(instance, chunk, images(), runtime)
         done(instance)
-        instance.policy(chunk, {}, runtime)
+        failure_step(instance, chunk, {}, runtime)
         assert len(runtime.finishes) == 1
         assert instance.monitor()['failed_requests'] == 1
         assert len(server.requests) == 2
@@ -699,15 +700,15 @@ def test_multiple_real_supplier_failures_then_success_do_not_reinitialize_or_ret
     server.responses.extend([{'status': 503, 'body': {'error': {'message': 'unavailable'}}},
                              {'disconnect': True}, {'body': success}])
     settings = decision_settings(server) if decision_api else provider_settings(base_url=server.url)
-    instance, runtime = FailurePolicy(manifest(), settings), Runtime()
+    instance, runtime = initialize_failure(manifest(), settings), Runtime()
     chunk = [[0.] * 14]
     try:
-        instance.policy(chunk, images(), runtime)
+        failure_step(instance, chunk, images(), runtime)
         for step in (60, 120, 180):
             runtime.consumed_actions = step
-            instance.policy(chunk, images(), runtime)
+            failure_step(instance, chunk, images(), runtime)
             done(instance)
-            instance.policy(chunk, {}, runtime)
+            failure_step(instance, chunk, {}, runtime)
             assert instance.monitor()['failed_requests'] == min(step // 60, 2)
             assert bool(runtime.finishes) is (step == 180)
             assert len(server.requests) == step // 60
@@ -726,21 +727,21 @@ def test_real_http_old_completion_cannot_finish_or_pollute_new_episode(server, m
     body = decision_response('failed') if decision_api else response_for('deepseek', {'failed': True})
     server.responses.append({'wait': gate, 'body': body})
     settings = decision_settings(server, timeout_s=10.) if decision_api else provider_settings(base_url=server.url, timeout_s=10.)
-    instance, runtime = module.FailurePolicy(manifest(), settings), Runtime()
+    instance, runtime = initialize_failure(manifest(), settings), Runtime()
     chunk, resetter = [[0.] * 14], None
     try:
-        instance.policy(chunk, images(), runtime)
+        failure_step(instance, chunk, images(), runtime)
         runtime.consumed_actions = 60
-        instance.policy(chunk, images(), runtime)
+        failure_step(instance, chunk, images(), runtime)
         assert server.received.wait(2)
         assert instance.monitor()['in_flight'] == 1
         if invalidate == 'timeout':
             clock[0] = 111.
             for _ in range(3):
-                assert instance.policy(chunk, {}, runtime) is chunk
+                assert_action_equal(failure_step(instance, chunk, {}, runtime), chunk)
             assert instance.monitor()['failed_requests'] == 1
         else:
-            resetter = threading.Thread(target=instance.reset_context)
+            resetter = threading.Thread(target=instance.reset)
             resetter.start()
             wait(lambda: instance._generation == 1)
         assert instance.monitor()['in_flight'] == 1
@@ -751,7 +752,7 @@ def test_real_http_old_completion_cannot_finish_or_pollute_new_episode(server, m
         else:
             done(instance)
         assert instance.monitor()['in_flight'] == 0
-        assert instance.policy(chunk, images(), runtime) is chunk
+        assert_action_equal(failure_step(instance, chunk, images(), runtime), chunk)
         assert runtime.finishes == []
         if invalidate == 'reset':
             assert instance.monitor()['failed_requests'] == 0
@@ -774,15 +775,15 @@ def test_oversized_runtime_query_fault_keeps_actionable_diagnostic_without_suppl
     from llm_failure_helpers import Runtime, done
     monkeypatch.setattr(providers, 'MAX_REQUEST_BYTES', 1)
     settings = decision_settings(server) if decision_api else provider_settings(base_url=server.url)
-    instance, runtime = FailurePolicy(manifest(), settings), Runtime()
+    instance, runtime = initialize_failure(manifest(), settings), Runtime()
     chunk = [[0.] * 14]
     try:
-        instance.policy(chunk, images(), runtime)
+        failure_step(instance, chunk, images(), runtime)
         runtime.consumed_actions = 60
-        instance.policy(chunk, images(), runtime)
+        failure_step(instance, chunk, images(), runtime)
         done(instance)
         with pytest.raises(RuntimeError, match='32MiB'):
-            instance.policy(chunk, {}, runtime)
+            failure_step(instance, chunk, {}, runtime)
         assert instance.monitor()['failed_requests'] == 0
         assert instance.monitor()['avg_http_s'] == instance.monitor()['avg_total_tokens'] == '—'
         assert not server.requests

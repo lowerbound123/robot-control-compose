@@ -15,7 +15,9 @@ from rc_policy_sdk.commands import command_specs
 from rc_policy_sdk.tables import normalize_table_output, table_document_text
 from test_controller import until
 from test_example_controller import ROOT, command, example_rc, example_mcp
-from test_example_policy import example, config, images
+from test_example_policy import example, config, images, initialize, runtime
+from rc_policy_sdk import PolicyCall
+from rc_policy_sdk.offline import LocalPolicyServices
 from test_example_worker import command_result
 
 
@@ -47,13 +49,13 @@ def test_default_callbacks_keep_plain_output_without_table_calls(example, config
     config['params']['log_every_n_calls'] = 2
     runtime = SimpleNamespace(observation_id='sample', consumed_actions=0, control_epoch=1,
                               config_version=1, log_table=lambda *_: pytest.fail('default table log'))
-    context = example.initialize(config, runtime=runtime)
-    assert capsys.readouterr().out == 'example initialize：本地示例已就绪\n'
+    context = initialize(example, config)
+    assert capsys.readouterr().out == ''
     for _ in range(2):
-        example.policy(context, {}, [[0] * 14], images, config, runtime=runtime)
-        example.observe(context, {}, images, config, runtime=runtime)
+        context.step({}, [[0] * 14], images, call=runtime)
+        context.observe({}, images, call=runtime)
     assert capsys.readouterr().out == 'example policy #2：example\n'
-    assert isinstance(example.example(context), dict)
+    assert isinstance(context.example(), dict)
 
 
 @pytest.mark.parametrize('invalid', [0, 1, None, 'true', [], {}])
@@ -61,20 +63,20 @@ def test_table_logs_requires_actual_bool_and_rejected_config_is_unchanged(exampl
     candidate = copy.deepcopy(config)
     candidate['params']['table_logs'] = invalid
     with pytest.raises(ValueError, match='table_logs'):
-        example.validate_config(candidate)
-    context = example.initialize(config)
+        example().validate_config(candidate, policy_root=ROOT/"policy/example")
+    context = initialize(example, config)
     before = copy.deepcopy(config)
     with pytest.raises(ValueError, match='table_logs'):
-        example.configure(context, config, 'params.table_logs', json.dumps(invalid),
+        context.configure(config, 'params.table_logs', json.dumps(invalid),
                           lambda *_: pytest.fail('invalid setting requested lifecycle work'))
-    assert config == before and context['config'] is config
+    assert config == before and context.policy_config is config
 
 
 def test_table_logs_configure_is_an_ordinary_update(example, config):
-    context = example.initialize(config)
-    reference, params = context['config'], context['config']['params']
+    context = initialize(example, config)
+    reference, params = context.policy_config, context.policy_config['params']
     for value in ('true', 'false'):
-        example.configure(context, config, 'params.table_logs', value,
+        context.configure(config, 'params.table_logs', value,
                           lambda *_: pytest.fail('table_logs requested lifecycle work'))
         assert config is reference and config['params'] is params
         assert config['params']['table_logs'] is json.loads(value)
@@ -82,10 +84,10 @@ def test_table_logs_configure_is_an_ordinary_update(example, config):
 
 def test_table_stats_preserves_full_snapshot_and_typed_detached_cells(example, config, images):
     runtime = SimpleNamespace(observation_id='sample', consumed_actions=0, control_epoch=1, config_version=1)
-    context = example.initialize(config)
-    example.observe(context, {}, images, config, runtime=runtime)
-    plain = example.example(context)
-    output = example.table_stats(context)
+    context = initialize(example, config)
+    context.observe({}, images, call=runtime)
+    plain = context.example()
+    output = context.table_stats()
     assert isinstance(output, TableOutput)
     result, document = normalize_table_output(output)
     assert result == plain
@@ -97,8 +99,8 @@ def test_table_stats_preserves_full_snapshot_and_typed_detached_cells(example, c
     assert cameras['rows'][0] == ['head', [2, 3, 3], 'uint8', 12.5, True, '7']
     output.result['observations'] = 999
     output.tables[0].rows[0][0] = 'detached'
-    assert example.table_stats(context).result == plain
-    assert example.monitor(context) == plain
+    assert context.table_stats().result == plain
+    assert context.monitor() == plain
 
 
 def test_active_logs_sample_policy_and_observe_independently(example, config, images, capsys):
@@ -109,22 +111,24 @@ def test_active_logs_sample_policy_and_observe_independently(example, config, im
         return False  # A full best-effort queue must not change policy behavior.
     runtime = SimpleNamespace(observation_id='sample', consumed_actions=0, control_epoch=1,
                               config_version=1, log_table=log)
-    context = example.initialize(config, runtime=runtime)
+    services = LocalPolicyServices(source_id='example',instance_id='example',policy_root=ROOT/'policy/example')
+    services.logs.log_table = log
+    context = initialize(example, config, services=services)
     actions = [[0] * 14]
-    assert example.policy(context, {}, actions, images, config, runtime=runtime) is actions
+    assert context.step({}, actions, images, call=runtime).chunk.actions.tolist() == actions
     for _ in range(2):
-        example.observe(context, {}, images, config, runtime=runtime)
+        context.observe({}, images, call=runtime)
     assert [output.tables[0].title for output in outputs] == ['example initialize', 'example observe']
     assert outputs[-1].result['observations'] == 2 and outputs[-1].result['calls'] == 1
-    assert example.policy(context, {}, actions, images, config, runtime=runtime) is actions
+    assert context.step({}, actions, images, call=runtime).chunk.actions.tolist() == actions
     assert [output.tables[0].title for output in outputs] == [
         'example initialize', 'example observe', 'example policy']
     assert outputs[-1].result['calls'] == 2 and outputs[-1].result['observations'] == 2
-    assert capsys.readouterr().out == 'example initialize：本地示例已就绪\nexample policy #2：example\n'
+    assert capsys.readouterr().out == 'example policy #2：example\n'
     config['params']['table_logs'] = False
     for _ in range(2):
-        example.policy(context, {}, actions, images, config, runtime=runtime)
-        example.observe(context, {}, images, config, runtime=runtime)
+        context.step({}, actions, images, call=runtime)
+        context.observe({}, images, call=runtime)
     assert len(outputs) == 3
 
 
@@ -138,28 +142,29 @@ def test_real_example_initialization_table_before_ready_and_old_runtime_rejected
     with (folder / 'main.py').open('a') as stream:
         stream.write(f'''
 from pathlib import Path
-_example_initialize = initialize
-_old_table_context = None
+import time
+_OldPolicy = Policy
+_old_services = None
 _old_table_error = None
-def initialize(config, *, runtime=None):
-    global _old_table_context, _old_table_error
-    if _old_table_context is not None:
-        try:
-            _old_table_context['session'].log_table(table_stats(_old_table_context))
-        except RuntimeError as error:
-            _old_table_error = str(error)
-        else:
-            raise AssertionError('old example runtime accepted a table')
-    context = _example_initialize(config, runtime=runtime)
-    _old_table_context = context
-    deadline = time.monotonic() + 10
-    while not Path({str(gate)!r}).exists():
-        if time.monotonic() > deadline:
-            raise TimeoutError('test initialization gate')
-        time.sleep(.01)
-    return context
-def old_table_error(context):
-    return _old_table_error
+class Policy(_OldPolicy):
+    def initialize(self, config, *, services):
+        global _old_services, _old_table_error
+        if _old_services is not None:
+            try:
+                _old_services.logs.log_table({{}})
+            except RuntimeError as error:
+                _old_table_error = str(error)
+            else:
+                raise AssertionError('old example services accepted a table')
+        super().initialize(config, services=services)
+        _old_services = services
+        deadline = time.monotonic() + 10
+        while not Path({str(gate)!r}).exists():
+            if time.monotonic() > deadline:
+                raise TimeoutError('test initialization gate')
+            time.sleep(.01)
+    def old_table_error(self):
+        return _old_table_error
 ''')
     config['tui_commands']['old-table-error'] = {'handler': 'old_table_error', 'args': []}
     events = []
@@ -212,9 +217,12 @@ def test_real_example_self_chain_tables_logs_config_and_effects(example_rc):
     (folder / 'policy.yaml').write_text(json.dumps(manifest))
     with (folder / 'main.py').open('a') as stream:
         stream.write('''
-def table_size(context, size):
-    return TableOutput(result={'params.chunk_size': size},
-                       tables=[Table(title='candidate size', columns=['size'], rows=[[size]])])
+from rc_policy_sdk import Table, TableOutput
+_Base = Policy
+class Policy(_Base):
+    def table_size(self, size):
+        return TableOutput(result={'params.chunk_size': size},
+                           tables=[Table(title='candidate size', columns=['size'], rows=[[size]])])
 ''')
     copy_templates(ROOT / 'policy/example_chain', rc.registry.directory / 'example_chain')
     cursor = rc.read_events(limit=1000)['next_seq']

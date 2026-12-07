@@ -36,19 +36,26 @@ def runtime(count, epoch=1, version=1):
 def running_policy(tmp_path):
     module = entry()
     path, *_ = checkpoint_fixture(tmp_path)
-    settings = module.load_model_config(path, project_root=tmp_path)
     manifest = read_config(SOURCE/'policy.yaml.example')
     model = Model()
-    policy = module.AsyncPi05Policy(settings, policy_config=manifest, backend=model, project_root=tmp_path)
+    from rc_policy_sdk.offline import LocalPolicyServices
+    manifest['params']['model_config_path'] = str(path)
+    services = LocalPolicyServices(source_id=SOURCE.name, instance_id='lift2-test', policy_root=tmp_path)
+    policy = module.Policy(backend=model)
+    policy.initialize(manifest, services=services)
     try:
         yield module, manifest, policy, model
     finally:
         model.gate.set()
         policy.close()
+        services.close()
 
 
 def step(policy, chunk, count, epoch=1, version=1):
-    return policy.step({'qpos':np.arange(14)}, chunk, images(), runtime=runtime(count, epoch, version))
+    from rc_policy_sdk import PolicyCall
+    call = PolicyCall(observation_id=str(count), context_id=policy.services.identity.context_id,
+                      consumed_actions=count, control_epoch=epoch, config_version=version)
+    return policy.step({'qpos': np.arange(14)}, chunk, images(), call=call).chunk.actions
 
 
 def test_new_source_is_discoverable_with_an_independent_dev_runtime_image(tmp_path):
@@ -67,12 +74,13 @@ def test_new_source_is_discoverable_with_an_independent_dev_runtime_image(tmp_pa
     assert services[1]['image'] == 'robot-control-compose-pi05-lift2:local'
     assert services[1]['environment']['RC_SOURCE_MODULES'] == '{"rc_pi05_lift2":"/workspace/policy/pi05_lift2/src"}'
     mounts = {row['target']:row for row in services[1]['volumes']}
-    assert mounts['/workspace/policy/pi05_lift2/src']['read_only']
+    development = load_yaml_config(SOURCE/'compose.dev.yaml')['services']['policy']['volumes']
+    assert any(row['target'] == '/workspace/policy/pi05_lift2' and row['read_only'] for row in development)
     assert mounts['/tokenizer']['read_only'] and not mounts['/tokenizer']['bind']['create_host_path']
     fingerprints = []
     for name, service in zip(('pi05','pi05_lift2'), services):
         build = copy.deepcopy(service['build'])
-        build['context'] = str(ROOT)
+        build['context'] = str(ROOT/'policy'/name)
         build['additional_contexts']['policy-deps'] = str(ROOT/'policy'/name/'dependencies')
         fingerprints.append(build_fingerprint(build))
     assert fingerprints[0] != fingerprints[1]
@@ -99,8 +107,8 @@ def test_gripper_hot_commit_discards_old_epoch_plan_without_reloading_model(runn
     first = step(policy, [], 0)
     assert first.shape == (50,14)
     effects = []
-    module.configure(policy, manifest, 'params.gripper_upper_value', '1.5', effects.append)
-    module.configure(policy, manifest, 'params.gripper_lower_value', '0.25', effects.append)
+    policy.configure(manifest, 'params.gripper_upper_value', '1.5', effects.append)
+    policy.configure(manifest, 'params.gripper_lower_value', '0.25', effects.append)
     fresh = step(policy, [], 1, epoch=2, version=2)
     np.testing.assert_array_equal(fresh[:, 6], 1.5)
     np.testing.assert_array_equal(fresh[:, 13], .25)
@@ -111,7 +119,7 @@ def test_gripper_hot_commit_discards_old_epoch_plan_without_reloading_model(runn
 
 def test_null_lower_threshold_keeps_unmatched_raw_grippers(running_policy):
     module, manifest, policy, model = running_policy
-    module.configure(policy, manifest, 'params.gripper_lower_threshold', 'null', lambda _: pytest.fail('no lifecycle'))
+    policy.configure(manifest, 'params.gripper_lower_threshold', 'null', lambda _: pytest.fail('no lifecycle'))
     model.output[:, [6,13]] = [1.,3.]
     chunk = step(policy, [], 0)
     np.testing.assert_array_equal(chunk[:,6],1.)
@@ -134,15 +142,18 @@ def test_hot_config_drains_pending_inference_and_uses_fresh_observation(running_
     model.started.clear()
     step(policy, chunk[21:], 21)
     assert model.started.wait(1) and policy.pending is not None
-    module.configure(policy, manifest, 'params.gripper_upper_value', value, lambda _: pytest.fail('no lifecycle'))
+    policy.configure(manifest, 'params.gripper_upper_value', value, lambda _: pytest.fail('no lifecycle'))
     model.output[:, [6,13]] = [3.,2.]
     with ThreadPoolExecutor(1) as caller:
-        changed = caller.submit(policy.step, {'qpos':np.full(14,9.)}, [], images(), runtime=runtime(22,2,2))
+        from rc_policy_sdk import PolicyCall
+        call = PolicyCall(observation_id='hot', consumed_actions=22, control_epoch=2, config_version=2,
+                          context_id=policy.services.identity.context_id)
+        changed = caller.submit(policy.step, {'qpos':np.full(14,9.)}, [], images(), call=call)
         try:
             assert not changed.done()
         finally:
             model.gate.set()
-        fresh = changed.result(3)
+        fresh = changed.result(3).chunk.actions
     assert len(model.calls) == 3
     np.testing.assert_array_equal(model.calls[-1][0], 9.)
     np.testing.assert_array_equal(fresh[:,6], expected)
@@ -165,7 +176,7 @@ def test_invalid_gripper_config_rejects_candidate_without_side_effects(field, ra
     active = read_config(SOURCE/'policy.yaml.example')
     before = copy.deepcopy(active)
     with pytest.raises(ValueError, match=field):
-        module.configure(None, active, 'params.'+field, raw, lambda _: pytest.fail('no lifecycle effect'))
+        module.Policy().configure(active, 'params.'+field, raw, lambda _: pytest.fail('no lifecycle effect'))
     assert active == before
 
 

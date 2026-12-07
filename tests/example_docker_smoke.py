@@ -686,7 +686,7 @@ def on_host(evidence, *, ros=False):
         'bind': {'create_host_path': False}})
     (example / 'compose.yaml').write_text(json.dumps(policy_compose))
     with (example / 'main.py').open('a') as stream:
-        stream.write('\n\ndef path_echo(context, path):\n    return path\n')
+        stream.write('\n\nclass Policy(Policy):\n    def path_echo(self, path):\n        return path\n')
     manifest = read_config(example / 'policy.yaml')
     manifest['tui_commands']['path-echo'] = {
         'handler': 'path_echo', 'args': [{'name': 'fixture', 'type': 'path', 'root': '/completion-only',

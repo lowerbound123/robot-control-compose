@@ -13,9 +13,13 @@ def bundle(folder):
     folder.mkdir()
     (folder / 'tests').mkdir()
     (folder / 'tests/contract_case.py').touch()
-    (folder / 'main.py').write_text('\n'.join(f'def {name}(): pass' for name in ('initialize','policy','reset_context','release')))
-    (folder / 'bundle.json').write_text(json.dumps(dict(bundle_version=1, source_id=folder.name, policy_version='1.0.0',
-        sdk_requirement='==0.19.0', required_capabilities=['configure'], entry_file='main.py',
+    (folder / 'main.py').write_text(
+        'from rc_policy_sdk import BasePolicy\n'
+        'class Policy(BasePolicy):\n'
+        '    def step(self, state, action_chunk, images, *, call):\n'
+        '        return self.make_result([state["qpos"]])\n')
+    (folder / 'bundle.json').write_text(json.dumps(dict(bundle_version=2, source_id=folder.name, policy_version='1.0.0',
+        sdk_requirement='==0.20.0', required_capabilities=['configure'], entry_file='main.py', entry_class='Policy', policy_api_version=2,
         image_policy_root='/opt/my-policy', config_schema_version=0, migration_entry=None,
         contract_entry='tests/contract_case.py:build_case', assets=[])))
     return PolicyRecord(folder, dict(id=folder.name))
@@ -66,7 +70,7 @@ def test_explicit_override_survives_and_can_be_removed(tmp_path, subpath):
 
 def test_required_capability_or_version_rejected_before_load(tmp_path):
     record = bundle(tmp_path / 'demo')
-    validate_host_bundle(record.directory, {'sdk_version':'0.19.0','configure':True})
-    for hello in ({'sdk_version':'0.19.0'}, {'sdk_version':'0.18.0','configure':True}, {}):
+    validate_host_bundle(record.directory, {'sdk_version':'0.20.0','configure':True})
+    for hello in ({'sdk_version':'0.20.0'}, {'sdk_version':'0.18.0','configure':True}, {}):
         with pytest.raises(RuntimeError):
             validate_host_bundle(record.directory, hello)

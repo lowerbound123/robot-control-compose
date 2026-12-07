@@ -1,1 +1,4 @@
-"""A passthrough policy with asynchronous visual failure checks."""
+"""Installable LLM policy class."""
+from .runtime import FailurePolicy
+
+__all__ = ["FailurePolicy"]

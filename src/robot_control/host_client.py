@@ -72,6 +72,8 @@ class HostClient:
         info = response['result']
         if info.get('host_id') != self.host_id or info.get('protocol_version') != 1 or info.get('image_protocol_version') != 1:
             raise RuntimeError('policy host identity/protocol mismatch')
+        if info.get('policy_api_version') != 2:
+            raise RuntimeError('policy host requires class API v2; upgrade rc-policy-sdk')
         if (require_healthy and not info.get('healthy')) or any(info.get(key) != value for key,value in self.expected.items()):
             raise RuntimeError('policy host unavailable or stale generation')
         return info

@@ -57,14 +57,6 @@ def export_settings(context, config):
             'files': [{'path': name, 'data': raw}]}
 
 
-def initialize_policy(config, root, policy_class, *, robot_type='arx_acone', load_config=load_model_config):
-    validate_manifest(config)
-    raw, model, model_file = initial_settings(config, root, robot_type, load_config)
-    context = policy_class(model, policy_config=config, project_root=root)
-    context.model_config_snapshot = raw
-    context.model_config_file = model_file
-    return context
-
 
 def _configuration_value(raw):
     """This policy accepts JSON values and bare or single-quoted text."""

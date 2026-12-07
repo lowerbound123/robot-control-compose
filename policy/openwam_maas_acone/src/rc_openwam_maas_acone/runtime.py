@@ -1,8 +1,13 @@
 """RC-owned queue consumption with opt-in inclusive prefetch and closest-point fusion."""
 import time
+import numpy as np
 from urllib.parse import urlsplit
 
 from rc_policy_sdk.monitored_chunks import MonitoredAsyncChunkPolicy
+from rc_policy_sdk import BasePolicy, PolicyCapabilities
+from rc_policy_sdk.actions import normalize_actions
+
+from .configuration import configure_candidate, validate_config
 
 from .gripper import gripper_rules, process_grippers
 
@@ -12,14 +17,31 @@ EMPTY_CHUNK_METRICS = dict(left_gripper_raw='[]', right_gripper_raw='[]',
                            last_request_bytes=0, server_latency_ms='—')
 
 
-class OpenWAMPolicy(MonitoredAsyncChunkPolicy):
-    def __init__(self, config):
-        from .backend import OpenWAMBackend
+class OpenWAMPolicy(MonitoredAsyncChunkPolicy, BasePolicy):
+    capabilities = PolicyCapabilities(monitor=True, configure=True)
+
+    def __init__(self, *, backend_factory=None):
+        self._backend_factory = backend_factory
+        self.backend = self._executor = None
+        self.pending = None
+        self._closed = False
+
+    def validate_config(self, candidate, *, policy_root):
+        validate_config(candidate)
+
+    def initialize(self, config, *, services):
+        BasePolicy.initialize(self, config, services=services)
+        validate_config(config)
         self.params = config['params']
+        factory = self._backend_factory
+        if factory is None:
+            from .backend import OpenWAMBackend
+            factory = OpenWAMBackend
+        self.backend = factory(self.params, self.prediction_stage)
         self.config_version = None
         # A strict SDK threshold of 1 handles only the empty queue. This policy
         # handles a positive, inclusive threshold after settling the current chunk.
-        super().__init__(OpenWAMBackend(self.params, self.prediction_stage), instruction=self.params['task'], chunk_size=32,
+        super().__init__(self.backend, instruction=self.params['task'], chunk_size=32,
                          request_when_remaining=1, inference_timeout_s=self.params['inference_timeout_s'],
                          closest_point_alignment=True)
         endpoint = urlsplit(self.params['service_url'])
@@ -40,7 +62,10 @@ class OpenWAMPolicy(MonitoredAsyncChunkPolicy):
                      last_request_bytes=self.backend.last_request_bytes, server_latency_ms=self.backend.server_latency_ms)
         return processed, time.monotonic()
 
-    def step(self, state, action_chunk, images, *, runtime):
+    def step(self, state, action_chunk, images, *, call):
+        runtime = call
+        incoming = normalize_actions(action_chunk, 'qpos', allow_empty=True)
+        action_chunk = incoming.actions
         if self._closed:
             raise RuntimeError('policy is closed')
         if self._failure is not None:
@@ -68,7 +93,7 @@ class OpenWAMPolicy(MonitoredAsyncChunkPolicy):
         remaining = super().step(state, old, images, runtime=runtime)
         if self.pending is None and 0 < len(remaining) <= self.params['request_when_remaining']:
             self._launch(state, images, runtime)
-        return remaining
+        return self.make_result(incoming if np.shares_memory(remaining, incoming.actions) else remaining)
 
     def reset(self):
         if self.pending is not None:
@@ -82,5 +107,23 @@ class OpenWAMPolicy(MonitoredAsyncChunkPolicy):
                      **EMPTY_CHUNK_METRICS)
 
     def close(self):
-        self.backend.close()
-        super().close()
+        BasePolicy.close(self)
+        if self._closed:
+            return
+        if self._executor is None:
+            self._closed = True
+            if self.backend is not None:
+                self.backend.close()
+            return
+        try:
+            self.backend.close()
+        finally:
+            super().close()
+
+    def configure(self, candidate, key, raw_value, callback):
+        configure_candidate(candidate, key, raw_value, callback)
+
+    def switch_task(self, task):
+        if not isinstance(task, str) or not task.strip():
+            raise ValueError('task must be nonempty text')
+        return {'params.task': task}

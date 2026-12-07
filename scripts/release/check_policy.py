@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check a single copied policy bundle. Callback checks require an installed SDK wheel."""
+"""Check a single copied policy bundle. Direct and IPC checks require an installed SDK wheel."""
 import argparse
 import ast
 import json
@@ -14,7 +14,42 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def check_class_entry(path):
+    """Check the declared export without executing policy or model imports.
+
+    Imported aliases are resolved and checked by the target interpreter during
+    the direct/IPC check; static validation does not import business code.
+    """
+    tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
+    compile(tree, str(path), 'exec')
+    declared = False
+    legacy = {'initialize', 'policy', 'reset_context', 'release'}
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in legacy:
+            raise ValueError(f'{path}:{node.lineno}: legacy function Policy entry is unsupported')
+        if isinstance(node, ast.ClassDef) and node.name == 'Policy':
+            declared = True
+            for item in node.body:
+                if (isinstance(item, ast.Assign)
+                        and any(isinstance(target, ast.Name) and target.id == 'API_VERSION'
+                                for target in item.targets)
+                        and (not isinstance(item.value, ast.Constant)
+                             or type(item.value.value) is not int or item.value.value != 2)):
+                    raise ValueError(f'{path}:{item.lineno}: Policy API_VERSION must be 2')
+        elif isinstance(node, ast.ImportFrom):
+            declared |= any((alias.asname or alias.name) == 'Policy' for alias in node.names)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if any(isinstance(target, ast.Name) and target.id == 'Policy' for target in targets):
+                if not isinstance(node.value, ast.Name):
+                    raise ValueError(f'{path}:{node.lineno}: Policy must export a class, not an instance or value')
+                declared = True
+    if not declared:
+        raise ValueError(f'{path}: main.py must export Policy (class API v2)')
+
+
 def static_check(folder):
+    folder = Path(folder).resolve()
     from ruamel.yaml import YAML
     try:
         from rc_policy_sdk.bundle import load_bundle
@@ -75,6 +110,7 @@ def static_check(folder):
                 top = name.split('.')[0]
                 if top == 'robot_control' or top.startswith('rc_') and top != 'rc_policy_sdk' and top not in own:
                     raise ValueError(f'{path}:{node.lineno}: private external module {top}')
+    check_class_entry(folder / spec.entry_file)
     return spec
 
 
@@ -100,16 +136,16 @@ def copy_for_callbacks(folder, target):
     shutil.copytree(folder, target, symlinks=True, ignore=skip)
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--path', required=True, type=Path)
-    parser.add_argument('--level', choices=('static', 'callbacks'), default='static')
+    parser.add_argument('--level', choices=('static', 'direct', 'ipc'), default='static')
     parser.add_argument('--python', default=sys.executable,
-                        help='interpreter with installed rc-policy-sdk[test] and the policy callback dependencies')
-    args = parser.parse_args()
+                        help='interpreter with installed rc-policy-sdk[test] and the policy dependencies (and host extra for IPC)')
+    args = parser.parse_args(argv)
     folder = args.path.resolve()
     spec = static_check(folder)
-    if args.level == 'callbacks':
+    if args.level in ('direct', 'ipc'):
         python = shutil.which(args.python)
         if not python:
             parser.error(f'interpreter not found: {args.python}')
@@ -123,7 +159,7 @@ def main():
             scratch = Path(tmp) / 'fixture'
             scratch.mkdir()
             subprocess.run([python, '-I', '-m', 'rc_policy_sdk.testing', str(target), str(scratch),
-                            '--forbid-import-root', str(ROOT), '--forbid-import-root', str(folder)],
+                            '--mode', args.level, '--forbid-import-root', str(ROOT), '--forbid-import-root', str(folder)],
                            cwd=tmp, env=env, check=True, timeout=90)
     print(f'{spec.source_id}: {args.level} pass')
 

@@ -1,4 +1,6 @@
 """Synchronous worker callback; only RC owns action execution and frame leases."""
+from rc_policy_sdk import BasePolicy, PolicyCapabilities, PauseRequest
+import copy
 import base64
 import io
 import json
@@ -9,7 +11,7 @@ import numpy as np
 from PIL import Image
 
 from .actions import epos, make_chunk
-from .configuration import validate_config
+from .configuration import configure_candidate, load_provider, validate_config
 from .errors import ProviderError
 
 CAMERAS = ('head', 'left_wrist', 'right_wrist')
@@ -35,27 +37,38 @@ def encode_images(images, params):
     return encoded
 
 
-class DirectionPolicy:
-    def __init__(self, config, provider_settings, *, provider=None):
-        self.params = validate_config(config)
-        self._provider_settings = provider_settings
-        if provider is None:
-            from .providers import ProviderClient
-            provider = ProviderClient(provider_settings)
-        self.provider = provider
+class DirectionPolicy(BasePolicy):
+    capabilities = PolicyCapabilities(configure=True)
+
+    def __init__(self, *, provider_factory=None, provider_settings=None):
+        self._provider_factory = provider_factory
+        self._settings_override = copy.deepcopy(provider_settings)
+        self.provider = None
         self.closed = False
 
-    def policy(self, state, action_chunk, images, runtime):
+    def validate_config(self, candidate, *, policy_root):
+        validate_config(candidate)
+        if self._settings_override is None:
+            load_provider(candidate['params'].get('provider_config_path'), policy_root)
+
+    def initialize(self, config, *, services):
+        super().initialize(config, services=services)
+        self.params = validate_config(config)
+        self._provider_settings = (copy.deepcopy(self._settings_override) if self._settings_override is not None
+                                   else load_provider(config['params'].get('provider_config_path'), services.policy_root))
+        factory = self._provider_factory
+        if factory is None:
+            from .providers import ProviderClient
+            factory = ProviderClient
+        self.provider = factory(self._provider_settings)
+
+    def step(self, state, action_chunk, images, *, call):
         if self.closed:
             raise RuntimeError('llm_direction client is closed')
-        with np.errstate(over='ignore', invalid='ignore'):
-            remaining = np.array(action_chunk, dtype=np.float32, copy=True)
-        if remaining.shape == (0,):
-            remaining = remaining.reshape(0, 14)
-        if remaining.ndim != 2 or remaining.shape[1] != 14 or not np.isfinite(remaining).all():
-            raise ValueError('action_chunk must contain finite (T,14) epos targets')
+        from rc_policy_sdk.actions import normalize_actions
+        remaining = normalize_actions(action_chunk, 'epos', allow_empty=True).actions
         if len(remaining) > self.params['request_when_remaining']:
-            return remaining
+            return self.make_result(action_chunk)
         anchor = remaining[-1].copy() if len(remaining) else epos(state['eef'])
         request_id, started = uuid.uuid4().hex, time.monotonic()
         metadata = {'provider': self._provider_settings['type'], 'model': self._provider_settings['model'],
@@ -65,22 +78,29 @@ class DirectionPolicy:
             decision = self.provider.decide(self.params['task'], self.params['prompt'], encoded)
             metadata.update(left=decision.left, right=decision.right, done=decision.done)
             if decision.done:
-                runtime.pause('llm_direction：LLM 判断任务已完成')
-                return anchor[None, :]
-            return np.concatenate((remaining, make_chunk(anchor, decision, self.params)), axis=0)
+                return self.make_result(anchor[None, :], control=PauseRequest('llm_direction：LLM 判断任务已完成'))
+            return self.make_result(np.concatenate((remaining, make_chunk(anchor, decision, self.params)), axis=0))
         except ProviderError as exc:
             metadata['error'] = str(exc)
-            runtime.pause('llm_direction：' + str(exc))
-            return anchor[None, :]
+            return self.make_result(anchor[None, :], control=PauseRequest('llm_direction：' + str(exc)))
         finally:
             metadata['elapsed_s'] = round(time.monotonic() - started, 3)
             print(json.dumps(metadata, ensure_ascii=False, allow_nan=False), flush=True)
 
-    def reset_context(self):
+    def reset(self):
         # Each decision uses current images and config; there is no conversation or action cache.
         pass
 
     def close(self):
+        BasePolicy.close(self)
         if not self.closed:
             self.closed = True
-            self.provider.close()
+            if self.provider is not None:
+                self.provider.close()
+
+    def configure(self, candidate, key, raw_value, callback):
+        configure_candidate(candidate, key, raw_value, callback, policy_root=self.services.policy_root)
+
+    def switch_provider(self, config_path):
+        load_provider(config_path, self.services.policy_root)
+        return {'params.provider_config_path': config_path}

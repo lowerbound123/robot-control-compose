@@ -10,36 +10,37 @@ from test_host_transport import wait_for
 from test_command_worker import wait_commands
 
 
-SOURCE = '''
-from rc_policy_sdk import Table, TableOutput
-old_runtime = None
+SOURCE = """
+from rc_policy_sdk import BasePolicy, PolicyCapabilities, Table, TableOutput
+old_services = None
 def output(value):
     return TableOutput(result={'value': value}, tables=[Table(columns=['value'], rows=[[value]])])
-def initialize(config, runtime):
-    global old_runtime
-    if old_runtime is not None:
-        try: old_runtime.log_table(output('STALE'))
-        except RuntimeError: pass
-        else: raise ValueError('old context accepted')
-    runtime.log_table(output('initialize'))
-    old_runtime = runtime
-    if config['params'].get('fail'): raise ValueError('initialization failed')
-    return {'runtime': runtime, 'config': config}
-def policy(context, state, action_chunk, images, config, runtime):
-    runtime.log_table(output('policy'))
-    return [[0] * 14]
-def observe(context, state, images, config, runtime):
-    runtime.log_table(output('observe'))
-def ping(context):
-    context['runtime'].log_table(output(context['config']['params']['value']))
-    return output(False)
-def plain(context): return {'table':False,'tables':0,'table_document':None}
-def wrapped(context): return output(None)
-def configure(context, config, key, value, callback):
-    config['params']['value'] = int(value)
-def reset_context(context): pass
-def release(context): pass
-'''
+class Policy(BasePolicy):
+    capabilities = PolicyCapabilities(observe=True, configure=True)
+    def initialize(self, config, *, services):
+        global old_services
+        super().initialize(config, services=services)
+        if old_services is not None:
+            try: old_services.logs.log_table(output('STALE'))
+            except RuntimeError: pass
+            else: raise ValueError('old context accepted')
+        services.logs.log_table(output('initialize'))
+        old_services = services
+        if config['params'].get('fail'): raise ValueError('initialization failed')
+    def step(self, state, action_chunk, images, *, call):
+        self.services.logs.log_table(output('policy'))
+        return self.make_result([[0] * 14])
+    def observe(self, state, images, *, call):
+        self.services.logs.log_table(output('observe'))
+    def ping(self):
+        self.services.logs.log_table(output(self.policy_config['params']['value']))
+        return output(False)
+    def plain(self): return {'table': False, 'tables': 0, 'table_document': None}
+    def wrapped(self): return output(None)
+    def configure(self, config, key, value, callback):
+        config['params']['value'] = int(value)
+"""
+
 
 
 def make_worker(tmp_path, *, identity='tables-0', events=None, fail=False, source=SOURCE):
@@ -85,7 +86,8 @@ def test_initialize_policy_observe_and_saved_runtime_versions(tmp_path, images):
         worker.observe({**request, 'request_id': 5})
         assert wait_for(worker.poll_observation)['type'] == 'observed'
         wait_for(lambda: len(events) == 3)
-        assert [(e.get('request_id'), e.get('generation')) for e in events[1:]] == [(4, 8), (5, 8)]
+        assert all(e.get('request_id') is None for e in events[1:])
+        assert all(e['context_id'] == worker.context_id for e in events[1:])
         worker.update_config({'params.value': 2}, 2)
         worker.submit_command('hot', 'ping', [])
         response = wait_commands(worker, 1)['hot']
@@ -166,7 +168,7 @@ def test_failed_reinitialization_keeps_new_context_diagnostics_after_revoke(tmp_
 
 def test_missing_host_capability_rejects_wrappers_but_keeps_ordinary_json(tmp_path):
     from robot_control.host_client import HostClient
-    worker = make_worker(tmp_path, source=SOURCE.replace("runtime.log_table(output('initialize'))", 'pass'))
+    worker = make_worker(tmp_path, source=SOURCE.replace("services.logs.log_table(output('initialize'))", 'pass'))
     host = HostClient.get(worker.host_socket, worker.config['id'])
     host.table_output_v1 = False
     try:
@@ -178,7 +180,7 @@ def test_missing_host_capability_rejects_wrappers_but_keeps_ordinary_json(tmp_pa
             worker.submit_command(name, name, [])
             result = wait_commands(worker, 1)[name]
             assert result['type'] == 'command_error'
-            assert 'upgrade robot-control' in result['error']
+            assert 'support' in result['error']
             assert 'table_document' not in result
     finally:
         worker.close()

@@ -1,6 +1,5 @@
 """Translate negotiated Baigong joint targets into RC's interleaved 14 columns."""
 from math import isclose, isfinite
-from time import monotonic
 
 import numpy as np
 
@@ -73,13 +72,18 @@ class Contract:
         return frame
 
     @staticmethod
-    def capture_time(images, name, fallback):
-        return getattr(images, 'descriptors', {}).get(name, {}).get('timestamp', fallback)
+    def capture_time(images, name):
+        try:
+            timestamp = images.metadata[name].timestamp
+        except (AttributeError, KeyError) as exc:
+            raise MaasError(f'{name} requires explicit image capture metadata') from exc
+        if type(timestamp) not in (int, float) or not isfinite(timestamp):
+            raise MaasError(f'{name} capture timestamp must be finite')
+        return timestamp
 
     def observe_history(self, images):
-        now = monotonic()
         for name, sampler in self.history.items():
-            sampler.observe(self.capture_time(images, name, now), lambda: self.copy_camera_frame(images, name))
+            sampler.observe(self.capture_time(images, name), lambda: self.copy_camera_frame(images, name))
 
     def observation(self, qpos, images):
         q = np.asarray(qpos, dtype=np.float32)

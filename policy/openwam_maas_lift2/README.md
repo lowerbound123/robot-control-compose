@@ -56,11 +56,15 @@ policy openwam_maas_lift2 config set params.gripper_upper_value "+0.5"
 policy openwam_maas_lift2 config save
 ```
 
-## 独立构建与离线回调
+## 独立构建与直接调用
 
-本目录构建的镜像包含策略代码和已安装的 `rc-policy-sdk==0.19.0`。运行资源及外部服务见 `bundle.json` 的 `assets` 和本目录的 Compose 声明。
+- **公开类与能力**：`from rc_openwam_maas_lift2 import OpenWAMPolicy`（`main.py` 导出 `Policy`，两者为同一类）；来源包 `0.2.0`，`bundle_version: 2`，声明 `PolicyCapabilities(monitor=True, configure=True)`。
+- **构造与注入**：`OpenWAMPolicy(*, backend_factory=None)`；构造器只记录依赖注入，WebSocket 连接与后台线程在 `initialize(config, *, services)` 中建立，结束时调用幂等的 `close()`。默认后端仍会访问 `params.service_url` 指向的 OpenWAM 服务；完全无网络测试须通过 `backend_factory` 注入替身。
+- **`policy_root` 与所需图片**：无本地模型文件依赖（`services.policy_root` 仍由调用方显式提供）；每轮 `step()` 需要三路只读 RGB 图像键 `head`、`left_wrist`、`right_wrist`（编码为无损 PNG Base64 发送，须附有限采集时间）及 14 维 `state["qpos"]`，仅支持 `execution.control_mode: qpos`。
+- **控制结果**：`step()` 返回 `PolicyResult(chunk, control=None)`，不主动发出 `PauseRequest` / `FinishRequest`；连接中断、服务报错、超时或非法动作均抛异常上报故障。
+- **测试边界**：在已安装 `rc-policy-sdk[test]==0.20.0` 与本策略依赖的环境中，从本目录执行 `python -m pytest -q tests/test_direct_contract.py tests/test_callbacks.py`，或用 `python3 scripts/release/check_policy.py --path policy/openwam_maas_lift2 --level direct --python <env_python>` 做仓库外隔离检查。定向用例使用普通 NumPy 图像与替身后端；真实 OpenWAM 服务、机型归一化核对及 IPC 租约须另行验收。公共生命周期与离线 `OfflinePolicySession` 用法见 [策略作者规范](../../docs/policy-authoring.md) 与 [离线执行与 Notebook](../../docs/policy-offline.md)。
 
-在本目录运行以下命令，`RC_SDK_WHEELS` 指向发行包的 SDK wheel 目录。先按模板设置 `deployment.env`。
+本目录构建的在线镜像包含策略包与 `rc-policy-sdk[host]==0.20.0`。运行资源及外部服务见 `bundle.json` 的 `assets` 和本目录的 Compose 声明。在本目录运行以下命令（`RC_SDK_WHEELS` 指向发行包的 SDK wheel 目录，先按模板设置 `deployment.env`）：
 
 ```sh
 export RC_HOST_POLICY_DIR="$PWD"
@@ -68,6 +72,4 @@ export RC_SDK_WHEELS=/path/to/release/wheels
 docker compose --env-file deployment.env build policy
 ```
 
-RC 按实例启动与关闭策略。开发时在 setup 加入 `--policy-dev openwam_maas_lift2` 可启用整目录覆盖。也可将覆盖文件中的 bind 改为所需的模块或子目录。单文件 bind 经宿主侧原子替换后，需重建该实例才能读取新 inode。
-
-在已安装该版本 SDK 的 test extra 与本策略测试依赖的环境中，从独立目录执行 `python -m pytest -q tests`。这些用例使用离线测试输入。
+RC 按运行实例启动与关闭策略。开发时在 setup 加入 `--policy-dev openwam_maas_lift2` 可启用整目录源码覆盖；也可将覆盖文件中的 bind 改为所需的模块或子目录。单文件 bind 经宿主侧原子替换后，需重建该运行实例才能读取新 inode。

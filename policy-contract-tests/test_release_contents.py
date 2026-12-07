@@ -17,6 +17,23 @@ def test_bundle_inventory_excludes_private_and_unrelated_files(tmp_path):
     assert sorted(p.name for p in target.iterdir()) == ['LICENSE.md', 'main.py', 'policy.yaml.example']
 
 
+def test_core_bundles_include_locked_source_wheel_build_inputs(tmp_path):
+    from build_release import copy_bundle
+    for source in ('hold', 'example'):
+        target = tmp_path / source
+        copy_bundle(ROOT / 'policy' / source, target)
+        assert (target / 'pyproject.toml').is_file()
+        assert (target / 'build-requirements.lock').is_file()
+        assert list((target / 'src').rglob('policy.py'))
+        lock = (target / 'build-requirements.lock').read_text()
+        assert all(pin in lock for pin in ('setuptools==81.0.0', 'wheel==0.45.1', 'packaging==26.3'))
+        assert lock.count('--hash=sha256:') == 6
+        dockerfile = (target / 'Dockerfile').read_text()
+        assert '--no-build-isolation --wheel-dir /policy-wheels /policy' in dockerfile
+        assert 'pip install --no-index --no-deps /policy-wheels/*.whl' in dockerfile
+        assert f'ENV PYTHONPATH=/workspace/policy/{source}/src' in dockerfile
+
+
 def test_no_symlink_in_distribution(tmp_path):
     import pytest
     from build_release import copy_bundle
@@ -38,6 +55,8 @@ def test_core_catalog_contains_only_metadata_and_private_config_templates(tmp_pa
                   [('policy/hold', 'a'), ('policy/example', 'b'), ('connector/mock', 'c')]]
     build_release.write_image_catalog(output, components)
     deploy = output / 'deployment'
+    for guide in ('policy-authoring.md', 'policy-offline.md'):
+        assert (deploy / 'docs' / guide).read_bytes() == (ROOT / 'docs' / guide).read_bytes()
     for component in components:
         kind, source = component['name'].split('/')
         directory = deploy / kind / source
@@ -48,6 +67,8 @@ def test_core_catalog_contains_only_metadata_and_private_config_templates(tmp_pa
         if kind == 'policy':
             assert (output / 'bundles' / source / 'tests/contract_case.py').is_file()
             assert (output / 'bundles' / source / 'main.py').is_file()
+            assert list((output / 'bundles' / source / 'src').rglob('policy.py'))
+            assert (output / 'bundles' / source / 'pyproject.toml').is_file()
             assert 'RC_RELEASE_DEV_DIR' in (directory / 'compose.dev.yaml').read_text()
         else:
             assert (output / 'connector-bundles' / source / 'main.py').is_file()

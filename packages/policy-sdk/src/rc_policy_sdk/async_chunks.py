@@ -128,7 +128,15 @@ class AsyncChunkPolicy:
         if delta < 0:
             raise RuntimeError('consumed action counter moved backwards')
         self._consumed = runtime.consumed_actions
-        old = np.asarray(action_chunk, dtype=np.float32).reshape((-1, 14))
+        from .actions import ActionChunk, normalize_actions
+        if isinstance(action_chunk, ActionChunk):
+            if any(mode != 'qpos' for mode in action_chunk.modes):
+                raise ValueError('async chunks require qpos targets')
+            old = action_chunk.actions
+        elif isinstance(action_chunk, dict):
+            old = normalize_actions(action_chunk, 'qpos', allow_empty=True).actions
+        else:
+            old = np.asarray(action_chunk, dtype=np.float32).reshape((-1, 14))
         if not np.isfinite(old).all():
             raise ValueError('nonfinite remaining actions')
         if self.closest_point_alignment:

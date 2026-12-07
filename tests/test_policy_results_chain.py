@@ -12,26 +12,30 @@ from test_controller import until
 def test_chain_report_waits_for_last_cell_and_real_release_proof(native_controller, waiting, fail_later):
     controller, children, root = native_controller
     events, gate = root / 'calls', root / 'allow-finish'
-    source = f'''
+    source = fr"""
 import json, time
 from pathlib import Path
-def initialize(config): return {{'calls': 0}}
-def policy(context, state, action_chunk, images, config, *, runtime):
-    context['calls'] += 1
-    with open({str(events)!r}, 'a') as stream:
-        stream.write(json.dumps([config['id'], context['calls']]) + '\\n')
-    if config['id'] == 'a-0': runtime.finish('chain result', outcome='terminated')
-    if config['id'] == 'b':
-        while not Path({str(gate)!r}).exists():
-            assert not images['head'].flags.writeable
-            time.sleep(.005)
-        if {fail_later!r}: raise RuntimeError('later stage failed')
-    return [[.9] * 14]
-def reset_context(context): context['calls'] = 0
-def release(context): pass
-def test(context): return context['calls']
-def change(context, value): return {{'params.value': value}}
-'''
+from rc_policy_sdk import BasePolicy, FinishRequest
+class Policy(BasePolicy):
+    def initialize(self, config, *, services):
+        super().initialize(config, services=services)
+        self.calls = 0
+    def step(self, state, action_chunk, images, *, call):
+        self.calls += 1
+        config = self.policy_config
+        with open({str(events)!r}, 'a') as stream:
+            stream.write(json.dumps([config['id'], self.calls]) + '\n')
+        control = FinishRequest('chain result', outcome='terminated') if config['id'] == 'a-0' else None
+        if config['id'] == 'b':
+            while not Path({str(gate)!r}).exists():
+                assert not images['head'].flags.writeable
+                time.sleep(.005)
+            if {fail_later!r}: raise RuntimeError('later stage failed')
+        return self.make_result([[.9] * 14], control=control)
+    def reset(self): self.calls = 0
+    def test(self): return self.calls
+    def change(self, value): return {{'params.value': value}}
+"""
     for identity in ('a', 'b'):
         (root / 'policy' / identity / 'main.py').write_text(source)
     token = operation(controller, controller.manage_policy('open'))['result']['token']

@@ -8,6 +8,7 @@ import time
 
 import numpy as np
 from config_helpers import read_config
+from policy_v2_helpers import initialize_policy, step_actions, assert_action_equal
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'policy/llm_failure/src'))
@@ -74,8 +75,19 @@ class Provider:
 
 def make(config=None, provider=None, *, settings=None):
     from rc_llm_failure.runtime import FailurePolicy
-    return FailurePolicy(config or manifest(), settings or provider_settings(), provider=provider or Provider())
+    return initialize_failure(config or manifest(), settings or provider_settings(), provider=provider or Provider())
 
 
 def done(instance):
     wait(lambda: instance.pending is not None and instance.pending.done())
+
+
+def initialize_failure(config, settings, *, provider=None):
+    from rc_llm_failure import FailurePolicy
+    factory = None if provider is None else lambda settings, **kwargs: provider
+    return initialize_policy(FailurePolicy(provider_factory=factory, provider_settings=settings), config,
+                             source_id='llm_failure')
+
+
+def failure_step(policy, action_chunk, images, runtime, *, state=None):
+    return step_actions(policy, {} if state is None else state, action_chunk, images, runtime)

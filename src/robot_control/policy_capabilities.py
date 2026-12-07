@@ -12,7 +12,7 @@ EFFECT_HELP = {
     'update_config': '只提交 manifest 白名单中的热配置叶字段，保留 context 与执行进程。',
     'reload_policy': '先证明目标实例旧进程树、容器和外部读者退出，再冷重建该实例；保留其他实例。',
     'reload_all_policy': '收齐整个旧执行组的退出证明后重建全组。',
-    'reinitialize_policy': '保留执行进程和已加载模块；暂停并收齐读者确认后，在旧绑定 release、新绑定 initialize。失败只能手动冷重试该实例。',
+    'reinitialize_policy': '保留执行进程和已加载模块；暂停并收齐读者确认后，close 旧对象，再为新对象绑定服务并 initialize。失败只能手动冷重试该实例。',
 }
 
 

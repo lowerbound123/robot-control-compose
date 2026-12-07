@@ -1,6 +1,34 @@
 # qwen35_history_lift2
 
-正式的独立 policy 来源，使用 LIFT2 的状态/动作统计量和夹爪输出规则。本目录独立持有入口、`src/rc_qwen35_history_lift2/` 业务实现、`vendor/` 模型源码、manifest、模型配置与部署配置；历史和调度行为与原 history 保持一致。每个运行实例仍独占容器、host、执行进程和 context。
+## Policy v2 与离线调用
+
+- **公开类与能力**：`from rc_qwen35_history_lift2 import Qwen35HistoryLift2Policy`（`main.py` 导出 `Policy`，两者为同一类）；来源包 `0.2.0`，`bundle_version: 2`，声明 `PolicyCapabilities(configure=True, monitor=True, observe=True, resume=True, export_config=True)`。
+- **构造与注入**：`Qwen35HistoryLift2Policy(*, backend=None, backend_factory=None)`；构造器只记录依赖，模型加载、预热与执行线程在 `initialize(config, *, services)` 中建立。活动 manifest 使用 `policy_config`，独立模型设置使用 `model_config`。
+- **`policy_root` 与所需图片**：相对 `model_config_path` 从 `services.policy_root` 解析；每轮 `step` 需要三路只读 RGB 图像键 `head`、`left_wrist`、`right_wrist`（`observe` 采样 `head` 用于历史视频，所有非空图片须附有限采集时间）及 14 维 `state["qpos"]`，仅支持 `execution.control_mode: qpos`。
+- **控制结果**：`step` 返回 `PolicyResult(chunk, control=None)`，不主动发出 `PauseRequest` / `FinishRequest`，也不直接发送机器人动作。
+
+安装本来源包及 `rc-policy-sdk>=0.20.0,<0.21` 后，可以在对应模型环境中使用普通 NumPy 图像调用：
+
+```python
+from pathlib import Path
+from rc_qwen35_history_lift2 import Qwen35HistoryLift2Policy
+from rc_policy_sdk.offline import OfflinePolicySession
+
+# config 为 schema 3 的配置字典；images 包含 head/left_wrist/right_wrist 及真实采集时间。
+with OfflinePolicySession(
+    Qwen35HistoryLift2Policy, config=config, source_id="qwen35_history_lift2",
+    policy_root=Path("/path/to/policy/qwen35_history_lift2"),
+) as session:
+    result = session.step(
+        state=state, action_chunk=[], images=images,
+        observation_id="frame-1", consumed_actions=0, control_epoch=1,
+    )
+    actions = result.chunk.actions
+```
+
+- **测试与验证边界**：独立测试可使用 `Qwen35HistoryLift2Policy(backend=fake_backend)` 或 `backend_factory(model_config)` 注入替身。`tests/test_direct_contract.py` 覆盖类调用、普通图像、独立实例及失败清理，`tests/contract_case.py` 供 `check_policy.py --level direct` 仓库外隔离检查；在线镜像安装 `rc-policy-sdk[host]==0.20.0`。替身测试不替代真实模型、GPU 或机器人验收。公共生命周期与回放规则见 [策略作者规范](../../docs/policy-authoring.md) 与 [离线执行与 Notebook](../../docs/policy-offline.md)。
+
+正式的独立 policy 来源，使用 LIFT2 的状态/动作统计量和夹爪输出规则。本目录独立持有入口、`src/rc_qwen35_history_lift2/` 业务实现、`vendor/` 模型源码、manifest、模型配置与部署配置；历史和调度行为与原 history 保持一致。每个运行实例仍独占容器、host、执行进程、Policy 对象和 context 绑定。
 
 ## 归一化与夹爪
 
@@ -30,7 +58,7 @@ LIFT2 schema 保留 history 模型的 32 维布局，两个夹爪在模型第 7�
 
 `model.json` 支持 `inference.generate_language: ["Memory", "Scene", "Subtask"]`，设为 `[]` 关闭。
 这是模型冷配置，修改后用 `switch-model model.json` 重载当前实例。开启时前缀采用普通执行，去噪 CUDA Graph 仍可使用。
-monitor 的 `subtask` 显示最近成功预测的 Subtask；未启用、未生成、缺少该字段或 reset/release 后返回空字符串，预热文本不展示。
+monitor 的 `subtask` 显示最近成功预测的 Subtask；未启用、未生成、缺少该字段或 `reset()` / `close()` 后返回空字符串，预热文本不展示。
 
 本策略仍要求 `qwen3_5_context_video_ki` 类型的 history 模型，且其 `stats.json` 必须含 `arx_lift2`。历史采样和任务文本约定沿用原 history，不会自动更换模型或适配参考仓库中的旧 `qwen3_5vla_ki` 权重。依赖镜像可继续共用；源码仅挂载本目录的 `src/` 和 `vendor/`，无需为归一化切换安装新依赖。
 
@@ -79,7 +107,7 @@ ACOne 和 LIFT2 使用同一个 RC 控制周期，统一配置为30Hz；修改 R
 
 ## 独立构建与离线回调
 
-本目录构建的镜像包含策略代码和已安装的 `rc-policy-sdk==0.19.0`。运行资源及外部服务见 `bundle.json` 的 `assets` 和本目录的 Compose 声明。
+本目录构建的镜像包含策略代码和已安装的 `rc-policy-sdk[host]==0.20.0`。运行资源及外部服务见 `bundle.json` 的 `assets` 和本目录的 Compose 声明。
 
 在本目录运行以下命令，`RC_SDK_WHEELS` 指向发行包的 SDK wheel 目录。先按模板设置 `deployment.env`。
 

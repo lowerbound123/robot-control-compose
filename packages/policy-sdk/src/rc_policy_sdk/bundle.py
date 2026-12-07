@@ -1,4 +1,4 @@
-"""Read a v1 policy bundle without importing the policy or model dependencies."""
+"""Read a v2 policy bundle without importing the policy or model dependencies."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -16,6 +16,8 @@ class BundleSpec:
     policy_version: str
     sdk_requirement: str
     required_capabilities: tuple[str, ...]
+    entry_class: str
+    policy_api_version: int
     entry_file: str
     image_policy_root: str
     config_schema_version: int
@@ -64,7 +66,7 @@ def read_bundle_metadata(path: Path) -> BundleSpec:
 
 def _validate_metadata(spec: BundleSpec, *, directory: Path) -> None:
     directory = Path(directory)
-    if type(spec.bundle_version) is not int or spec.bundle_version != 1:
+    if type(spec.bundle_version) is not int or spec.bundle_version != 2:
         raise ValueError(f'unsupported bundle_version {spec.bundle_version!r}')
     if policy_id(spec.source_id) != directory.name:
         raise ValueError(f'bundle source_id must match {directory.name}')
@@ -83,8 +85,10 @@ def _validate_metadata(spec: BundleSpec, *, directory: Path) -> None:
     root = PurePosixPath(spec.image_policy_root)
     if not root.is_absolute() or '..' in root.parts or str(root) == '/':
         raise ValueError('invalid image_policy_root')
+    if spec.entry_class != 'Policy' or type(spec.policy_api_version) is not int or spec.policy_api_version != 2:
+        raise ValueError('bundle requires entry_class Policy and policy_api_version 2')
     if spec.entry_file != 'main.py' or spec.contract_entry != 'tests/contract_case.py:build_case':
-        raise ValueError('invalid v1 policy or contract entry')
+        raise ValueError('invalid v2 policy or contract entry')
     if (any(not isinstance(item, str) or not re.fullmatch(r'[A-Za-z0-9_]+', item)
             for item in spec.required_capabilities) or
             len(set(spec.required_capabilities)) != len(spec.required_capabilities)):

@@ -1,3 +1,4 @@
+from direct_helpers import initialize_policy, step_actions, policy_call, policy_images
 import io
 from pathlib import Path
 import time
@@ -6,7 +7,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from rc_a2_maas.configuration import configure, validate_config
+from rc_a2_maas.configuration import validate_config
 from rc_a2_maas.protocol import monitor_values, decode_actions, validate_ready
 from rc_a2_maas.runtime import RemotePolicy
 from rc_policy_sdk.testing import example_config
@@ -60,13 +61,13 @@ class Session:
 
 
 def step(policy, n, old=(), **kwargs):
-    return policy.step({'qpos': np.arange(14)}, old, frames(n), runtime(n, **kwargs))
+    return step_actions(policy, {'qpos': np.arange(14)}, old, frames(n), runtime(n, **kwargs))
 
 
 @pytest.mark.parametrize('robot,y', [('arx_acone', (.04, .04)), ('arx_lift2', (0., 4.9))])
 def test_model_grippers_and_threshold(robot, y):
     session = Session()
-    policy = RemotePolicy(manifest(robot_type=robot), session=session)
+    policy = make_policy(manifest(robot_type=robot), session=session)
     result = step(policy, 0)
     np.testing.assert_allclose(result[:, [6, 13]], np.broadcast_to(y, (50, 2)))
     np.testing.assert_array_equal(step(policy, 1, result[:26]), result[:26])
@@ -77,13 +78,13 @@ def test_model_grippers_and_threshold(robot, y):
 
 def test_selected_jpeg_indices_and_lifecycle():
     session = Session()
-    policy = RemotePolicy(manifest(), session=session)
+    policy = make_policy(manifest(), session=session)
     step(policy, 10)
-    policy.observe(frames(11), runtime(11))
+    observe_policy(policy, frames(11), runtime(11))
     borrowed = frames(22)
-    policy.observe(borrowed, runtime(13))
+    observe_policy(policy, borrowed, runtime(13))
     borrowed['head'].fill(244)
-    policy.observe(frames(44), runtime(14))
+    observe_policy(policy, frames(44), runtime(14))
     step(policy, 14)
     selected = session.calls[-1]['history']
     assert [item['index'] for item in selected] == [0, 2]
@@ -105,10 +106,10 @@ def test_observe_and_monitor_can_overtake_predict():
     from threading import Event
 
     session = Session()
-    policy = RemotePolicy(manifest(), session=session)
+    policy = make_policy(manifest(), session=session)
     step(policy, 10)
-    policy.observe(frames(18), runtime(12))
-    policy.observe(frames(22), runtime(14))
+    observe_policy(policy, frames(18), runtime(12))
+    observe_policy(policy, frames(22), runtime(14))
     session.gate = Event()
     started = Event()
     predict = session.predict
@@ -121,7 +122,7 @@ def test_observe_and_monitor_can_overtake_predict():
     with ThreadPoolExecutor(1) as pool:
         future = pool.submit(step, policy, 13)
         assert started.wait(timeout=1.)
-        policy.observe(frames(26), runtime(17))
+        observe_policy(policy, frames(26), runtime(17))
         assert policy.monitor()['history_tick'] == 7
         assert policy.monitor()['pending'] == 1
         assert not future.done()
@@ -135,7 +136,7 @@ def test_observe_and_monitor_can_overtake_predict():
 @pytest.mark.parametrize('mode', ['tail', 'close'])
 def test_deferred_and_immediate_transition(mode):
     from rc_policy_sdk.actions import ActionChunk
-    policy = RemotePolicy(manifest(pipelined=True, trunk_mode=mode, gripper_upper_value='+0.5'), session=Session())
+    policy = make_policy(manifest(pipelined=True, trunk_mode=mode, gripper_upper_value='+0.5'), session=Session())
     old = np.arange(4 * 14, dtype=np.float32).reshape(4, 14)
     deferred = step(policy, 0, old, defer=True)
     assert isinstance(deferred, ActionChunk)
@@ -146,7 +147,7 @@ def test_deferred_and_immediate_transition(mode):
 
 
 def test_late_response_fails_and_requires_cold_retry():
-    policy = RemotePolicy(manifest(inference_timeout_s=.01), session=Session())
+    policy = make_policy(manifest(inference_timeout_s=.01), session=Session())
     predict = policy.session.predict
 
     def late(request, deadline):
@@ -226,7 +227,7 @@ def test_ws_generation_and_request_order_with_real_msgpack(monkeypatch):
     async def connect(*args, **kwargs):
         return wire
     monkeypatch.setattr(client, 'connect', connect)
-    policy = RemotePolicy(manifest())
+    policy = make_policy(manifest())
     try:
         step(policy, 0)
         assert 0 < policy.monitor()['request_roundtrip_ms'] <= policy.monitor()['predict_ms']
@@ -274,7 +275,7 @@ def test_waiting_for_a_socket_reply_has_a_deadline_and_cancels_reader(monkeypatc
         return SilentPeer()
 
     monkeypatch.setattr(client, 'connect', connect)
-    policy = RemotePolicy(manifest(inference_timeout_s=.1))
+    policy = make_policy(manifest(inference_timeout_s=.1))
     try:
         with pytest.raises(TimeoutError):
             step(policy, 0)
@@ -286,12 +287,12 @@ def test_waiting_for_a_socket_reply_has_a_deadline_and_cancels_reader(monkeypatc
 
 
 def test_reset_discards_previous_quality_and_task_even_when_no_old_actions():
-    policy = RemotePolicy(manifest(), session=Session())
+    policy = make_policy(manifest(), session=Session())
     step(policy, 0)
-    policy.observe(frames(123), runtime(3))
+    observe_policy(policy, frames(123), runtime(3))
     assert len(policy.history.frames) == 1
     assert isinstance(policy.history.frames[0][-1], bytes)
-    policy.config['params']['task'] = 'new task'
+    policy.policy_config['params']['task'] = 'new task'
     step(policy, 3, np.zeros((30, 14), np.float32))
     assert policy.session.calls[-2] == 'reset'
     assert policy.session.calls[-1]['history'] == []
@@ -308,3 +309,25 @@ def test_jpeg_budget_is_checked_before_repeated_history_is_materialized(monkeypa
     assert len(history.frames) == 1
     with pytest.raises(ValueError, match='exceeds'):
         history.snapshot(2**40)
+
+
+def make_policy(config, *, session=None):
+    factory = None if session is None else lambda params: session
+    return initialize_policy(RemotePolicy(session_factory=factory), config, source_id='a2_maas')
+
+
+def observe_policy(policy, images, metadata):
+    policy.observe({}, policy_images(images), call=policy_call(policy, metadata))
+
+
+def test_partial_session_constructor_closes_loop_when_thread_start_fails(monkeypatch):
+    import asyncio
+    from rc_a2_maas import session as module
+    loop = asyncio.new_event_loop()
+    monkeypatch.setattr(module.asyncio, 'new_event_loop', lambda: loop)
+    def fail_start(self):
+        raise RuntimeError('injected thread start failure')
+    monkeypatch.setattr(module.threading.Thread, 'start', fail_start)
+    with pytest.raises(RuntimeError, match='injected thread start failure'):
+        module.Session(manifest()['params'])
+    assert loop.is_closed()

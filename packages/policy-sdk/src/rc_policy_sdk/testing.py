@@ -1,92 +1,58 @@
-"""Offline contract runner for a policy's own cases. Install the SDK test extra."""
+"""Direct class contracts using ordinary NumPy data and injected backends."""
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 import sys
-from types import ModuleType
 from typing import Callable, ContextManager
-
 import numpy as np
-
 from .bundle import load_bundle
-from .runtime import invoke
-from .images import ImagePool, map_images
-from .worker import _load_policy
+from .image_data import PolicyImages
+from .loader import load_policy_class
+from .offline import OfflinePolicySession
 
 
-class FakePolicyRuntime:
-    """Counters and event sink for a single deterministic observation."""
-    observation_id = 'contract-observation'
-    consumed_actions = 0
-    control_epoch = 1
-    config_version = 1
-    defer_action_transition = False
+class TestImages(PolicyImages):
+    __test__ = False
 
     def __init__(self):
-        self.events = []
-        self.outcomes = []
-        self.tables = []
-
-    def pause(self, reason):
-        self.outcomes.append(('pause', reason))
-
-    def finish(self, reason, *, outcome='completed'):
-        self.outcomes.append((outcome, reason))
-
-    def log_table(self, table):
-        self.tables.append(table)
-
-    def emit_event(self, event):
-        self.events.append(event)
-        return f'contract-{len(self.events)}'
-
-
-class TestImages(dict):
-    """Read-only image views with the descriptor metadata available to a callback."""
-    def __init__(self):
-        frames = {}
-        self.descriptors = {}
-        for camera in ('head', 'left_wrist', 'right_wrist'):
-            frame = np.zeros((8, 12, 3), dtype=np.uint8)
-            frame.flags.writeable = False
-            frames[camera] = frame
-            self.descriptors[camera] = {'timestamp': 1., 'shape': list(frame.shape), 'dtype': 'uint8'}
-        super().__init__(frames)
+        cameras = ('head', 'left_wrist', 'right_wrist')
+        images = PolicyImages.from_arrays({camera: np.zeros((8, 12, 3), dtype=np.uint8)
+                                           for camera in cameras},
+                                          timestamps={camera: 1. for camera in cameras})
+        super().__init__(images._frames, images.metadata)
 
 
 @dataclass
 class PolicyContractCase:
-    module: ModuleType
+    factory: Callable
     config: dict
     expected_result: Callable
     state: dict = field(default_factory=lambda: {'qpos': list(range(14)), 'eef': [0.] * 14, 'timestamp': 1.})
     action_chunk: object = field(default_factory=list)
-    images: dict = field(default_factory=TestImages)
-    runtime: FakePolicyRuntime = field(default_factory=FakePolicyRuntime)
+    images: PolicyImages = field(default_factory=TestImages)
     backend: ContextManager = field(default_factory=nullcontext)
     after_release: Callable | None = None
     inject_timeout: Callable | None = None
+    policy_root: Path | None = None
 
 
 def load_entry(directory, *, sources=()):
-    """Use the worker's import semantics with only source paths owned by this bundle."""
     directory = Path(directory).resolve()
     for relative in reversed(sources):
         path = (directory / relative).resolve()
         if not path.is_dir() or not path.is_relative_to(directory):
             raise ValueError(f'invalid bundle import path: {relative}')
         sys.path.insert(0, str(path))
-    return _load_policy(directory, '_rc_contract_entry')
+    return load_policy_class(directory)
 
 
 def example_config(directory):
     from ruamel.yaml import YAML
-    yaml = YAML(typ='safe')
-    return yaml.load((directory / 'policy.yaml.example').read_text(encoding='utf-8'))
+    return YAML(typ='safe').load((Path(directory) / 'policy.yaml.example').read_text(encoding='utf-8'))
 
 
-def run_contract(directory, tmp_path):
+def load_case(directory, tmp_path):
     directory = Path(directory).resolve()
     bundle = load_bundle(directory)
     path, function = bundle.contract_entry.split(':')
@@ -97,37 +63,30 @@ def run_contract(directory, tmp_path):
     case = getattr(module, function)(Path(tmp_path))
     if not isinstance(case, PolicyContractCase):
         raise TypeError('build_case must return PolicyContractCase')
-    pool = ImagePool(cameras=tuple(case.images) or ('head',), slots=1)
+    return bundle, case
 
-    def call(context):
-        with pool.acquire() as lease:
-            with map_images(lease.descriptors) as images:
-                return invoke(case.module.policy, (context, case.state, case.action_chunk, images, case.config),
-                              case.runtime)
 
-    try:
-        for camera, frame in case.images.items():
-            pool.publish(camera, frame, 1.)
-        with case.backend:
-            context = None
-            try:
-                context = invoke(case.module.initialize, (case.config,), case.runtime)
-                case.expected_result(call(context))
-                case.module.reset_context(context)
-                if case.inject_timeout:
-                    case.inject_timeout()
-                    try:
-                        call(context)
-                    except TimeoutError:
-                        pass
-                    else:
-                        raise AssertionError('injected backend timeout did not reach the caller')
-            finally:
-                case.module.release(context)
-            if case.after_release is not None:
-                case.after_release()
-    finally:
-        pool.close()
+def run_contract(directory, tmp_path):
+    bundle, case = load_case(directory, tmp_path)
+    with case.backend:
+        with OfflinePolicySession(case.factory, config=case.config, source_id=bundle.source_id,
+                                  policy_root=case.policy_root or directory) as session:
+            def call():
+                return session.step(case.state, case.action_chunk, case.images,
+                    observation_id='contract-observation', consumed_actions=0, control_epoch=1)
+            case.expected_result(call())
+            session.reset()
+            session.resume()
+            if case.inject_timeout:
+                case.inject_timeout()
+                try:
+                    call()
+                except TimeoutError:
+                    pass
+                else:
+                    raise AssertionError('injected backend timeout did not reach the caller')
+        if case.after_release is not None:
+            case.after_release()
 
 
 class FixedActionBackend:
@@ -166,7 +125,7 @@ class FixedActionBackend:
 def expect_joints(rows, grippers=(6., 13.)):
     """Check the command shape and per-arm joint and gripper results."""
     def check(result):
-        actions = np.asarray(getattr(result, 'actions', result))
+        actions = result.chunk.actions
         assert actions.shape == (rows, 14), actions.shape
         assert np.isfinite(actions).all()
         cols = [i for i in range(14) if i not in (6, 13)]
@@ -179,7 +138,8 @@ def main():
     from importlib.metadata import version
     from packaging.specifiers import SpecifierSet
 
-    parser = argparse.ArgumentParser(description='Run the offline callback contract in the installed SDK environment.')
+    parser = argparse.ArgumentParser(description='Run the direct class contract in the installed SDK environment.')
+    parser.add_argument('--mode', choices=('direct', 'ipc'), default='direct')
     parser.add_argument('directory', type=Path)
     parser.add_argument('scratch', type=Path)
     parser.add_argument('--forbid-import-root', action='append', type=Path, default=[])
@@ -191,10 +151,14 @@ def main():
     def check_paths(paths):
         for path in paths:
             if path and any(Path(path).resolve().is_relative_to(root.resolve()) for root in args.forbid_import_root):
-                raise ValueError(f'callback import outside isolated bundle: {path}')
+                raise ValueError(f'policy import outside isolated bundle: {path}')
 
     check_paths(sys.path)
-    run_contract(args.directory, args.scratch)
+    if args.mode == 'ipc':
+        from .testing_ipc import run_contract as check
+    else:
+        check = run_contract
+    check(args.directory, args.scratch)
     check_paths(getattr(module, '__file__', None) for module in list(sys.modules.values()))
 
 

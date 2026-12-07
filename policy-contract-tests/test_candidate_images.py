@@ -57,20 +57,15 @@ import json, sys
 from pathlib import Path
 from importlib.metadata import version
 import numpy as np
-from rc_policy_sdk.testing import FakePolicyRuntime, TestImages, load_entry
-from rc_policy_sdk.runtime import invoke
+from rc_policy_sdk.testing import TestImages, load_entry
+from rc_policy_sdk.offline import OfflinePolicySession
 target = Path(sys.argv[1])
 assert version('rc-policy-sdk') == sys.argv[2]
-mod = load_entry(target)
-assert Path(mod.__file__).resolve() == target / 'main.py'
-config, runtime, state = json.load(sys.stdin), FakePolicyRuntime(), {'qpos': list(range(14))}
-context = None
-try:
-    context = invoke(mod.initialize, (config,), runtime)
-    result = invoke(mod.policy, (context, state, [], TestImages(), config), runtime)
-    assert len(result) > 0
-    np.testing.assert_array_equal(result[0], state['qpos'])
-    mod.reset_context(context)
-finally:
-    mod.release(context)
+policy_class = load_entry(target)
+config, state = json.load(sys.stdin), {'qpos': list(range(14))}
+with OfflinePolicySession(policy_class, config=config, source_id=target.name, policy_root=target) as session:
+    result = session.step(state, [], TestImages(), observation_id='image-probe', consumed_actions=0, control_epoch=1)
+    assert len(result.chunk.actions) > 0
+    np.testing.assert_array_equal(result.chunk.actions[0], state['qpos'])
+    session.reset()
 """, target, versions['rc-policy-sdk'], payload=config)

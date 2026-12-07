@@ -84,11 +84,12 @@ def test_entry_imports_with_only_its_own_source_tree_and_public_sdk(tmp_path, id
 import importlib, importlib.util, pathlib, sys
 folder=pathlib.Path(sys.argv[1])
 module_name=sys.argv[2]
-from rc_policy_sdk.worker import _load_policy
-entry=_load_policy(folder, 'isolated_entry')
+from rc_policy_sdk.loader import load_policy_class
+entry=load_policy_class(folder, 'isolated_entry')
 module=importlib.import_module(module_name)
 assert pathlib.Path(module.__file__).is_relative_to(folder/'src')
-assert callable(entry.initialize) and callable(entry.policy)
+assert entry.API_VERSION == 2 and any(value is entry for value in vars(module).values())
+assert not ({'rc_policy_sdk.worker', 'rc_policy_sdk.images', 'posix_ipc'} & sys.modules.keys())
 assert not ({'torch','transformers','lerobot','rclpy','rospy'} & sys.modules.keys())
 for name,loaded in tuple(sys.modules.items()):
     if name.startswith('rc_') and not name.startswith('rc_policy_sdk'):

@@ -1,1 +1,4 @@
-"""Independent LLM policy adapter; no controller, ROS or model-framework imports."""
+"""Installable LLM policy class."""
+from .runtime import DirectionPolicy
+
+__all__ = ["DirectionPolicy"]

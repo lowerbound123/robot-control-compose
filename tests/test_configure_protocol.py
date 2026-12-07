@@ -12,44 +12,48 @@ from rc_policy_sdk.wire import receive_message, send_message
 
 POLICY = '''
 import threading
-saved = None
-def initialize(config):
-    return {"config": config, "params": config["params"], "resets": 0}
-def policy(context, state, action_chunk, images, config):
-    assert context["config"] is config
-    assert context["params"] is config["params"]
-    return [[config["params"]["amount"]] * 14]
-def reset_context(context):
-    context["resets"] += 1
-    if context["config"]["params"]["amount"] == 99: raise ValueError("reset failed")
-def release(context): pass
-def monitor(context):
-    assert context["params"] is context["config"]["params"]
-    return {"amount": context["params"]["amount"], "resets": context["resets"]}
-def configure(context, config, key, value, callback):
-    global saved
-    if key == "expired":
-        saved("reset")
-    elif key == "thread":
-        errors = []
-        def run():
-            try: callback("reset")
-            except RuntimeError: errors.append(1)
-        thread = threading.Thread(target=run)
-        thread.start(); thread.join()
-        assert errors == [1]
-    elif key == "metadata":
-        config["id"] = "changed"
-    elif key == "mode":
-        config["execution"]["control_mode"] = value
-    else:
-        config["params"]["amount"] = int(value)
-        if key == "reset": callback("reset"); callback("reset")
-        if key == "reinitialize": callback("reinitialize")
-        if key == "conflict": callback("reset"); callback("reinitialize")
-        if key == "reject": raise ValueError("bad value")
-    saved = callback
+from rc_policy_sdk import BasePolicy, PolicyCapabilities
+class Policy(BasePolicy):
+    capabilities = PolicyCapabilities(monitor=True, configure=True)
+    def initialize(self, config, *, services):
+        super().initialize(config, services=services)
+        self.params = config['params']
+        self.resets = 0
+        self.saved = None
+    def step(self, state, action_chunk, images, *, call):
+        assert self.params is self.policy_config['params']
+        return self.make_result([[self.params['amount']] * 14])
+    def reset(self):
+        self.resets += 1
+        if self.params['amount'] == 99: raise ValueError('reset failed')
+    def monitor(self):
+        assert self.params is self.policy_config['params']
+        return {'amount': self.params['amount'], 'resets': self.resets}
+    def configure(self, config, key, value, callback):
+        if key == 'expired':
+            self.saved('reset')
+        elif key == 'thread':
+            errors = []
+            def run():
+                try: callback('reset')
+                except RuntimeError: errors.append(1)
+            thread = threading.Thread(target=run)
+            thread.start(); thread.join()
+            assert errors == [1]
+        elif key == 'metadata':
+            config['id'] = 'changed'
+        elif key == 'mode':
+            config["execution"]["control_mode"] = value
+        else:
+            config["params"]["amount"] = int(value)
+            if key == 'reset': callback("reset"); callback("reset")
+            if key == 'reinitialize': callback("reinitialize")
+            if key == 'conflict': callback("reset"); callback("reinitialize")
+            if key == 'reject': raise ValueError('bad value')
+        self.saved = callback
 '''
+
+NO_CONFIGURE = POLICY.split('    def configure(')[0].replace('configure=True', 'configure=False')
 
 
 @contextmanager
@@ -79,13 +83,14 @@ def worker(tmp_path, source=POLICY, *, connector_switch=False, resume_context=Fa
 
 @pytest.mark.parametrize('negotiated', [False, True])
 def test_resume_context_requires_negotiation_and_keeps_reset_separate(tmp_path, negotiated):
-    source = POLICY + '''
-def resume_context(context):
-    context['resumes'] = context.get('resumes', 0) + 1
-_monitor = monitor
-def monitor(context):
-    return {**_monitor(context), 'resumes': context.get('resumes', 0)}
-'''
+    source = POLICY + """
+class Policy(Policy):
+    capabilities = PolicyCapabilities(monitor=True, configure=True, resume=True)
+    def resume(self):
+        self.resumes = getattr(self, 'resumes', 0) + 1
+    def monitor(self):
+        return {**super().monitor(), 'resumes': getattr(self, 'resumes', 0)}
+"""
     with worker(tmp_path, source, resume_context=negotiated) as (send, recv, ready, config):
         assert ready['resume_context_v1'] is negotiated
         send('reset_context', resume=True)
@@ -159,8 +164,8 @@ def test_configure_reinitialize_without_manifest_command(tmp_path):
         assert recv()['type'] == 'ack'
 
 
-def test_legacy_policy_advertises_configure_unsupported(tmp_path):
-    with worker(tmp_path, POLICY.split('def configure(')[0]) as (send, recv, ready, config):
+def test_undeclared_configure_is_unsupported(tmp_path):
+    with worker(tmp_path, NO_CONFIGURE) as (send, recv, ready, config):
         assert ready.get('configure') is False
         send('configure_prepare', key='amount', value='2')
         assert recv().get('error_type') == 'candidate_rejected'
@@ -289,13 +294,13 @@ def test_guard_failure_marks_retained_process_unrunnable_without_publishing(tmp_
 def test_prepare_waits_for_active_monitor_and_does_not_run_reset_early(tmp_path):
     import time
     from test_host_transport import wait_for
-    source = POLICY.replace('def monitor(context):', '''def monitor(context):
-    import time
-    from pathlib import Path
-    root = Path(ROOT)
-    (root / 'started').touch()
-    while not (root / 'go').exists(): time.sleep(.005)
-'''.replace('ROOT', repr(str(tmp_path))) + '    assert True\n')
+    source = POLICY.replace('    def monitor(self):', """    def monitor(self):
+        import time
+        from pathlib import Path
+        root = Path(ROOT)
+        (root / 'started').touch()
+        while not (root / 'go').exists(): time.sleep(.005)
+""".replace('ROOT', repr(str(tmp_path))))
     with process(tmp_path, source) as proc:
         assert proc.submit_monitor(1)
         wait_for(lambda: (tmp_path / 'started').exists())
@@ -323,13 +328,13 @@ def test_prepare_waits_for_active_monitor_and_does_not_run_reset_early(tmp_path)
 
 def test_cancelled_running_prepare_stays_fenced_even_after_late_ack(tmp_path):
     from test_host_transport import wait_for
-    source = POLICY.replace('    global saved\n', '''    global saved
-    import time
-    from pathlib import Path
-    root = Path(ROOT)
-    (root / 'started').touch()
-    while not (root / 'go').exists(): time.sleep(.005)
-'''.replace('ROOT', repr(str(tmp_path))))
+    source = POLICY.replace('    def configure(self, config, key, value, callback):', """    def configure(self, config, key, value, callback):
+        import time
+        from pathlib import Path
+        root = Path(ROOT)
+        (root / 'started').touch()
+        while not (root / 'go').exists(): time.sleep(.005)
+""".replace('ROOT', repr(str(tmp_path))))
     with process(tmp_path, source) as proc:
         cancel = threading.Event()
         errors = []
@@ -414,7 +419,7 @@ def test_candidate_must_roundtrip_without_changing_python_value_types(tmp_path):
         assert recv().get('error_type') == 'candidate_rejected'
 
 
-@pytest.mark.parametrize("source", [POLICY, POLICY.split("def configure(")[0]])
+@pytest.mark.parametrize("source", [POLICY, NO_CONFIGURE])
 def test_connector_capability_enables_context_handoff_without_manifest_effect(tmp_path, source):
     with worker(tmp_path, source, connector_switch=True) as (send, recv, ready, config):
         assert ready["connector_switch_v1"] is True
@@ -458,3 +463,58 @@ def test_process_connector_and_configure_capabilities_share_context_failure_gate
         assert proc.submit_monitor(1) is False
         with pytest.raises(RuntimeError, match="not ready"):
             proc.reset_context()
+
+
+def test_reset_failure_permanently_fences_callbacks_until_cold_retry(tmp_path):
+    source = POLICY.replace("if self.params['amount'] == 99:", 'if True:')
+    with worker(tmp_path, source, connector_switch=True) as (send, recv, ready, config):
+        send('reset_context')
+        assert 'reset failed' in recv()['error']
+        send('command_resume')
+        send('monitor', monitor_id=1, monitor_epoch=1)
+        assert recv()['type'] == 'monitor_error'
+        send('reinit_validate', config=config, new_config_version=2)
+        assert 'cold retry' in recv()['error']
+
+
+def test_commit_export_failure_requires_cold_retry(tmp_path):
+    source = POLICY + '''
+class Policy(Policy):
+    capabilities = PolicyCapabilities(configure=True, monitor=True, export_config=True)
+    def export_config(self, config):
+        if config['params']['amount'] == 7: raise ValueError('export failed')
+        return {'policy': config, 'settings': {}, 'files': []}
+'''
+    with worker(tmp_path, source) as (send, recv, ready, config):
+        send('configure_prepare', key='amount', value='7')
+        candidate = recv()['config']
+        send('configure_apply', config=candidate, action=None, new_config_version=2)
+        assert recv()['type'] == 'ack'
+        send('configure_commit', new_config_version=2)
+        assert 'export failed' in recv()['error']
+        send('command_resume')
+        send('monitor', monitor_id=1, monitor_epoch=1)
+        assert recv()['type'] == 'monitor_error'
+        send('reinit_validate', config=config, new_config_version=3)
+        assert 'cold retry' in recv()['error']
+
+
+def test_prepare_mutating_live_configuration_cannot_abort_or_reopen_callbacks(tmp_path):
+    source = POLICY + '''
+class Policy(Policy):
+    def configure(self, candidate, key, value, callback):
+        self.policy_config['params']['amount'] = 99
+        candidate['params']['amount'] = 2
+'''
+    with worker(tmp_path, source) as (send, recv, ready, config):
+        send('configure_prepare', key='amount', value='2')
+        failure = recv()
+        assert failure['type'] == 'error' and 'active configuration' in failure['error']
+        assert failure.get('error_type') != 'candidate_rejected'
+        send('configure_abort')
+        assert recv()['type'] == 'error'
+        send('command_resume')
+        send('monitor', monitor_id=1, monitor_epoch=1)
+        assert recv()['type'] == 'monitor_error'
+        send('reinit_validate', config=config, new_config_version=2)
+        assert 'cold retry' in recv()['error']

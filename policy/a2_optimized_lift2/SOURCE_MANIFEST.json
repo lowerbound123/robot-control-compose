@@ -5,7 +5,7 @@
     "src/rc_a2_optimized_lift2/__init__.py": {
       "source": "policy/qwen35_history/src/rc_qwen35_history/__init__.py",
       "source_sha256": "81bd6418cfff6c0183f840616acd0fcf87cfc6602b3169f28b14aa1cdad4bee7",
-      "sha256": "81bd6418cfff6c0183f840616acd0fcf87cfc6602b3169f28b14aa1cdad4bee7"
+      "sha256": "7d402835f719ba6448ee1796ace41a614303b02ed2e5851ba1a56f23584a3b04"
     },
     "src/rc_a2_optimized_lift2/a2/__init__.py": {
       "source": "policy/qwen35_history/src/rc_qwen35_history/a2/__init__.py",
@@ -30,12 +30,12 @@
     "src/rc_a2_optimized_lift2/a2/entry.py": {
       "source": "policy/qwen35_history/src/rc_qwen35_history/a2/entry.py",
       "source_sha256": "7494412dede585c16017a8a5fc03ebeefcd981b1eb5425317c7f05b310e479f8",
-      "sha256": "7494412dede585c16017a8a5fc03ebeefcd981b1eb5425317c7f05b310e479f8"
+      "sha256": "650d8e633c657a8ff9578386b233e9f04d800de287176dad326f58c7064ab6bc"
     },
     "src/rc_a2_optimized_lift2/a2/runtime.py": {
       "source": "policy/qwen35_history/src/rc_qwen35_history/a2/runtime.py",
       "source_sha256": "1e86e30049c6f3aaca870b07feee56cffccf7c8ec8f14974cb139ab733e709a0",
-      "sha256": "c1d81737cd027b45c8fffc3ede8812aa66c88eded6217a9b543bc2be6b69ee36"
+      "sha256": "102be8a75b76d6389eae8cc65868ae4cd54af53cd8e14445844de2779356bfc9"
     },
     "src/rc_a2_optimized_lift2/backend.py": {
       "source": "policy/qwen35_history/src/rc_qwen35_history/backend.py",
@@ -65,12 +65,12 @@
     "src/rc_a2_optimized_lift2/runtime.py": {
       "source": "policy/qwen35_history/src/rc_qwen35_history/runtime.py",
       "source_sha256": "4377472b721f88a706faff2af2e4da1d4a70db41bdda28c8df48352829cdcd78",
-      "sha256": "4377472b721f88a706faff2af2e4da1d4a70db41bdda28c8df48352829cdcd78"
+      "sha256": "28fcfd983f79fd33ea8ce5faa4cf152d16c7ab95ac95541cae866853450e507b"
     },
     "src/rc_a2_optimized_lift2/settings.py": {
       "source": "policy/qwen35_history/src/rc_qwen35_history/settings.py",
       "source_sha256": "2ecf3a49c79e1404167cc61c8bb9609ac28f2b0a7e63cdc89c8b8394a6bfee4c",
-      "sha256": "2ecf3a49c79e1404167cc61c8bb9609ac28f2b0a7e63cdc89c8b8394a6bfee4c"
+      "sha256": "15730e0b2293f1d659d1f250f58bec03651e4dac4fff6a207fbc5fdc969c35e3"
     },
     "dependencies/requirements.lock": {
       "source": "policy/qwen35_history/dependencies/requirements.lock",
@@ -86,6 +86,10 @@
       "source": "policy/qwen35_history/kernels/kernels.lock",
       "source_sha256": "262adae506e0335447a0e753cbc1ad15e5a062959dd3efdc11d979e96be96ac1",
       "sha256": "262adae506e0335447a0e753cbc1ad15e5a062959dd3efdc11d979e96be96ac1"
+    },
+    "src/rc_a2_optimized_lift2/policy.py": {
+      "origin": "robot-control-compose",
+      "sha256": "12d77be229bee9f9f39fe00adaae3e1b6f8eaa6d23d3a609a336a933d511325e"
     }
   },
   "vendor_inventory": "vendor/SOURCE_MANIFEST.json"

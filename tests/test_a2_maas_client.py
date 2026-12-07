@@ -2,7 +2,7 @@
 import copy
 from pathlib import Path
 from types import SimpleNamespace
-from rc_a2_maas.configuration import configure
+from policy_v2_helpers import initialize_policy
 from rc_a2_maas.runtime import RemotePolicy
 from rc_policy_sdk.configuration import apply_candidate
 from config_helpers import read_config
@@ -20,7 +20,7 @@ def test_prepare_config_is_pure_and_save_uses_the_source_manifest(tmp_path, monk
     config = read_config(SOURCE / 'policy.yaml.example')
     validate_policy(config, 'a2_maas')
     session = SimpleNamespace(slot_count=32, slot_stride=15, calls=[])
-    policy = RemotePolicy(config, session=session)
+    policy = initialize_policy(RemotePolicy(session_factory=lambda params: session), config, source_id='a2_maas')
 
     for key, text, effect in [('params.robot_type', 'arx_lift2', 'reinitialize'),
                               ('params.service_url', 'ws://another:8765/v1/a2', 'reinitialize'),
@@ -29,7 +29,7 @@ def test_prepare_config_is_pure_and_save_uses_the_source_manifest(tmp_path, monk
                               ('params.pipelined', 'true', None),
                               ('params.gripper_upper_value', '"+0.5"', None)]:
         proposal, effects = copy.deepcopy(config), []
-        configure(policy, proposal, key, text, effects.append)
+        policy.configure(proposal, key, text, effects.append)
         assert proposal != config
         assert effects == ([effect] if effect else [])
         assert not session.calls
@@ -46,5 +46,5 @@ def test_prepare_config_is_pure_and_save_uses_the_source_manifest(tmp_path, monk
     spec.loader.exec_module(setup)
     changes, documents = setup.configuration_updates(tmp_path)
     assert not changes and documents['policy/a2_maas/policy.yaml'] == config
-    configure(policy, config, 'params.gripper_upper_value', 'auto', lambda _: None)
+    policy.configure(config, 'params.gripper_upper_value', 'auto', lambda _: None)
     assert 'gripper_upper_value' not in config['params']

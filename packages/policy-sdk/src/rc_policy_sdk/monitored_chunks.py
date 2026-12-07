@@ -103,7 +103,8 @@ class MonitoredAsyncChunkPolicy(AsyncChunkPolicy):
 
     def step(self, state, action_chunk, images, *, runtime):
         self._record(consumed_actions=int(runtime.consumed_actions), control_epoch=int(runtime.control_epoch),
-                     cached_actions=len(action_chunk))
+                     cached_actions=len(action_chunk.actions if hasattr(action_chunk, 'actions') else
+                                        action_chunk.get('actions', []) if isinstance(action_chunk, dict) else action_chunk))
         try:
             return super().step(state, action_chunk, images, runtime=runtime)
         except Exception as exc:

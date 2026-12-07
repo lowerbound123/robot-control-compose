@@ -1,5 +1,6 @@
 """The normal LIFT2 history policy keeps its own gripper output and lifecycle."""
 import copy
+import importlib
 import importlib.util
 import json
 from pathlib import Path
@@ -24,6 +25,8 @@ def entry():
     spec = importlib.util.spec_from_file_location('history_lift2_entry', path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    module.Engine = importlib.import_module('rc_qwen35_history_lift2.runtime').HistoryPolicy
+    module.configuration = importlib.import_module('rc_qwen35_history_lift2.configuration')
     return module
 
 
@@ -35,7 +38,7 @@ def test_gripper_upper_threshold_only_changes_output_copy_and_preserves_original
     actions[:, 13] = [4.9, 2.501, 2.5, 2.499, 0., -3.]
     before = actions.copy()
     actions.flags.writeable = False
-    output = module.HistoryPolicy._process(actions)
+    output = module.Engine._process(actions)
     np.testing.assert_array_equal(output[:, ARM_COLUMNS], before[:, ARM_COLUMNS])
     np.testing.assert_allclose(output[:, 6], [0., 0., 0., 4.9, 4.9, 4.9])
     np.testing.assert_allclose(output[:, 13], [4.9, 4.9, 4.9, 0., 0., 0.])
@@ -43,7 +46,7 @@ def test_gripper_upper_threshold_only_changes_output_copy_and_preserves_original
     assert not np.shares_memory(output, actions)
     original = Original._process(actions)
     np.testing.assert_allclose(original[:, 6], [-3., .04, .04, .04, .04, .04])
-    assert module.HistoryPolicy is not Original
+    assert module.Engine is not Original
 
 
 @pytest.mark.parametrize('pipelined', [False, True])
@@ -51,7 +54,7 @@ def test_history_passthrough_preserves_received_targets_and_raw_model_output(pip
     module = entry()
     backend = Backend()
     backend.output[:, [6, 13]] = [2.5, 3.]
-    context = module.HistoryPolicy(runtime_config(25, pipelined), backend=backend)
+    context = module.Engine(runtime_config(25, pipelined), backend=backend)
     from types import SimpleNamespace
     remaining, previous = [], 0
     try:
@@ -99,10 +102,10 @@ def test_configure_targets_the_new_policy_without_modifying_original_config():
     active = read_config(SOURCE / 'policy.yaml.example')
     candidate = copy.deepcopy(active)
     effects = []
-    module.configure(None, candidate, 'params.task', '"Lift2 task"', effects.append)
+    module.Policy().configure(candidate, 'params.task', '"Lift2 task"', effects.append)
     assert candidate['params']['task'] == 'Lift2 task' and effects == ['reset']
     assert active['params']['task'] is None
-    assert module.POLICY_ROOT == SOURCE
+    assert module.Policy.__module__ == "rc_qwen35_history_lift2.policy"
 
 
 def test_scope_selects_the_new_source_and_shared_history_tests():
@@ -136,17 +139,17 @@ def running_lift2(tmp_path, monkeypatch, request):
     (directory / 'compose.yaml').write_text('services:\n  policy:\n    image: fixture:local\n')
     (directory / 'main.py').write_text(Path(source.__file__).read_text() + '''
 from .test_backend import Model
-_ProductionHistoryPolicy = HistoryPolicy
+from pathlib import Path
+_ProductionHistoryPolicy = Policy
 class Lift2TestModel(Model):
     def predict(self, *args):
         actions, timings = super().predict(*args)
         actions[:, 6] = 2.5
         actions[:, 13] = 3.0
         return actions, timings
-def HistoryPolicy(config, *, policy_config, project_root):
-    root = Path(policy_config['params']['model_config_path']).parent
-    return _ProductionHistoryPolicy(config, policy_config=policy_config,
-                                    backend=Lift2TestModel(root), project_root=project_root)
+class Policy(_ProductionHistoryPolicy):
+    def __init__(self):
+        super().__init__(backend_factory=lambda model: Lift2TestModel(Path(model['model']['checkpoint']).parent))
 ''')
     shutil.copyfile(ROOT / 'tests/fixtures/history_test_backend.py', directory / 'test_backend.py')
     (directory / 'controls.json').write_text(json.dumps({'value': .1}))

@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Select the source's Python minor for offline callbacks
+      - name: Select the source's Python minor for direct class contracts
         id: interpreter
         run: |
           python3 - <<'PYTHON'
@@ -57,7 +57,7 @@ jobs:
       - name: Check the isolated copy and source-owned tests
         run: |
           python="$RUNNER_TEMP/contract/bin/python"
-          "$python" scripts/release/check_policy.py --path "policy/$SOURCE" --level callbacks
+          "$python" scripts/release/check_policy.py --path "policy/$SOURCE" --level direct
           mkdir "$RUNNER_TEMP/policy"
           cp -R "policy/$SOURCE" "$RUNNER_TEMP/policy/$SOURCE"
           cd "$RUNNER_TEMP/policy/$SOURCE"

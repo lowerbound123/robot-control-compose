@@ -167,7 +167,7 @@ RC 与 SDK 一起升级到 0.12，策略清单仍为 schema 3。旧清单中的 
 
 RC 和 SDK 同步升级到 0.14，主配置保持 schema 3。命令按 [统一命令树](commands.md) 迁移，旧文本语法不再作为执行别名；HTTP MCP 原有结构化工具名保留，并新增 `policy_config`。`resume` 不再代替 MCP 归还，使用 `mcp return`。
 
-内置策略均提供 `configure(context, config, key, value, callback)`；外部策略未实现时仍可运行，但新的配置设置入口会明确拒绝。设置项和值由策略解析，普通修改保持受管配置引用，reset/reinitialize 回调在函数返回后执行。新接口通过独立 capability 握手；更新 RC/SDK 后完整重建运行组，避免沿用已导入旧 SDK 的执行进程。仅本次 Python 源码和接口变更无需重建第三方依赖镜像。
+内置策略均提供 `configure` 能力（0.14 历史函数式签名为 `configure(context, config, key, value, callback)`，0.20.0 起统一为 `BasePolicy.configure(self, candidate, key, raw_value, callback)`）；未声明 `configure=True` 能力时仍可运行，但新的配置设置入口会明确拒绝。设置项和值由策略解析，普通修改保持受管配置引用，reset/reinitialize 回调在方法返回后执行。新接口通过独立 capability 握手；更新 RC/SDK 后完整重建运行组，避免沿用已导入旧 SDK 的执行进程。仅本次 Python 源码和接口变更无需重建第三方依赖镜像。
 
 `config rc set` 只编辑草稿，`config rc save` 落盘后重启生效；退出会丢弃未保存草稿。实例配置保存只使用已确认快照，失败候选不写入来源文件。
 
@@ -184,3 +184,7 @@ RC 与 SDK 同步使用 0.17.0，schema 保持 3。RC 镜像不包含 ROS，独�
 `connector switch` 重建 connector 并清除各 policy 实例的旧设备状态。模型保持加载，切换完成后暂停，跨机型时由用户手动选择策略。逐实例冷重试与录制分会话见 [热切换说明](connector-switching.md)。
 
 已有 schema 3 策略配置可直接加载。setup 合并配置时会移除旧的 `execution.on_connector_switch` 字段及其白名单和补全提示。
+
+## RC 与 SDK 0.20
+
+RC 与 `rc-policy-sdk` 升级至 `0.20.0`，全部 18 个可执行策略来源升至 `0.2.0` 并切换为 **Policy API v2 / bundle v2**，配置 schema 保持 3。bundle v1 与旧四函数入口会明确拒绝，需同步更新 RC、SDK 与策略镜像。详见 [0.20.0 迁移说明](releases/0.20.0.md)、[策略作者规范](policy-authoring.md) 与 [离线执行与 Notebook](policy-offline.md)。

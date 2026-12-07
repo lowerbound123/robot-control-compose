@@ -27,3 +27,9 @@ python3 scripts/release/render_verification.py --manifest "$RC_TEST_CANDIDATE" -
 ```
 
 使用 `render --require-core` 检查核心门禁；缺失、失败或跳过的核心检查会返回非零。升级演练还需要 `RC_TEST_PREVIOUS_CANDIDATE` 指向上一份候选清单。执行方法见 [发布指南](release.md) 和 [升级流程](upgrade.md)。
+
+## Policy v2 的两类合同
+
+`scripts/release/check_policy.py` 提供三级检查：`--level static` 仅校验 bundle 与 AST，不导入业务代码；`--level direct` 使用普通 NumPy 图像和显式替身，在仓库外的隔离解释器（`python -I`）验证公开类；`--level ipc` 单独加入真实 POSIX 借用、释放确认和泄漏检查，需安装 `rc-policy-sdk[host]`。核心导入隔离、初始化失败、配置事务、旧绑定失效及链结果聚合有独立定向用例。来源各自保留 `tests/contract_case.py` 与直接调用测试；测试替身不等于真实模型验收。
+
+安装契约检查包括 core 仅依赖 NumPy、`host` extra 引入 `posix-ipc`、`main.py` 与来源包导出同一个公开类，以及 Policy API v2 / bundle v2 / SDK `0.20.0` 版本边界。完整命令见 [离线执行与 Notebook](policy-offline.md#定向合同检查)，公共契约见 [策略作者规范](policy-authoring.md#链与验收边界)。

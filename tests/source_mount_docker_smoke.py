@@ -4,6 +4,7 @@ Uses only a temporary deployment and a mock robot. Set RC_TEST_RC_IMAGE,
 RC_TEST_ANCHOR_IMAGE and RC_TEST_WORKER314_IMAGE to freshly built dependency images.
 """
 from config_helpers import read_config
+from source_helpers import write_fixture_bundle
 from source_helpers import configure_connector
 import json
 import os
@@ -23,18 +24,19 @@ POLICY = '''
 import source_probe
 import rc_policy_sdk
 from pathlib import Path
-def initialize(config):
-    for module in (source_probe, rc_policy_sdk):
-        try:
-            with Path(module.__file__).open('a') as f: f.write('')
-        except OSError: pass
-        else: raise AssertionError('source mount is writable')
-    assert source_probe.__cached__.startswith('/tmp/rc-pycache/')
-    return source_probe.VALUE
-def policy(context,state,action_chunk,images,config): return [state['qpos']]
-def reset_context(context): pass
-def release(context): pass
-def info(context): return context
+from rc_policy_sdk import BasePolicy
+class Policy(BasePolicy):
+    def initialize(self, config, *, services):
+        super().initialize(config, services=services)
+        for module in (source_probe, rc_policy_sdk):
+            try:
+                with Path(module.__file__).open('a') as f: f.write('')
+            except OSError: pass
+            else: raise AssertionError('source mount is writable')
+        assert source_probe.__cached__.startswith('/tmp/rc-pycache/')
+        self.value = source_probe.VALUE
+    def step(self, state, action_chunk, images, *, call): return self.make_result([state['qpos']])
+    def info(self): return self.value
 '''
 
 
@@ -136,6 +138,7 @@ def on_host():
         (directory / 'configs/rc.mock.yaml').write_text(json.dumps(config))
         policy = directory / 'policy/probe'
         (policy / 'main.py').write_text(POLICY)
+        write_fixture_bundle(policy)
         (policy / 'policy.yaml').write_text(json.dumps(dict(schema_version=3,
             execution=dict(mode='sync',call_every_actions=1,control_mode='qpos'),params={},
             tui_commands={'info':dict(handler='info',args=[],timeout_s=3)})))

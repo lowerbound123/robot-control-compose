@@ -46,6 +46,14 @@ def frames(value=0):
     return {name: np.full((2, 3, 3), value, np.uint8) for name in ('head', 'left_wrist', 'right_wrist')}
 
 def step(policy, remaining, count, *, image=None, epoch=1):
+    from rc_policy_sdk import BasePolicy, PolicyCall, PolicyImages
+    if isinstance(policy, BasePolicy):
+        images = frames(count % 256) if image is None else image
+        images = PolicyImages.from_arrays(images, timestamps={name: float(count) for name in images})
+        call = PolicyCall(observation_id=str(count), consumed_actions=count, control_epoch=epoch,
+                          config_version=1, context_id=policy.services.identity.context_id)
+        return policy.step({'qpos': np.arange(14, dtype=np.float32)}, remaining, images,
+                           call=call).chunk.actions
     return policy.step({'qpos': np.arange(14, dtype=np.float32)}, remaining,
                        frames(count % 256) if image is None else image,
                        runtime=SimpleNamespace(consumed_actions=count, control_epoch=epoch))

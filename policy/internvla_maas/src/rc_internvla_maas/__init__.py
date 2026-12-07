@@ -1,1 +1,4 @@
-"""Remote InternVLA MaaS policy; network dependencies stay inside its container."""
+"""Installable InternVLA policy class."""
+from .runtime import InternVLAPolicy
+
+__all__ = ["InternVLAPolicy"]

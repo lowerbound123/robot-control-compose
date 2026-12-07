@@ -20,7 +20,7 @@ def context(entry):
     def create(pipelined=False):
         backend = Backend()
         backend.history_slot_count, backend.history_slot_stride = 4, 1
-        policy = module.HistoryPolicy(config(45, pipelined), backend=backend, policy_config=manifest)
+        policy = module.Engine(config(45, pipelined), backend=backend, policy_config=manifest)
         models.append((policy, backend))
         return policy, backend
     yield create

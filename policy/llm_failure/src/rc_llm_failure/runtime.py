@@ -1,4 +1,6 @@
 """Single-flight model checks; only the policy callback can report a verdict."""
+from rc_policy_sdk import BasePolicy, PolicyCapabilities, FinishRequest
+import copy
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -9,7 +11,7 @@ from uuid import uuid4
 
 from rc_policy_sdk.actions import normalize_actions
 
-from .configuration import validate_config
+from .configuration import configure_candidate, load_provider, validate_config
 from .diagnostics import Diagnostics, provider_metadata, sanitize
 from .errors import LocalPolicyError, ProviderError
 from .images import CAMERAS, CheckInput, encode_snapshot
@@ -18,34 +20,50 @@ from .prompt_variables import PromptTemplates
 from .prompts import validate_prompt_fields
 
 
-class FailurePolicy:
-    def __init__(self, config, provider_settings, *, provider=None):
-        self.params = validate_config(config)
-        self.instance_id = config['id']
-        self.control_mode = config['execution']['control_mode']
-        self._provider_settings = provider_settings
-        self._provider_label = 'DeepSeek' if provider_settings['type'] == 'deepseek' else 'GPT Decisions'
-        self._diagnostics = Diagnostics(provider_settings['api_key'])
-        self._diagnostic_context = local()
-        if provider is None:
-            from .providers import ProviderClient
-            provider = ProviderClient(self._provider_settings, diagnostics=self._provider_diagnostics)
-            self._prompts = provider.prompts
-        else:
-            validate_prompt_fields(provider_settings, 'provider')
-            self._prompts = PromptTemplates(provider_settings)
-        self.provider = provider
-        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='llm-failure')
-        self._history = deque(maxlen=self.params['history_size'])
-        self.pending = None
-        self._request = None
+class FailurePolicy(BasePolicy):
+    capabilities = PolicyCapabilities(configure=True, monitor=True)
+
+    def __init__(self, *, provider_factory=None, provider_settings=None):
+        self._provider_factory = provider_factory
+        self._settings_override = copy.deepcopy(provider_settings)
+        self.provider = self._executor = None
+        self.pending = self._request = None
+        self._history = deque()
         self._generation = 0
         self._metrics_lock = Lock()
         self._in_flight = 0
         self._reset_metrics()
         self._epoch = self._baseline = self._last_seen = self._last_submitted = None
         self._finished = self._closed = False
-        self._failure = None
+        self._finish_request = self._failure = None
+
+    def validate_config(self, candidate, *, policy_root):
+        validate_config(candidate)
+        if self._settings_override is None:
+            load_provider(candidate['params'].get('provider_config_path'), policy_root)
+        else:
+            validate_prompt_fields(self._settings_override, 'provider')
+
+    def initialize(self, config, *, services):
+        super().initialize(config, services=services)
+        self.params = validate_config(config)
+        self.instance_id = services.identity.instance_id
+        self.control_mode = config['execution']['control_mode']
+        self._provider_settings = (copy.deepcopy(self._settings_override) if self._settings_override is not None
+                                   else load_provider(config['params'].get('provider_config_path'), services.policy_root))
+        provider_settings = self._provider_settings
+        self._provider_label = 'DeepSeek' if provider_settings['type'] == 'deepseek' else 'GPT Decisions'
+        self._diagnostics = Diagnostics(provider_settings['api_key'])
+        self._diagnostic_context = local()
+        validate_prompt_fields(provider_settings, 'provider')
+        self._prompts = PromptTemplates(provider_settings)
+        factory = self._provider_factory
+        if factory is None:
+            from .providers import ProviderClient
+            factory = ProviderClient
+        self.provider = factory(self._provider_settings, diagnostics=self._provider_diagnostics)
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='llm-failure')
+        self._history = deque(maxlen=self.params['history_size'])
 
     def _reset_metrics(self):
         # Caller owns the small metrics lock once worker threads exist.
@@ -215,11 +233,11 @@ class FailurePolicy:
             return
         self._collection_event(request, 'llm_failure.collection.accepted')
         if failed:
-            runtime.finish(f'llm_failure：{self._provider_label} 判断任务已进入失败状态', outcome='terminated')
+            self._finish_request = FinishRequest(f'llm_failure：{self._provider_label} 判断任务已进入失败状态', outcome='terminated')
             self._finished = True
 
     def _sample(self, images, step, state, runtime, *, submitting):
-        values = self._prompts.sample_values(state if state is not None else {}, runtime, submitting=submitting)
+        values = self._prompts.sample_values(state if state is not None else {}, self.services, submitting=submitting)
         text = self._prompts.request_text(values) if submitting else None
         history, current = self._prompts.frame_texts(values, step, CAMERAS, include_current=submitting)
         sample = encode_snapshot(images, step, self.params, captions=history)
@@ -230,7 +248,9 @@ class FailurePolicy:
             frames[-1] = replace(sample, captions=current)
             return CheckInput(tuple(frames), text)
 
-    def policy(self, action_chunk, images, runtime, *, state=None):
+    def step(self, state, action_chunk, images, *, call):
+        runtime = call
+        self._finish_request = None
         if self._closed:
             raise RuntimeError('llm_failure is closed')
         # Validate without replacing or mutating the producer's return value.
@@ -239,22 +259,22 @@ class FailurePolicy:
         if type(count) is not int or count < 0 or type(epoch) is not int or epoch < 0:
             raise ValueError('invalid policy runtime counters')
         if self._epoch is not None and (epoch != self._epoch or count < self._last_seen):
-            self.reset_context()
+            self.reset()
         if self._epoch is None:
             self._sample(images, 0, state, runtime, submitting=False)
             self._epoch, self._baseline = epoch, count
             self._last_seen = self._last_submitted = count
-            return action_chunk
+            return self.make_result(action_chunk, control=self._finish_request)
         self._last_seen = count
         if self._failure is not None:
             raise self._failure
         self._collect(runtime)
         if self._finished:
-            return action_chunk
+            return self.make_result(action_chunk, control=self._finish_request)
         if self.pending is None and count - self._last_submitted >= self.params['check_every_steps']:
             inputs = self._sample(images, count - self._baseline, state, runtime, submitting=True)
             started = monotonic()
-            self._request = {'emit_event': getattr(runtime, 'emit_event', None),
+            self._request = {'emit_event': self.services.events.emit,
                              'generation': self._generation, 'epoch': epoch, 'step': count - self._baseline,
                              'history_size': len(self._history), 'started': started,
                              'deadline': started + self._provider_settings['timeout_s']}
@@ -264,6 +284,8 @@ class FailurePolicy:
                 'step': self._request['step'], 'history_size': self._request['history_size'],
                 'history_steps': [sample.step for sample in self._history],
                 'generation': self._generation, 'epoch': epoch,
+                'source_observation_id': call.observation_id, 'source_config_version': call.config_version,
+                'source_context_id': call.context_id,
                 'submitted_wall_s': time(), 'submitted_mono_s': started,
                 'deadline_mono_s': self._request['deadline'],
                 'started_wall_s': None, 'started_mono_s': None,
@@ -278,7 +300,7 @@ class FailurePolicy:
                     self._in_flight -= 1
                 raise
             self._last_submitted = count
-        return action_chunk
+        return self.make_result(action_chunk, control=self._finish_request)
 
     def _invalidate(self, reason):
         if self._request is not None:
@@ -289,6 +311,7 @@ class FailurePolicy:
         self._history.clear()
         self._epoch = self._baseline = self._last_seen = self._last_submitted = None
         self._finished = False
+        self._finish_request = None
         self._failure = None
 
     def _drain(self):
@@ -304,21 +327,32 @@ class FailurePolicy:
                 self.pending = None
         self._request = None
 
-    def reset_context(self):
+    def reset(self):
         if self._closed:
             raise RuntimeError('llm_failure is closed')
         self._invalidate('reset')
         self._drain()
 
     def close(self):
+        BasePolicy.close(self)
         if self._closed:
             return
         self._closed = True
         self._invalidate('close')
         try:
             self._drain()
-            self.provider.close()
         finally:
-            # As for SDK AsyncChunkPolicy, the host's absolute lifecycle deadline
-            # terminates the complete process tree if a provider refuses to exit.
-            self._executor.shutdown(wait=True, cancel_futures=True)
+            try:
+                if self.provider is not None:
+                    self.provider.close()
+            finally:
+                # The online host can prove process exit; local callers use cooperative cleanup.
+                if self._executor is not None:
+                    self._executor.shutdown(wait=True, cancel_futures=True)
+
+    def configure(self, candidate, key, raw_value, callback):
+        configure_candidate(candidate, key, raw_value, callback, policy_root=self.services.policy_root)
+
+    def switch_provider(self, config_path):
+        load_provider(config_path, self.services.policy_root)
+        return {'params.provider_config_path': config_path}

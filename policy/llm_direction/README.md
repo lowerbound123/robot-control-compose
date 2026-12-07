@@ -23,7 +23,7 @@
 
 默认 `sync`、`call_every_actions=1`、阈值 0、追加 30 行。只按照动作块剩余长度触发，**不等待实际到位反馈**。限速可能使一行目标需要多个控制周期才能发完，因此动作块长度并不承诺固定执行时长。框架在异步模式下仍按实际消费数量裁剪返回结果。
 
-模型报告 `done=true` 后，请求现有 `runtime.pause()`。独立 policy 或整链最终成功返回后，RC 丢弃该轮输出、清空缓存并暂停。再次 `resume` 会重新观察与决策；`done` 不是永久完成锁。
+模型报告 `done=true` 后，`step()` 返回的 `PolicyResult.control` 包含 `PauseRequest`。独立 policy 或整链最终成功返回后，RC 丢弃该轮输出、清空缓存并暂停。再次 `resume` 会重新观察与决策；`done` 不是永久完成锁。
 
 ## 配置 task、prompt 和供应商
 
@@ -133,11 +133,15 @@ resume
 
 部署入口为 `policy/llm_direction/compose.yaml`，依赖锁和 Dockerfile 位于同目录；运行 `./setup.sh --policies llm_direction` 准备镜像。基础 up 仅启动 RC/anchor，选择该策略时才创建容器。使用 `./scripts/compose.sh down` 收尾，验证范围见 [测试与验收](../../docs/testing.md)。
 
-## 独立构建与离线回调
+## 独立构建与直接调用
 
-本目录构建的镜像包含策略代码和已安装的 `rc-policy-sdk==0.19.0`。运行资源及外部服务见 `bundle.json` 的 `assets` 和本目录的 Compose 声明。
+- **公开类与能力**：`from rc_llm_direction import DirectionPolicy`（`main.py` 导出 `Policy`，两者为同一类）；来源包 `0.2.0`，`bundle_version: 2`，声明 `PolicyCapabilities(configure=True)`。
+- **构造与注入**：`DirectionPolicy(*, provider_factory=None, provider_settings=None)`；构造器只记录依赖注入，供应商客户端在 `initialize(config, *, services)` 中建立，结束时调用幂等的 `close()`。默认后端仍会访问配置的 LLM 供应商；完全无网络测试须通过 `provider_factory`（及可选 `provider_settings`）注入替身。
+- **`policy_root` 与所需图片**：相对 `params.provider_config_path` 从 `services.policy_root` 解析；每轮 `step()` 需要三路只读 RGB 图像键 `head`、`left_wrist`、`right_wrist`（须附有限采集时间）及 14 维 `state["eef"]`，仅支持 `execution.control_mode: epos`。
+- **控制结果**：正常生成返回 `PolicyResult(chunk, control=None)`；LLM 报告 `done=true` 或供应商拒答、超时、HTTP/格式错误时，在 `step()` 返回 `PolicyResult(anchor, control=PauseRequest(...))`（在线由 RC 丢弃该轮输出、清空缓存并暂停，离线由调用方或 `OfflinePolicySession` 检查）。
+- **测试边界**：在已安装 `rc-policy-sdk[test]==0.20.0` 与本策略依赖的环境中，从本目录执行 `python -m pytest -q tests/test_direct_contract.py tests/test_callbacks.py`，或用 `python3 scripts/release/check_policy.py --path policy/llm_direction --level direct --python <env_python>` 做仓库外隔离检查。定向用例使用普通 NumPy 图像与替身后端；真实供应商额度/准确率、硬件及 IPC 租约须另行验收。公共生命周期与离线 `OfflinePolicySession` 用法见 [策略作者规范](../../docs/policy-authoring.md) 与 [离线执行与 Notebook](../../docs/policy-offline.md)。
 
-在本目录运行以下命令，`RC_SDK_WHEELS` 指向发行包的 SDK wheel 目录。
+本目录构建的在线镜像包含策略包与 `rc-policy-sdk[host]==0.20.0`。运行资源及外部服务见 `bundle.json` 的 `assets` 和本目录的 Compose 声明。在本目录运行以下命令（`RC_SDK_WHEELS` 指向发行包的 SDK wheel 目录）：
 
 ```sh
 export RC_HOST_POLICY_DIR="$PWD"
@@ -145,6 +149,4 @@ export RC_SDK_WHEELS=/path/to/release/wheels
 docker compose build policy
 ```
 
-RC 按实例启动与关闭策略。开发时在 setup 加入 `--policy-dev llm_direction` 可启用整目录覆盖。也可将覆盖文件中的 bind 改为所需的模块或子目录。单文件 bind 经宿主侧原子替换后，需重建该实例才能读取新 inode。
-
-在已安装该版本 SDK 的 test extra 与本策略测试依赖的环境中，从独立目录执行 `python -m pytest -q tests`。这些用例使用离线测试输入。
+RC 按运行实例启动与关闭策略。开发时在 setup 加入 `--policy-dev llm_direction` 可启用整目录源码覆盖；也可将覆盖文件中的 bind 改为所需的模块或子目录。单文件 bind 经宿主侧原子替换后，需重建该运行实例才能读取新 inode。

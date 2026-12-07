@@ -5,8 +5,6 @@ import math
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from .command_runtime import _error_text
-
 MAX_MONITOR_ITEMS = 128
 MAX_MONITOR_BYTES = 64 * 1024
 MONITOR_IDENTITY = ("monitor_id", "monitor_epoch", "config_version")
@@ -32,22 +30,22 @@ def normalize_snapshot(value):
     return result
 
 
-def monitor_callback(module):
-    callback = getattr(module, "monitor", None)
-    if not callable(callback):
+def monitor_callback(policy):
+    if not policy.capabilities.monitor:
         return None
+    callback = policy.monitor
     if inspect.iscoroutinefunction(callback) or inspect.isgeneratorfunction(callback) or inspect.isasyncgenfunction(callback):
-        return None
+        raise ValueError('monitor must be a synchronous method')
     try:
-        inspect.signature(callback).bind(None)
-    except (TypeError, ValueError):
-        return None
+        inspect.signature(callback).bind()
+    except (TypeError, ValueError) as exc:
+        raise ValueError('monitor must accept no arguments') from exc
     return callback
 
 
 class MonitorExecutor:
-    def __init__(self, channel, context, callback):
-        self.channel, self.context, self.callback = channel, context, callback
+    def __init__(self, channel, callback):
+        self.channel, self.callback = channel, callback
         self.condition = threading.Condition(threading.RLock())
         self.accepting = True
         self.busy = False
@@ -62,7 +60,7 @@ class MonitorExecutor:
             elif identity["config_version"] != version:
                 error = "monitor config version differs from worker"
             elif self.callback is None:
-                error = "policy does not support monitor(context)"
+                error = "policy does not support monitor()"
             elif not self.accepting or self.busy:
                 error = "monitor busy: callback or lifecycle operation"
             if error:
@@ -72,9 +70,10 @@ class MonitorExecutor:
             self.pool.submit(self._invoke, identity)
 
     def _invoke(self, identity):
+        from .command_runtime import _error_text
         try:
             response = {"type": "monitor_result", **identity,
-                        "result": normalize_snapshot(self.callback(self.context))}
+                        "result": normalize_snapshot(self.callback())}
         except BaseException as exc:
             response = {"type": "monitor_error", **identity, "error": _error_text(exc)}
         with self.condition:
@@ -105,3 +104,4 @@ class MonitorExecutor:
     def close(self):
         self.barrier()
         self.pool.shutdown(wait=True)
+        self.callback = None

@@ -1,5 +1,33 @@
 # Qwen3.5 视觉历史策略
 
+## Policy v2 与离线调用
+
+- **公开类与能力**：`from rc_qwen35_history import Qwen35HistoryPolicy`（`main.py` 导出 `Policy`，两者为同一类）；来源包 `0.2.0`，`bundle_version: 2`，声明 `PolicyCapabilities(configure=True, monitor=True, observe=True, resume=True, export_config=True)`。
+- **构造与注入**：`Qwen35HistoryPolicy(*, backend=None, backend_factory=None)`；构造器只记录依赖，模型加载、预热与执行线程在 `initialize(config, *, services)` 中建立。活动 manifest 使用 `policy_config`，独立模型设置使用 `model_config`。
+- **`policy_root` 与所需图片**：相对 `model_config_path` 从 `services.policy_root` 解析；每轮 `step` 需要三路只读 RGB 图像键 `head`、`left_wrist`、`right_wrist`（`observe` 采样 `head` 用于历史视频，所有非空图片须附有限采集时间）及 14 维 `state["qpos"]`，仅支持 `execution.control_mode: qpos`。
+- **控制结果**：`step` 返回 `PolicyResult(chunk, control=None)`，不主动发出 `PauseRequest` / `FinishRequest`，也不直接发送机器人动作。
+
+安装本来源包及 `rc-policy-sdk>=0.20.0,<0.21` 后，可以在对应模型环境中使用普通 NumPy 图像调用：
+
+```python
+from pathlib import Path
+from rc_qwen35_history import Qwen35HistoryPolicy
+from rc_policy_sdk.offline import OfflinePolicySession
+
+# config 为 schema 3 的配置字典；images 包含 head/left_wrist/right_wrist 及真实采集时间。
+with OfflinePolicySession(
+    Qwen35HistoryPolicy, config=config, source_id="qwen35_history",
+    policy_root=Path("/path/to/policy/qwen35_history"),
+) as session:
+    result = session.step(
+        state=state, action_chunk=[], images=images,
+        observation_id="frame-1", consumed_actions=0, control_epoch=1,
+    )
+    actions = result.chunk.actions
+```
+
+- **测试与验证边界**：独立测试可使用 `Qwen35HistoryPolicy(backend=fake_backend)` 或 `backend_factory(model_config)` 注入替身。`tests/test_direct_contract.py` 覆盖类调用、普通图像、独立实例及失败清理，`tests/contract_case.py` 供 `check_policy.py --level direct` 仓库外隔离检查；在线镜像安装 `rc-policy-sdk[host]==0.20.0`。替身测试不替代真实模型、GPU 或机器人验收。公共生命周期与回放规则见 [策略作者规范](../../docs/policy-authoring.md) 与 [离线执行与 Notebook](../../docs/policy-offline.md)。
+
 `qwen35_history` 将 公开 SageVLA-A2 推理实现 的三路当前视觉、头相机历史视频和 Flow Matching 动作专家接入现有 policy 接口。它使用独立 Python 3.11 容器、模型、context 和推理源码；不依赖训练仓库，不导入 ROS，不修改现有 `qwen35_single/twostage`。
 
 业务实现位于本目录 `src/rc_qwen35_history/`，模型源码及来源记录在 `vendor/`；所有专用依赖和构建文件也在本目录。
@@ -46,7 +74,7 @@ RC 的 `execution.mode` 可选 `sync` / `async`，`call_every_actions` 是 RC �
 | `inference.generate_language` | 示例为 `["Memory", "Scene", "Subtask"]` | 生成所选语言字段；`[]` 关闭，旧配置缺少该字段时保持关闭 |
 | `history.enabled` | true | 使用进程内头相机历史 |
 
-上述字段均可通过 TUI 的 `model_config.<section>.<field>` 设置；执行/历史参数重置上下文并保留权重，模型/推理参数重新初始化。外部编辑文件后用 `switch-model` 显式重载。policy.yaml 的 `params.task` 和四个夹爪规则参数支持热改。
+上述字段均可通过 TUI 的 `model_config.<section>.<field>` 设置；执行/历史参数重置 Policy 对象的任务与历史状态并保留权重，模型/推理参数重新初始化。外部编辑文件后用 `switch-model` 显式重载。`policy.yaml` 的 `params.task` 和四个夹爪规则参数支持热改。
 
 夹爪上限 x1 为 `params.gripper_upper_threshold`（默认 `-0.8`），上限输出 y1 为 `params.gripper_upper_value`（默认 `0.04`）。下限 x2 为 `params.gripper_lower_threshold`（默认 `null`，禁用下限），下限输出 y2 为 `params.gripper_lower_value`（默认 `0.0`）。`g >= x1` 输出 y1；否则启用下限且 `g <= x2` 输出 y2；均未命中则保留原值。规则重叠时上限优先，所有比较使用处理前的夹爪值。用
 `policy qwen35_history config set params.gripper_upper_threshold -1.2` 热更新，
@@ -64,11 +92,11 @@ RC 的 `execution.mode` 可选 `sync` / `async`，`call_every_actions` 是 RC �
 
 ## 历史、动作与模型
 
-历史只属于本实例 context，不写文件、不放入共享全局状态。每个已消费动作保存一张经过来源缩放和量化的头相机图：默认 CHW uint8、长边192；最多保存481张。第n个动作完成后的观测记为索引n−1，历史时钟为n。当前观测三路图默认长边256。
+历史只属于本实例的 Policy 对象，不写文件、不放入共享全局状态。每个已消费动作保存一张经过来源缩放和量化的头相机图：默认 CHW uint8、长边192；最多保存481张。第n个动作完成后的观测记为索引n−1，历史时钟为n。当前观测三路图默认长边256。
 
 推理仍按 checkpoint 的 `context_slot_count=32`、`context_slot_stride=15` 采样，即 t−480 到 t−15，旧帧在前。X改变的是推理时刻及该时刻可见的历史，不改变15步采样间隔。不足的历史不补齐到32张；重复消费计数、暂停、等待推理和限速中间周期不增长历史。观察漏步会补帧并告警，消费计数或代次倒退明确报错。
 
-共享图像在回调内复制，缩放后的历史拥有独立内存。后台推理仅持有自有当前图像与不可变历史快照；不保留共享 mmap、切片或旧 runtime。reset/release 清空历史，重复来源实例互相隔离。
+共享图像在回调内复制，缩放后的历史拥有独立内存。后台推理仅持有自有当前图像与不可变历史快照；不保留共享 mmap、切片或每轮 `PolicyCall`。`reset()` / `close()` 清空历史，重复来源实例互相隔离。
 
 前缀每轮重新编码当前图像、任务、状态和历史视频，获得 KV；动作专家复用这份 KV 完成10次 Euler 更新，输出 `[1,50,32]`。按 schema 逆重排到14维后反归一化，delta仅加回12个臂关节的本轮观测位置，夹爪保持绝对值。新预测先按上述上下限规则处理夹爪，再进入轨迹融合，默认大于等于−0.8时置为0.04，其余保留原值。训练 pad_keys 指定的动作维度固定为来源 home 值；不是运行时自动复位。
 
@@ -109,15 +137,15 @@ monitor qwen35_history_lift2
 | 加速路径 | `denoise_graph_requested`、`prefix_graph_requested`、`denoise_graph_ready`、`prefix_graph_layouts`、`prediction_path`、`prefix_tokens`、`max_prefix_tokens`、`graph_error` |
 | 故障 | `last_error`；后台监控读取自身出错时显示 `backend_monitor_error`，不影响推理结果 |
 
-`context_state=ready` 表示策略 context 已就绪，不代表 RC 已恢复发送；RC 的暂停/控制权仍看主状态栏。`model_stage` 显示预处理、prefix、去噪、后处理等当前阶段，空闲时为 `idle`。`inference_busy=0` 且 `pending=1` 表示请求仍待 RC 回调收取，不能仅凭 pending 判断模型仍在计算。
+`context_state=ready` 表示当前 Policy 对象与 context 绑定已就绪，不代表 RC 已恢复发送；RC 的暂停/控制权仍看主状态栏。`model_stage` 显示预处理、prefix、去噪、后处理等当前阶段，空闲时为 `idle`。`inference_busy=0` 且 `pending=1` 表示请求仍待 RC 回调收取，不能仅凭 pending 判断模型仍在计算。
 
-耗时为最近一次成功预测的墙钟耗时；平均/最大耗时、推理次数和裁剪累计值覆盖当前 context 生命周期，普通 reset 不清零，冷重载或重新初始化 context 后重新统计。历史与动作缓存指标随 reset 清零。毫秒字段以 `_ms` 结尾，秒字段以 `_s` 结尾；时间年龄为 `-1` 表示尚无成功预测。任务和错误文本最多显示 512 个字符。
+耗时为最近一次成功预测的墙钟耗时；平均/最大耗时、推理次数和裁剪累计值覆盖当前 Policy 对象与 context 绑定生命周期，普通 `reset()` 不清零，冷重载或 `reinitialize` 重建对象后重新统计。历史与动作缓存指标随 `reset()` 清零。毫秒字段以 `_ms` 结尾，秒字段以 `_s` 结尾；时间年龄为 `-1` 表示尚无成功预测。任务和错误文本最多显示 512 个字符。
 
-左右夹爪序列取反归一化输出的第 6、13 列（从 0 开始），在应用夹爪规则、轨迹融合和裁剪前保存。等待推理、使用缓存或推理失败时保留上一次成功的序列，初始化和 reset 后显示 `[]`。
+左右夹爪序列取反归一化输出的第 6、13 列（从 0 开始），在应用夹爪规则、轨迹融合和裁剪前保存。等待推理、使用缓存或推理失败时保留上一次成功的序列，初始化和 `reset()` 后显示 `[]`。
 
 初始化完成前 SDK 尚未创建 monitor，初始化失败应查看日志；日志会补充失败的模型阶段。监控不触发初始化、重载或恢复运动。
 
-未启用 Subtask、尚无成功预测、当前生成段缺少 Subtask，以及 reset/release 后，`subtask` 均返回空字符串。
+未启用 Subtask、尚无成功预测、当前生成段缺少 Subtask，以及 `reset()` / `close()` 后，`subtask` 均返回空字符串。
 预热产生的文本不作为当前任务展示；monitor 只读取缓存，不触发语言解码。
 
 ## 验证与部署边界
@@ -142,7 +170,7 @@ ACOne 和 LIFT2 的 RC 控制频率统一为30Hz，切换 connector 时仍使用
 
 ## 独立构建与离线回调
 
-本目录构建的镜像包含策略代码和已安装的 `rc-policy-sdk==0.19.0`。运行资源及外部服务见 `bundle.json` 的 `assets` 和本目录的 Compose 声明。
+本目录构建的镜像包含策略代码和已安装的 `rc-policy-sdk[host]==0.20.0`。运行资源及外部服务见 `bundle.json` 的 `assets` 和本目录的 Compose 声明。
 
 在本目录运行以下命令，`RC_SDK_WHEELS` 指向发行包的 SDK wheel 目录。先按模板设置 `deployment.env`。
 

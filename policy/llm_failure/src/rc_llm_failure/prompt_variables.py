@@ -75,12 +75,12 @@ class PromptTemplates:
         self.all_names = self.history_names | self.current.variables | self.task_input.variables | {
             name for text in texts if text is not None for name in _VARIABLE.findall(text)}
 
-    def sample_values(self, state, runtime, *, submitting):
+    def sample_values(self, state, services, *, submitting):
         names = self.all_names if submitting else self.history_names
         shared = {}
         if names.difference(_FEEDBACK):
             try:
-                _, shared = runtime.globals.snapshot()
+                _, shared = services.globals.snapshot()
                 if not isinstance(shared, dict):
                     shared = {}
             except Exception:

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from rc_policy_sdk.events import PolicyEvent
-from rc_policy_sdk.runtime import PolicyRuntime
+from rc_policy_sdk.host_services import HostPolicyServices
 from robot_control.recording_writer import SessionFiles
 
 
@@ -14,17 +14,17 @@ def event(phase='info', payload=None):
 
 def test_sdk_allocates_distinct_ids_and_snapshots_payload():
     messages = []
-    channel = SimpleNamespace(context_id='c', policy_events_v1=True, send=messages.append)
-    runtime = PolicyRuntime(channel, {'context_id': 'c', 'generation': 2, 'config_version': 3})
+    channel = SimpleNamespace(context_id='c', config_version=3, policy_events_v1=True, send=messages.append)
+    runtime = HostPolicyServices(channel, source_id='test', instance_id='test', policy_root='.')
     payload = {'arbitrary': [1]}
-    first, second = (runtime.emit_event(event(payload=payload)) for _ in range(2))
+    first, second = (runtime.events.emit(event(payload=payload)) for _ in range(2))
     payload['arbitrary'].clear()
     assert first != second
     assert [message['event_id'] for message in messages] == [first, second]
     assert messages[0]['document']['payload'] == {'arbitrary': [1]}
     channel.policy_events_v1 = False
-    with pytest.raises(RuntimeError, match='policy_events_v1'):
-        runtime.emit_event(event())
+    with pytest.raises(RuntimeError, match='policy events'):
+        runtime.events.emit(event())
 
 
 @pytest.mark.parametrize('invalid', [
@@ -63,3 +63,25 @@ def test_writer_deduplication_and_partial_intervals(tmp_path):
     assert rows[0]['start_outside_recording']
     assert rows[-1]['event'] == 'policy.event_incomplete'
     assert rows[-1]['result_seen']
+
+
+def test_background_events_use_committed_version_and_closed_bindings_never_rebind(tmp_path):
+    import threading
+    messages, errors = [], []
+    channel = SimpleNamespace(context_id='old', config_version=1, policy_events_v1=True,
+                              send=messages.append)
+    old = HostPolicyServices(channel, source_id='test', instance_id='test', policy_root=tmp_path)
+    channel.config_version = 2
+    thread = threading.Thread(target=lambda: old.events.emit(event(payload={'observed_config_version': 1})))
+    thread.start(); thread.join(1)
+    assert messages[0]['config_version'] == 2
+    assert messages[0]['document']['payload']['observed_config_version'] == 1
+    old.close()
+    channel.context_id = 'new'
+    def emit_after_close():
+        try: old.events.emit(event())
+        except RuntimeError as exc: errors.append(str(exc))
+    thread = threading.Thread(target=emit_after_close)
+    thread.start(); thread.join(1)
+    assert len(errors) == 1 and 'context' in errors[0]
+    assert len(messages) == 1

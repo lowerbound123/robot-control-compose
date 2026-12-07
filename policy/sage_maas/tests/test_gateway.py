@@ -1,3 +1,4 @@
+from direct_helpers import initialize_policy, step_actions, policy_call, policy_images
 """百工标准网关替身；只传观测和动作，不连接设备。"""
 from contextlib import contextmanager
 import importlib.util
@@ -106,11 +107,11 @@ def tick(count=0, defer=False):
 def test_gateway_round_trip(tmp_path, source, embodiment, opened, split):
     with gateway(split=split) as remote:
         entry, config = entry_config(tmp_path, source, remote.url)
-        ctx = entry.initialize(config, runtime=tick())
+        ctx = initialize_policy(entry.Policy(), config, source_id=config['id'])
         try:
             state, images = observation(opened)
-            out = entry.policy(ctx, state, [], images, config, runtime=tick())
-            snapshot = normalize_snapshot(entry.monitor(ctx))
+            out = step_actions(ctx, state, [], images, tick())
+            snapshot = normalize_snapshot(ctx.monitor())
             assert snapshot['pipelined'] == 0
             assert snapshot['request_count'] == snapshot['inference_count'] == snapshot['resize_samples'] == 1
             assert snapshot['last_source_image_bytes'] == sum(frame.nbytes for frame in images.values())
@@ -125,7 +126,7 @@ def test_gateway_round_trip(tmp_path, source, embodiment, opened, split):
             assert hello['robot_id'] == f'unit-{source}'
             assert remote.paths[0].startswith('/gateway/v1/robot/route-fixture/act?')
             obs, = remote.requests
-            assert not entry.wants_observations(ctx)
+            assert not ctx.wants_observations()
             assert 'image_history' not in obs
             assert obs['instruction'] == config['params']['task']
             assert {k: list(v.shape[:2]) for k, v in obs['images'].items()} == ROLES
@@ -134,9 +135,9 @@ def test_gateway_round_trip(tmp_path, source, embodiment, opened, split):
             if split:
                 np.testing.assert_allclose(obs['state']['gripper'], [.5, 1])
                 np.testing.assert_equal(obs['state']['joint_pos'], np.delete(state['qpos'], [6, 13]))
-            entry.policy(ctx, state, out, images, config, runtime=tick())
-            entry.reset_context(ctx)
-            assert normalize_snapshot(entry.monitor(ctx))['request_count'] == 1
+            step_actions(ctx, state, out, images, tick())
+            ctx.reset()
+            assert normalize_snapshot(ctx.monitor())['request_count'] == 1
             assert [req['type'] for req in remote.requests] == ['obs', 'reset']
         finally:
-            entry.release(ctx)
+            ctx.close() if ctx is not None else None

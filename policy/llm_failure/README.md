@@ -1,10 +1,10 @@
 # 异步视觉失败检测策略
 
-`llm_failure` 放在生成动作的 policy 后面，原样返回前序 action chunk，不生成动作、不修改数值或控制模式。它在独立 Python 3.11 容器中使用 DeepSeek 或 GPT Decisions 检查 task 是否已进入失败状态。
+`llm_failure` 放在生成动作的 policy 后面，返回包含前序动作的 `PolicyResult`，动作值、控制模式及附加标记保持，结果为只读快照。它在独立 Python 3.11 容器中使用 DeepSeek 或 GPT Decisions 检查 task 是否已进入失败状态。
 
 ## 60 步与图像历史
 
-步数来自 RC 的 `runtime.consumed_actions`：只有一个完整动作目标成功发送并消费，才增加一步。它不是控制循环次数、policy 回调次数或经过的秒数。首次回调记录基线和初始三路图像，不调用 API；累计执行 60 步后，在下一次链回调中发起首个检查。
+步数来自 RC 的 `call.consumed_actions`：只有一个完整动作目标成功发送并消费，才增加一步。它不是控制循环次数、policy 回调次数或经过的秒数。首次回调记录基线和初始三路图像，不调用 API；累计执行 60 步后，在下一次链回调中发起首个检查。
 
 最多一个后台请求。等待供应商时仍立即返回前序动作。若上一请求结束时又执行了至少 60 步，下一次回调用当时最新图像补做一次；不排队旧快照，也不为跨过的多个阈值补发请求。下一阈值从实际提交时的步数重新累计。链调用本身较慢时，检查步数可能超过 60 的精确倍数。
 
@@ -24,20 +24,23 @@ DeepSeek 请求 JSON mode 并关闭 thinking，响应须为仅含一个布尔字
 
 数值规则写作 `fail_if: {op: '>=', threshold: 0.8}`，也支持 `'<='`。等于阈值时命中，小数直接参与比较。`fail_if` 和选项的 `failed` 由策略在本地使用。拒答、错题名、未配置的选项、非有限数和越界数值均按供应商请求失败处理。[Decisions 题型和评分说明](https://developers.openai.com/api/docs/guides/decisions)
 
-`failed=true` 在下一次有效 `policy()` 回调调用：
+`failed=true` 在下一次有效 `step()` 调用中作为显式控制意图返回：
 
 ```python
-runtime.finish("llm_failure：<当前供应商> 判断任务已进入失败状态", outcome="terminated")
+return self.make_result(
+    action_chunk,
+    control=FinishRequest("llm_failure：<当前供应商> 判断任务已进入失败状态", outcome="terminated"),
+)
 ```
 
-之后仍返回合法的前序动作；RC 在整链成功和图像释放确认后丢弃该轮动作并暂停。建议把检查器放在链尾，缩短结果提交前的等待。后台检查期间动作继续，检查器不是独立的即时急停通道。
+同一结果中保留合法的前序动作；RC 在整链成功和图像释放确认后丢弃该轮动作并暂停。建议把检查器放在链尾，缩短结果提交前的等待。后台检查期间动作继续，检查器不是独立的即时急停通道。
 
 - 有 `return_and_wait` 任务时：交还 MCP，回执 `status=succeeded`、`result.outcome=terminated`，附带固定 message 和来源位置。
 - 没有等待任务时：暂停并保留 policy 所有权。
 - API 超时、断连、拒答、HTTP 错误或违反响应契约：本次检查失败，继续原样透传动作；不会卸载、锁死、暂停或结束任务，MCP 等待任务继续运行。累计供应商失败次数会显示在实例监控中。
 - 本地配置、动作/图像校验、请求超过 32 MiB 或程序异常仍为策略故障。
 
-SDK 对同一查询不自动重试，不切换模型或接口。供应商失败后，仍按 `check_every_steps` 从上次实际提交步数累计；满足间隔且旧查询真正结束时，下一次回调使用最新图像发起一次新检查。每个请求有从提交时开始计算的所选后端 `timeout_s` 预算，后续回调检查超时；迟到响应不能成为有效判断。超时但尚未结束的请求仍占用唯一在途位置，不会并发补发。暂停/恢复、MCP 归还及 reset 会清空历史和计数并丢弃旧结果。reset/release 先使结果失效，再等待旧请求收尾，卡死请求由现有 host 的统一生命周期期限和进程树清理兜底。
+SDK 对同一查询不自动重试，不切换模型或接口。供应商失败后，仍按 `check_every_steps` 从上次实际提交步数累计；满足间隔且旧查询真正结束时，下一次回调使用最新图像发起一次新检查。每个请求有从提交时开始计算的所选后端 `timeout_s` 预算，后续回调检查超时；迟到响应不能成为有效判断。超时但尚未结束的请求仍占用唯一在途位置，不会并发补发。暂停/恢复、MCP 归还及 reset 会清空历史和计数并丢弃旧结果。reset/close 先使结果失效，再等待旧请求收尾，卡死请求由现有 host 的统一生命周期期限和进程树清理兜底。
 
 ## 配置
 
@@ -105,7 +108,7 @@ resume
 
 ## 实例监控
 
-通过 `monitor llm_failure` 打开单实例监控；重复实例使用明确名称，例如 `monitor llm_failure-1`。`monitor(context)` 只读取内存中的六个标量，不执行 HTTP、文件或控制操作，也不等待供应商请求、诊断输出或 reset 收尾。
+通过 `monitor llm_failure` 打开单实例监控；重复实例使用明确名称，例如 `monitor llm_failure-1`。`monitor()` 只读取内存中的六个标量，不执行 HTTP、文件或控制操作，也不等待供应商请求、诊断输出或 reset 收尾。
 
 | 字段 | 当前 episode 内的含义 |
 |---|---|
@@ -114,11 +117,11 @@ resume
 | `avg_total_tokens` / `max_total_tokens` | 供应商实际 `usage.total_tokens` 样本的平均值 / 最大值；不使用输入/输出 token 求和或估算 |
 | `failed_requests` | 超时、网络、HTTP 状态、拒答或无效响应造成的检查失败次数，每个查询最多计一次；合法 `failed=true` 不计作请求失败 |
 
-HTTP 耗时或 total token 没有样本时显示 `—`；缺失样本不按 0 纳入平均值。失败响应若带有有效 HTTP 耗时或 total token，仍纳入对应样本。每次 `reset_context()` 切换代次时立即清空累计值；旧请求随后完成也不会污染新 episode，`in_flight` 则始终反映后台实际收尾状态。每个运行实例独立累计，以常数空间、常数时间维护。
+HTTP 耗时或 total token 没有样本时显示 `—`；缺失样本不按 0 纳入平均值。失败响应若带有有效 HTTP 耗时或 total token，仍纳入对应样本。每次 `reset()` 切换代次时立即清空累计值；旧请求随后完成也不会污染新 episode，`in_flight` 则始终反映后台实际收尾状态。每个运行实例独立累计，以常数空间、常数时间维护。
 
 ## 请求与采集诊断
 
-策略独立输出单行 JSON 事件，`event` 始终以 `llm_failure.` 开头。新 bundle 需要 `policy_events_v1`。启用 RC 录制时，可以从 `policy_events.jsonl` 的 `llm_failure` 命名空间读取同一诊断的结构事件。在策略环境中执行 `python -m rc_llm_failure.recording_export <会话目录>` 可生成旧格式 `llm_failure.jsonl`，使用 `--output` 可选择其他文件。旧录制可直接读取。直接使用 `ProviderClient(load_provider(...))` 时，调用 `decide(snapshots)` 即可得到布尔判断。构造时可传入 `diagnostics` 回调收集脱敏元信息。
+策略独立输出单行 JSON 事件，`event` 始终以 `llm_failure.` 开头。在线 bundle 需要 `policy_events_v1`；本地服务收集相同结构事件。关闭后旧服务绑定拒绝继续发送。启用 RC 录制时，可以从 `policy_events.jsonl` 的 `llm_failure` 命名空间读取同一诊断的结构事件。在策略环境中执行 `python -m rc_llm_failure.recording_export <会话目录>` 可生成旧格式 `llm_failure.jsonl`，使用 `--output` 可选择其他文件。旧录制可直接读取。直接使用 `ProviderClient(load_provider(...))` 时，调用 `decide(snapshots)` 即可得到布尔判断。构造时可传入 `diagnostics` 回调收集脱敏元信息。
 
 每次实际发起检查生成唯一的 `query_id`，由请求、采集和清理事件共同引用。`instance_id` 来自运行配置的 `id`，因此重复出现的策略实例仍能独立关联。供应商返回的请求标识单独存放在 `provider_request_id`，不与本地查询 ID 混用。
 
@@ -131,13 +134,13 @@ HTTP 耗时或 total token 没有样本时显示 `—`；缺失样本不按 0 �
 | `llm_failure.collection.discarded` | 结果因 reset、close、代次变更、超时或供应商错误被丢弃；`reason` 说明原因 |
 | `llm_failure.collection.timeout` | 采集时请求仍未完成且期限已到，仅记录一次；`pending=true` |
 
-即使请求在 reset、close 或采集超时后才结束，后台线程仍记录自己的终结事件，收尾时再记录丢弃事件；旧结果不会调用 `runtime.finish()`。进程树被强制终止或输出通道已失效时，进程内诊断无法保证写出终结行。
+即使请求在 `reset()`、`close()` 或采集超时后才结束，后台线程仍通过当前 context 绑定的 `services.events.emit` 记录自己的终结事件，收尾时再记录丢弃事件；旧结果不会产生新的 `FinishRequest`。进程树被强制终止或输出通道已失效时，进程内诊断无法保证写出终结行。
 
 | 字段 | 含义 |
 |---|---|
 | `query_id`、`instance_id` | 本地查询及运行实例身份 |
 | `step`、`history_size`、`history_steps` | 提交时的相对已执行步数、图像历史组数及每组步数 |
-| `epoch`、`generation` | 提交时的控制代次及检查器上下文代次 |
+| `epoch`、`generation` | 提交时的控制代次及检查器本地代次 |
 | `submitted_wall_s`、`submitted_mono_s`、`deadline_mono_s` | 提交的 Unix 时间、单调时间及绝对期限 |
 | `started_wall_s`、`started_mono_s`、`finished_wall_s`、`finished_mono_s`、`elapsed_s` | 后台查询开始、结束时间及查询总耗时 |
 | `http_started_wall_s`、`http_started_mono_s`、`http_finished_wall_s`、`http_finished_mono_s`、`http_duration_s` | 真实 HTTP 调用两端的时间及耗时，在 `.create()` 周围测量，不包括解析响应或等候下次策略回调 |
@@ -145,7 +148,7 @@ HTTP 耗时或 total token 没有样本时显示 `—`；缺失样本不按 0 �
 | `provider`、`model`、`response_model`、`provider_request_id`、`http_status` | 所选 provider 的完整 `type`、请求模型、响应模型、供应商请求 ID 与 HTTP 状态；不可取得时为 `null` |
 | `usage`、`finish_reason` | 响应 token 统计与终结原因；DeepSeek 保留 prompt/completion 及缓存计数，Decisions 保留 input/output/total 及缓存、reasoning 明细（供应商有返回时）；Decisions 的 finish_reason 为 predicate、choice、score 或 refusal 等答案类型，原始响应保留其他附加字段 |
 | `raw_response`、`parsed_failed`、`error` | 脱敏响应正文、解析布尔值、脱敏错误；JSON 响应正文规范化为 JSON 字符串，非 JSON 正文保留文本 |
-| `late`、`invalidated` | 是否超出提交期限、是否已因上下文变化或已报告的超时而失效 |
+| `late`、`invalidated` | 是否超出提交期限、是否已因代次变化（`reset()`/`close()`）或已报告的超时而失效 |
 | `truncated`、`truncated_fields` | 是否因长度上限截断及对应字段路径 |
 | `original_size_bytes`、`raw_response_original_size_bytes` | 截断前脱敏事件载荷的 UTF-8 字节数（不含截断标记）及脱敏响应正文的字节数 |
 
@@ -173,17 +176,21 @@ mcp get_policy_result
 
 ## 验证与边界
 
-单元测试覆盖动作原对象透传、实际步数与忙碌合并、历史文字冻结、代次隔离、严格 JSON 以及三种 Decisions 回包。本地 HTTP 服务测试使用真实 OpenAI 兼容客户端；真实 SDK host/worker/链测试覆盖异步请求期间图像释放、完成回调和 MCP 所有权。Docker 验收使用隔离的 mock 机器人与本地模型替身。
+单元测试覆盖动作值、模式及附加标记透传、实际步数与忙碌合并、历史文字冻结、代次隔离、严格 JSON 以及三种 Decisions 回包。本地 HTTP 服务测试使用真实 OpenAI 兼容客户端；真实 SDK host/worker/链测试覆盖异步请求期间图像释放、完成回调和 MCP 所有权。Docker 验收使用隔离的 mock 机器人与本地模型替身。
 
 这些测试证明调用与控制协议，不证明真实供应商的失败判断准确率或真机表现。部署后需以实际 task 和相机画面评估误判与漏判。
 
 接口参考：[OpenAI Decisions](https://developers.openai.com/api/reference/resources/decisions/methods/create)、[OpenAI Python Decisions 类型](https://github.com/openai/openai-python/blob/main/src/openai/types/decision_create_params.py)、[DeepSeek Vision](https://api-docs.deepseek.com/guides/vision/)、[JSON Output](https://api-docs.deepseek.com/guides/json_mode/)、[Thinking Mode](https://api-docs.deepseek.com/guides/thinking_mode/)。
 
-## 独立构建与离线回调
+## 独立构建与直接调用
 
-本目录构建的镜像包含策略代码和已安装的 `rc-policy-sdk==0.19.0`。运行资源及外部服务见 `bundle.json` 的 `assets` 和本目录的 Compose 声明。
+- **公开类与能力**：`from rc_llm_failure import FailurePolicy`（`main.py` 导出 `Policy`，两者为同一类）；来源包 `0.2.0`，`bundle_version: 2`，声明 `PolicyCapabilities(configure=True, monitor=True)`，在线 bundle 声明 `required_capabilities: ["policy_events_v1"]`。
+- **构造与注入**：`FailurePolicy(*, provider_factory=None, provider_settings=None)`；构造器只记录依赖注入，供应商客户端与后台线程在 `initialize(config, *, services)` 中建立，结束时调用幂等的 `close()`。默认后端仍会访问配置的 LLM 供应商；完全无网络测试须通过 `provider_factory`（及可选 `provider_settings`）注入替身。
+- **`policy_root` 与所需图片**：相对 `params.provider_config_path` 从 `services.policy_root` 解析；每轮 `step()` 需要非空前序 `action_chunk` 与三路只读 RGB 图像键 `head`、`left_wrist`、`right_wrist`（须附有限采集时间），支持 `qpos` / `epos` / `mixed`（须与链首一致）。
+- **控制结果**：默认原样透传前序动作并返回 `PolicyResult(action_chunk, control=None)`；后台检查确认 `failed=true` 后，在后续有效 `step()` 返回 `PolicyResult(action_chunk, control=FinishRequest("llm_failure：<当前供应商> 判断任务已进入失败状态", outcome="terminated"))`。供应商异常计入监控并继续透传，本地配置/图像/动作错误抛异常进入故障。
+- **测试边界**：在已安装 `rc-policy-sdk[test]==0.20.0` 与本策略依赖的环境中，从本目录执行 `python -m pytest -q tests/test_direct_contract.py tests/test_callbacks.py`，或用 `python3 scripts/release/check_policy.py --path policy/llm_failure --level direct --python <env_python>` 做仓库外隔离检查。定向用例使用普通 NumPy 图像与替身后端；真实供应商判断准确率、硬件及 IPC 租约须另行验收。公共生命周期与离线 `OfflinePolicySession` 用法见 [策略作者规范](../../docs/policy-authoring.md) 与 [离线执行与 Notebook](../../docs/policy-offline.md)。
 
-在本目录运行以下命令，`RC_SDK_WHEELS` 指向发行包的 SDK wheel 目录。
+本目录构建的在线镜像包含策略包与 `rc-policy-sdk[host]==0.20.0`。运行资源及外部服务见 `bundle.json` 的 `assets` 和本目录的 Compose 声明。在本目录运行以下命令（`RC_SDK_WHEELS` 指向发行包的 SDK wheel 目录）：
 
 ```sh
 export RC_HOST_POLICY_DIR="$PWD"
@@ -191,6 +198,4 @@ export RC_SDK_WHEELS=/path/to/release/wheels
 docker compose build policy
 ```
 
-RC 按实例启动与关闭策略。开发时在 setup 加入 `--policy-dev llm_failure` 可启用整目录覆盖。也可将覆盖文件中的 bind 改为所需的模块或子目录。单文件 bind 经宿主侧原子替换后，需重建该实例才能读取新 inode。
-
-在已安装该版本 SDK 的 test extra 与本策略测试依赖的环境中，从独立目录执行 `python -m pytest -q tests`。这些用例使用离线测试输入。
+RC 按运行实例启动与关闭策略。开发时在 setup 加入 `--policy-dev llm_failure` 可启用整目录源码覆盖；也可将覆盖文件中的 bind 改为所需的模块或子目录。单文件 bind 经宿主侧原子替换后，需重建该运行实例才能读取新 inode。

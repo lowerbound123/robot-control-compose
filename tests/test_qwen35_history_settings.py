@@ -15,15 +15,16 @@ def loaded(entry, tmp_path, monkeypatch):
     module, active, source = entry
     path = model_file(tmp_path, robot_type='arx_lift2' if source.endswith('lift2') else 'arx_acone')
     active['params']['model_config_path'] = 'model.json'
-    monkeypatch.setattr(module, 'POLICY_ROOT', tmp_path)
-    implementation = module.HistoryPolicy
+    from rc_policy_sdk.offline import LocalPolicyServices
+    services = LocalPolicyServices(source_id=source, instance_id='settings', policy_root=tmp_path)
     backend = Backend()
-    monkeypatch.setattr(module, 'HistoryPolicy', lambda config, **kwargs: implementation(config, backend=backend, **kwargs))
-    context = module.initialize(active, runtime=SimpleNamespace())
+    context = module.Policy(backend=backend)
+    context.initialize(active, services=services)
     try:
         yield module, active, context, backend, path
     finally:
         context.close()
+        services.close()
 
 
 @pytest.mark.parametrize('key,value,effect', [
@@ -41,10 +42,10 @@ def test_model_settings_use_memory_snapshot_and_select_lifecycle(loaded, key, va
     module, active, context, backend, path = loaded
     path.write_text('external file edit must not be read')
     candidate, effects = copy.deepcopy(active), []
-    module.configure(context, candidate, 'model_config.' + key, json.dumps(value), effects.append)
+    context.configure(candidate, 'model_config.' + key, json.dumps(value), effects.append)
     assert effects == ([] if effect is None else [effect])
     assert active != candidate
-    exported = module.export_config(context, candidate)
+    exported = context.export_config(candidate)
     section, leaf = key.split('.')
     assert exported['settings']['model_config'][section][leaf] == value
     assert exported['files'][0]['data']['model']['checkpoint'] == 'weights'
@@ -52,7 +53,7 @@ def test_model_settings_use_memory_snapshot_and_select_lifecycle(loaded, key, va
     assert not any(k.startswith('_') for k in exported['policy']['params'])
     if effect != 'reinitialize':
         apply_candidate(active, candidate)
-        if effect == 'reset': module.reset_context(context)
+        if effect == 'reset': context.reset()
         assert sum(event[0] == 'load' for event in backend.events) == 1
         if key == 'execution.replan_every_actions': assert context.x == value
         if key == 'execution.pipelined': assert context.pipelined is value
@@ -66,15 +67,15 @@ def test_invalid_model_setting_has_no_effect(loaded, key, value):
     module, active, context, _, _ = loaded
     candidate, effects = copy.deepcopy(active), []
     with pytest.raises(ValueError):
-        module.configure(context, candidate, 'model_config.' + key, json.dumps(value), effects.append)
+        context.configure(candidate, 'model_config.' + key, json.dumps(value), effects.append)
     assert candidate == active and effects == []
 
 
 def test_switch_model_preserves_relative_source_path_and_discards_unsaved_snapshot(loaded):
     module, active, context, _, _ = loaded
     candidate = copy.deepcopy(active)
-    module.configure(context, candidate, 'model_config.execution.replan_every_actions', '45', lambda _: None)
+    context.configure(candidate, 'model_config.execution.replan_every_actions', '45', lambda _: None)
     apply_candidate(active, candidate)
-    patch = module.switch_model(context, 'model.json')
+    patch = context.switch_model('model.json')
     assert patch['params.model_config_path'] == 'model.json'
     assert patch['params._model_config_snapshot'] is None

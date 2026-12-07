@@ -3,9 +3,11 @@ import copy
 import json
 import shlex
 
+from rc_policy_sdk.configuration import command_candidate
+from rc_policy_sdk.catalog import validate_policy
 from rc_policy_sdk.commands import COMMAND_EFFECTS, parse_command, validate_arguments
 from .operations import ControlRequest, PolicySaveTarget
-from .config import PolicyRecord, changed_config, dotted_get
+from .config import PolicyRecord
 from .policy_capabilities import PolicyCapabilities
 
 
@@ -120,27 +122,14 @@ class PolicyCommandSupport(PolicyCapabilities):
             return
         try:
             effect = request.policy_worker.command_specs[request.policy_name]['effect']
-            if not isinstance(patch, dict):
-                raise ValueError(f"{effect} requires a params leaf patch")
-            if not patch and effect != 'reinitialize_policy':
-                raise ValueError(f"{effect} requires a nonempty params leaf patch")
             record = getattr(request.policy_worker, 'record', None) or self.registry.get(self._identity)
             member_id = None
             target = record
             if record.is_chain:
                 member_id = request.policy_worker.command_targets[request.policy_name][0]
                 target = self.registry.resolve_member(record, member_id)
-            config = target.config
-            for path, value in patch.items():
-                if not isinstance(path, str) or not path.startswith("params."):
-                    raise ValueError(f"{effect} may change only existing params.* leaves")
-                if isinstance(dotted_get(target.config, path), dict) or isinstance(value, dict):
-                    raise ValueError(f"{effect} must address existing params.* leaves")
-                config, hot = changed_config(config, path, value)
-                if effect == 'update_config' and not hot:
-                    raise ValueError(f"{effect} requires hot params: {path}")
-                if effect != 'update_config' and hot:
-                    raise ValueError(f"{effect} requires cold params: {path}")
+            config = command_candidate(target.config, effect, patch)
+            validate_policy(config, target.source_id)
             proposed = PolicyRecord(target.directory, config, target.version + 1, instance_id=target.instance_id)
             member = proposed
             if member_id is not None:

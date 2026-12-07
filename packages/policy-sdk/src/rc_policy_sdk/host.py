@@ -191,13 +191,25 @@ class PolicyHost:
         directory = self.policy_directory or (self.root / self.source_policy_id).resolve()
         if self.policy_directory is None and directory.parent != self.root:
             raise ValueError('policy directory escapes the configured root')
+        from .bundle import load_bundle
+        bundle = load_bundle(directory)
+        if (bundle.bundle_version != 2 or bundle.entry_class != 'Policy'
+                or bundle.policy_api_version != 2):
+            raise ValueError('host requires bundle v2 and class API v2')
         source = (directory / 'main.py').read_text(encoding='utf-8')
         tree = ast.parse(source, filename=str(directory / 'main.py'))
         compile(tree, str(directory / 'main.py'), 'exec')
-        names = {n.name for n in tree.body if isinstance(n, ast.FunctionDef)}
-        required = {'initialize', 'policy', 'reset_context', 'release'}
-        if required - names: raise ValueError('main.py missing callbacks: ' + ', '.join(sorted(required - names)))
-        return {'valid': True, 'python': sys.version.split()[0], 'directory': str(directory)}
+        declared = any(
+            (isinstance(node, ast.ClassDef) and node.name == 'Policy')
+            or (isinstance(node, (ast.Import, ast.ImportFrom))
+                and any((alias.asname or alias.name) == 'Policy' for alias in node.names))
+            or (isinstance(node, ast.Assign)
+                and any(isinstance(target, ast.Name) and target.id == 'Policy' for target in node.targets))
+            for node in tree.body)
+        if not declared:
+            raise ValueError('main.py must export Policy (class API v2); function entries are unsupported')
+        return {'valid': True, 'python': sys.version.split()[0], 'directory': str(directory),
+                'policy_api_version': 2}
 
     def _send_runtime(self, message):
         trace(message.get('event'), 'host.runtime_enqueue')
@@ -343,9 +355,10 @@ class PolicyHost:
             try:
                 sdk_version = version('rc-policy-sdk')
             except PackageNotFoundError:
-                sdk_version = None  # Legacy source deployment.
+                sdk_version = None  # Uninstalled source deployment.
             return {'host_id': self.host_id, 'host_instance_id': self.instance_id, 'sdk_version': sdk_version,
                     'protocol_version': PROTOCOL_VERSION, 'image_protocol_version': IMAGE_PROTOCOL_VERSION,
+                    'policy_api_version': 2,
                     'python': sys.version.split()[0], 'policy_id': self.host_id,
                     'deployment_id': self.deployment_id, 'run_id': self.run_id, 'generation': self.generation,
                     'healthy': not (self.closing or self.shutting_down or self.cleanup_failed), 'reinitialize_policy': True,

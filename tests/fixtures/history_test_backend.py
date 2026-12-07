@@ -39,11 +39,3 @@ class Model:
         actions = np.full((50,14), control.get('value', .1), np.float32)
         actions[:, [6,13]] = -1
         return actions, {'prefix_ms': 1., 'denoise_ms': 2.}
-
-
-def factory(config, *, policy_config, project_root):
-    from rc_qwen35_history.runtime import HistoryPolicy as RealPolicy
-    # LocalPolicyProcess copies code into its host root. Keep test observations
-    # beside the explicitly configured model file, outside that temporary copy.
-    root = Path(policy_config['params']['model_config_path']).parent
-    return RealPolicy(config, policy_config=policy_config, backend=Model(root), project_root=project_root)

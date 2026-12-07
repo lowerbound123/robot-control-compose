@@ -56,7 +56,7 @@ class EndToEnd:
             config["id"] = identity
             config["execution"]["mode"] = mode
             config["params"].update(params)
-            shutil.copy(source / "main.py", folder / "main.py")
+            shutil.copytree(source, folder, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__", "bundle.json"))
         else:
             config = {
                 "schema_version": 3, "id": identity,
@@ -325,7 +325,7 @@ async def test_real_tui_accepts_exit_during_worker_initialization(e2e):
     from robot_control.tui import RobotControlApp, CommandInput
     folder = e2e.add_policy(initialize_delay_s=10)
     path = folder / "main.py"
-    path.write_text(path.read_text().replace('record("initialize_start")', 'record("initialize_start")\n    for i in range(500): print(f"initialize log {i}", flush=True)'))
+    path.write_text(path.read_text().replace('self.record("initialize_start")', 'self.record("initialize_start")\n        for i in range(500): print(f"initialize log {i}", flush=True)'))
     controller = e2e.launch(release_s=0.08)
     app = RobotControlApp(controller, start_controller=False)
     async with app.run_test(size=(100, 35)) as pilot:

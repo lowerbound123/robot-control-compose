@@ -15,32 +15,35 @@ from test_command_controller import completed
 SOURCE = '''
 import json, os, time
 from pathlib import Path
-
-def configure(context, candidate, key, value, callback):
-    if key != "params.hot": raise ValueError("unsupported configuration key")
-    candidate["params"]["hot"] = json.loads(value)
-
-def initialize(config):
-    root = Path(config["params"]["root"])
-    model = json.loads(Path(config["params"]["model_config_path"]).read_text())
-    with (root / "events").open("a") as f: f.write("load:" + model["name"] + "\\n")
-    time.sleep(model.get("load_delay", 0))
-    if model.get("fail"): raise ValueError("new model initialization failed")
-    return {"root": root, "name": model["name"], "pid": os.getpid()}
-def policy(context, state, action_chunk, images, config): return [[.01] * 14]
-def reset_context(context): (context["root"] / "reset").touch()
-def release(context):
-    with (context["root"] / "events").open("a") as f: f.write("release:" + context["name"] + "\\n")
-def current(context): return {"name": context["name"], "pid": context["pid"]}
-def switch_model(context, value):
-    path = Path(value).resolve()
-    model = json.loads(path.read_text())
-    if model.get("invalid"): raise ValueError("invalid model configuration")
-    (context["root"] / "validating").touch()
-    time.sleep(model.get("validation_delay", 0))
-    return {"params.model_config_path": str(path)}
-def patch(context, value): return json.loads(value)
-def wait_command(context): time.sleep(.18)
+from rc_policy_sdk import BasePolicy, PolicyCapabilities
+class Policy(BasePolicy):
+    capabilities = PolicyCapabilities(configure=True)
+    def configure(self, candidate, key, value, callback):
+        if key != 'params.hot': raise ValueError('unsupported configuration key')
+        candidate['params']['hot'] = json.loads(value)
+    def initialize(self, config, *, services):
+        super().initialize(config, services=services)
+        self.root = Path(config['params']['root'])
+        model = json.loads(Path(config['params']['model_config_path']).read_text())
+        self.name, self.pid = model['name'], os.getpid()
+        with (self.root / 'events').open('a') as f: f.write('load:' + self.name + '\\n')
+        time.sleep(model.get('load_delay', 0))
+        if model.get('fail'): raise ValueError('new model initialization failed')
+    def step(self, state, action_chunk, images, *, call): return self.make_result([[.01] * 14])
+    def reset(self): (self.root / 'reset').touch()
+    def close(self):
+        if hasattr(self, 'name'):
+            with (self.root / 'events').open('a') as f: f.write('release:' + self.name + '\\n')
+    def current(self): return {'name': self.name, 'pid': self.pid}
+    def switch_model(self, value):
+        path = Path(value).resolve()
+        model = json.loads(path.read_text())
+        if model.get('invalid'): raise ValueError('invalid model configuration')
+        (self.root / 'validating').touch()
+        time.sleep(model.get('validation_delay', 0))
+        return {'params.model_config_path': str(path)}
+    def patch(self, value): return json.loads(value)
+    def wait_command(self): time.sleep(.18)
 '''
 
 

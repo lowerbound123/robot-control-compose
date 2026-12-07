@@ -4,64 +4,36 @@ from types import SimpleNamespace
 
 import pytest
 
-from rc_policy_sdk.runtime import PolicyRuntime
+from rc_policy_sdk import FinishRequest, PauseRequest
+from rc_policy_sdk.results import merge_control
+from rc_policy_sdk.host_services import result_control
 from rc_policy_sdk.control import control_requests
 from test_runtime_pause import local_worker as local_worker
 from test_process import wait_response
 
 
-def runtime(tools=('pause', 'finish')):
-    return PolicyRuntime(SimpleNamespace(runtime_tools=frozenset(tools)))
+def test_finish_is_explicit_and_keeps_first_result():
+    first = FinishRequest('任务完成')
+    assert merge_control(first, FinishRequest('later', outcome='terminated')) is first
+    assert result_control(first, {'finish'}) == [
+        {'type': 'finish', 'outcome': 'completed', 'message': '任务完成'}]
 
 
-def test_finish_is_callback_scoped_and_keeps_first_result():
-    value = runtime()
-    with pytest.raises(RuntimeError, match='callback'):
-        value.finish()
-    with value._inference_scope():
-        assert value.finish('任务完成') is None
-        value.finish('later', outcome='terminated')
-    assert value._control_requests == [{'type': 'finish', 'outcome': 'completed', 'message': '任务完成'}]
-    with pytest.raises(RuntimeError, match='callback'):
-        value.finish()
+def test_finish_rejects_unnegotiated_hosts():
+    with pytest.raises(RuntimeError, match='support'):
+        result_control(FinishRequest('done'), {'pause'})
 
 
-def test_finish_rejects_background_threads_and_unnegotiated_hosts():
-    value = runtime()
-    errors = []
-    def background():
-        try:
-            value.finish()
-        except RuntimeError as exc:
-            errors.append(str(exc))
-    with value._inference_scope():
-        thread = threading.Thread(target=background)
-        thread.start()
-        thread.join(1)
-    assert len(errors) == 1 and 'thread' in errors[0]
-    value = runtime(('pause',))
-    with value._inference_scope(), pytest.raises(RuntimeError, match='upgrade'):
-        value.finish()
-
-
-@pytest.mark.parametrize('kwargs,error', [({'message': 1}, TypeError), ({'outcome': 'unknown'}, ValueError)])
-def test_finish_rejects_invalid_result(kwargs, error):
-    value = runtime()
-    with value._inference_scope(), pytest.raises(error):
-        value.finish(**kwargs)
-    assert value._control_requests == []
+@pytest.mark.parametrize('kwargs', [{'message': 1}, {'message': 'done', 'outcome': 'unknown'}])
+def test_finish_rejects_invalid_result(kwargs):
+    with pytest.raises((TypeError, ValueError)):
+        FinishRequest(**kwargs)
 
 
 @pytest.mark.parametrize('pause_first', [False, True])
-def test_pause_overrides_finish_regardless_of_call_order(pause_first):
-    value = runtime()
-    with value._inference_scope():
-        if pause_first:
-            value.pause('operator')
-        value.finish('done')
-        value.pause('operator')
-        value.finish('later')
-    assert value._control_requests == [{'type': 'pause', 'reason': 'operator'}]
+def test_pause_overrides_finish_regardless_of_order(pause_first):
+    pause, finish = PauseRequest('operator'), FinishRequest('done')
+    assert (merge_control(pause, finish) if pause_first else merge_control(finish, pause)) == pause
 
 
 @pytest.mark.parametrize('invalid', [
@@ -77,17 +49,20 @@ def test_wire_rejects_invalid_or_forged_finish(invalid):
 
 @pytest.mark.parametrize('mode', ['qpos', 'epos', 'mixed'])
 def test_real_worker_transmits_finish_once_after_valid_actions(local_worker, mode):
-    worker, request = local_worker('''
-def initialize(config): return {'calls': 0}
-def policy(context, state, action_chunk, images, config, *, runtime):
-    context['calls'] += 1
-    if context['calls'] == 1:
-        runtime.finish('请检查抓取', outcome='terminated')
-    assert not images['head'].flags.writeable
-    return {'actions': [state['qpos']], 'modes': ['qpos']} if config['execution']['control_mode'] == 'mixed' else [state['qpos']]
-def reset_context(context): pass
-def release(context): pass
-''', mode=mode)
+    worker, request = local_worker("""
+from rc_policy_sdk import BasePolicy, FinishRequest
+class Policy(BasePolicy):
+    def initialize(self, config, *, services):
+        super().initialize(config, services=services)
+        self.calls = 0
+    def step(self, state, action_chunk, images, *, call):
+        self.calls += 1
+        control = FinishRequest('请检查抓取', outcome='terminated') if self.calls == 1 else None
+        assert not images['head'].flags.writeable
+        actions = ({'actions': [state['qpos']], 'modes': ['qpos']}
+                   if self.policy_config['execution']['control_mode'] == 'mixed' else [state['qpos']])
+        return self.make_result(actions, control=control)
+""", mode=mode)
     worker.start()
     worker.submit(request)
     response = wait_response(worker)
@@ -99,23 +74,18 @@ def release(context): pass
 
 
 def test_sdk_nested_chain_keeps_all_stages_and_pause_priority(local_worker):
-    worker, request = local_worker('''
-from rc_policy_sdk import PolicyChain
-class Stage:
-    def __init__(self, pause=False): self.pause = pause
-    def initialize(self, config): return None
-    def policy(self, context, state, action_chunk, images, config, *, runtime):
-        runtime.pause('interrupted') if self.pause else runtime.finish('done')
-        return [[v + 1 for v in (action_chunk[0] if action_chunk else state['qpos'])]]
-    def reset_context(self, context): pass
-    def release(self, context): pass
-chain = PolicyChain([Stage(), PolicyChain([Stage(True), Stage()])])
-def initialize(config): return chain.initialize(config)
-def policy(context, state, action_chunk, images, config, *, runtime):
-    return chain.policy(context, state, action_chunk, images, config, runtime=runtime)
-def reset_context(context): chain.reset_context(context)
-def release(context): chain.release(context)
-''')
+    worker, request = local_worker("""
+from rc_policy_sdk import BasePolicy, PolicyChain, ActionChunk, PauseRequest, FinishRequest
+class Stage(BasePolicy):
+    def __init__(self, *, pause=False): self.pause = pause
+    def step(self, state, action_chunk, images, *, call):
+        control = PauseRequest('interrupted') if self.pause else FinishRequest('done')
+        previous = action_chunk.actions[0] if isinstance(action_chunk, ActionChunk) else state['qpos']
+        return self.make_result([[v + 1 for v in previous]], control=control)
+class Policy(PolicyChain):
+    def __init__(self):
+        super().__init__([Stage, lambda: PolicyChain([lambda: Stage(pause=True), Stage])])
+""")
     worker.start()
     worker.submit(request)
     response = wait_response(worker)
@@ -125,12 +95,11 @@ def release(context): chain.release(context)
 
 
 def test_finish_requires_negotiated_worker_capability(local_worker, monkeypatch):
-    worker, request = local_worker('''
-def initialize(config): return None
-def policy(context, state, action_chunk, images, config): return [[0.] * 14]
-def reset_context(context): pass
-def release(context): pass
-''')
+    worker, request = local_worker("""
+from rc_policy_sdk import BasePolicy
+class Policy(BasePolicy):
+    def step(self, state, action_chunk, images, *, call): return self.make_result([[0.] * 14])
+""")
     receive = worker._receive
     def unnegotiated(packet):
         event = dict(packet['event'])

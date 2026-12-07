@@ -1,5 +1,4 @@
 from rc_policy_sdk.testing import expect_joints
-from unittest.mock import patch
 import numpy as np
 from pathlib import Path
 
@@ -33,5 +32,5 @@ def build_case(tmp_path):
     entry = load_entry(ROOT, sources=('src',))
     config = example_config(ROOT)
     backend = Session()
-    adapter = patch('rc_a2_maas.runtime.Session', return_value=backend)
-    return PolicyContractCase(entry, config, expect_joints(50, grippers=(0.04, 0.04)), backend=adapter, after_release=backend.verify_closed)
+    factory = lambda: entry(session_factory=lambda params: backend)
+    return PolicyContractCase(factory, config, expect_joints(50, grippers=(0.04, 0.04)), after_release=backend.verify_closed)

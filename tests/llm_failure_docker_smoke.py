@@ -4,6 +4,7 @@ Build policy/llm_failure/Dockerfile (runtime), docker/rc.Dockerfile (test), and
 policy/hold/Dockerfile using the image names below. No live provider or hardware.
 """
 from config_helpers import read_config
+from source_helpers import write_fixture_bundle
 import json
 import os
 from pathlib import Path
@@ -183,15 +184,17 @@ def host():
         (directory / 'configs/rc.mock.yaml').write_text(json.dumps(config))
         producer = directory / 'policy/producer'
         producer.mkdir()
-        (producer / 'main.py').write_text('''
+        (producer / 'main.py').write_text("""
 import sys
-def initialize(config):
-    assert sys.version_info[:2] == (3, 14)
-    return None
-def policy(context, state, action_chunk, images, config): return [state['qpos']] * 180
-def reset_context(context): pass
-def release(context): pass
-''')
+from rc_policy_sdk import BasePolicy
+class Policy(BasePolicy):
+    def initialize(self, config, *, services):
+        super().initialize(config, services=services)
+        assert sys.version_info[:2] == (3, 14)
+    def step(self, state, action_chunk, images, *, call):
+        return self.make_result([state['qpos']] * 180)
+""")
+        write_fixture_bundle(producer)
         (producer / 'policy.yaml').write_text(json.dumps(dict(schema_version=3,
             execution=dict(mode='async', call_every_actions=1, control_mode='qpos'), params={})))
         (producer / 'compose.yaml').write_text(json.dumps({'services': {'policy': {'image': PRODUCER_IMAGE}}}))

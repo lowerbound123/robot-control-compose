@@ -32,7 +32,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     python -c "import torch; from causal_conv1d import causal_conv1d_fn, causal_conv1d_update"
 
 RUN --mount=type=bind,from=sdk-wheels,target=/sdk-wheels,ro \
-    python -m pip install --force-reinstall --no-deps --no-index --find-links=/sdk-wheels rc-policy-sdk==0.19.0 && python -m pip check
+    python -m pip install --force-reinstall --no-deps --no-index --find-links=/sdk-wheels 'rc-policy-sdk[host]==0.20.0' && python -m pip check
 WORKDIR /workspace/policy/qwen35_history_lift2
 COPY . ./
 ENV PYTHONPATH=/workspace/policy/qwen35_history_lift2/src:/workspace/policy/qwen35_history_lift2/vendor

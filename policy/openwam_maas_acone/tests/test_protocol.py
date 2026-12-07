@@ -1,3 +1,4 @@
+from direct_helpers import initialize_policy, step_actions
 """OpenWAM protocol v2 and chunk boundaries through both production entry points."""
 import base64
 from contextlib import contextmanager
@@ -95,15 +96,15 @@ def setup(source, server, **params):
     cfg = manifest(source)
     cfg['params'].update(service_url=server.url, **params)
     module = entry(source)
-    ctx = module.initialize(cfg, runtime=None)
+    ctx = initialize_policy(module.Policy(), cfg, source_id=source)
     connection, ping = server.messages.get(timeout=2)
     assert ping == {'type': 'ping'}
     return module, cfg, ctx, connection
 
 
 def step(ctx, count, old, *, epoch=1, version=1):
-    return ctx.step({'qpos': list(range(count + 1, count + 15))}, old, frames(),
-                    runtime=SimpleNamespace(control_epoch=epoch, consumed_actions=count, config_version=version))
+    return step_actions(ctx, {'qpos': list(range(count + 1, count + 15))}, old, frames(),
+                        SimpleNamespace(control_epoch=epoch, consumed_actions=count, config_version=version))
 
 
 def test_default_exhausts_chunk_before_sending_fresh_observation(source):
@@ -135,7 +136,7 @@ def test_default_exhausts_chunk_before_sending_fresh_observation(source):
             assert server.messages.get(timeout=2)[1]['state'] == list(range(33, 47))
             assert ctx.monitor()['inference_count'] == 2
         finally:
-            module.release(ctx)
+            ctx.close()
 
 
 def test_prefetch_boundary_and_latency_trim(source):
@@ -159,7 +160,7 @@ def test_prefetch_boundary_and_latency_trim(source):
             np.testing.assert_allclose(merged, expected)
             assert ctx.monitor()['last_trim'] == 2
         finally:
-            module.release(ctx)
+            ctx.close()
 
 
 def test_task_switch_discards_inflight_and_isolates_other_connection(source):
@@ -174,7 +175,7 @@ def test_task_switch_discards_inflight_and_isolates_other_connection(source):
             server.replies.put('wait')
             step(ctx, 31, old[31:])
             assert server.messages.get(timeout=2)[0] == first
-            patch = module.switch_task(ctx, 'new task')
+            patch = ctx.switch_task('new task')
             assert patch == {'params.task': 'new task'}
             cfg['params']['task'] = patch['params.task']
             new = step(ctx, 31, old[31:], epoch=2, version=2)
@@ -182,14 +183,14 @@ def test_task_switch_discards_inflight_and_isolates_other_connection(source):
             _, handshake = server.messages.get(timeout=2)
             assert handshake == {'type': 'ping'}
             assert server.messages.get(timeout=2)[1]['prompt'] == 'new task'
-            module.release(ctx)
+            ctx.close()
             step(other, 0, [])
             sender, obs = server.messages.get(timeout=2)
             assert sender == second and obs['type'] == 'chunk_obs' and server.messages.empty()
         finally:
             server.gate.set()
-            module.release(ctx)
-            module.release(other)
+            ctx.close()
+            other.close() if other is not None else None
 
 
 @pytest.mark.parametrize('field,value', [('multiview', False), ('protocol_version', 1),
@@ -223,7 +224,7 @@ def test_bad_reply_faults_without_resending(source, reply):
             assert server.messages.empty()
         finally:
             server.gate.set()
-            module.release(ctx)
+            ctx.close()
 
 
 def test_fully_consumed_prefetch_is_replaced_with_a_fresh_observation(source):
@@ -242,4 +243,4 @@ def test_fully_consumed_prefetch_is_replaced_with_a_fresh_observation(source):
             assert fresh[0, 0] == 200 and server.messages.get(timeout=2)[1]['state'][0] == 33
         finally:
             server.gate.set()
-            module.release(ctx)
+            ctx.close()

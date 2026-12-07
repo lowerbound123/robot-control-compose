@@ -1,3 +1,4 @@
+from llm_failure_helpers import initialize_failure, failure_step, assert_action_equal
 """Episode statistics must observe real requests without changing execution."""
 import importlib.util
 import threading
@@ -9,9 +10,9 @@ from llm_failure_helpers import ROOT, Provider, Runtime, done, images, make, wai
 
 def launch(instance, runtime, count=60):
     chunk = [[0.] * 14]
-    instance.policy(chunk, images(), runtime)
+    failure_step(instance, chunk, images(), runtime)
     runtime.consumed_actions = count
-    instance.policy(chunk, images(), runtime)
+    failure_step(instance, chunk, images(), runtime)
     return chunk
 
 
@@ -21,7 +22,8 @@ def test_monitor_entry_has_exact_six_fields_and_does_not_collect_or_do_io():
     spec.loader.exec_module(module)
     instance = make()
     try:
-        assert module.monitor(instance) == {
+        assert module.Policy is type(instance)
+        assert instance.monitor() == {
             'in_flight': 0, 'avg_http_s': '—', 'max_http_s': '—',
             'avg_total_tokens': '—', 'max_total_tokens': '—', 'failed_requests': 0}
     finally:
@@ -36,15 +38,15 @@ def test_supplier_errors_recover_at_actual_submission_threshold_without_latching
         chunk = launch(instance, runtime)
         for step in (60, 120):
             done(instance)
-            assert instance.policy(chunk, {}, runtime) is chunk
+            assert_action_equal(failure_step(instance, chunk, {}, runtime), chunk)
             assert runtime.finishes == []
             runtime.consumed_actions = step + 59
-            instance.policy(chunk, {}, runtime)
+            failure_step(instance, chunk, {}, runtime)
             assert len(provider.calls) == step // 60
             runtime.consumed_actions = step + 60
-            instance.policy(chunk, images(), runtime)
+            failure_step(instance, chunk, images(), runtime)
         done(instance)
-        instance.policy(chunk, {}, runtime)
+        failure_step(instance, chunk, {}, runtime)
         assert len(runtime.finishes) == 1
         assert instance.monitor()['failed_requests'] == 2
         assert instance.monitor()['avg_http_s'] == instance.monitor()['avg_total_tokens'] == '—'
@@ -65,14 +67,14 @@ def test_timeout_stays_in_flight_counts_once_and_never_accepts_late_true(monkeyp
         clock[0] = 104.
         runtime.consumed_actions = 180
         for _ in range(3):
-            assert instance.policy(chunk, {}, runtime) is chunk
+            assert_action_equal(failure_step(instance, chunk, {}, runtime), chunk)
         assert instance.monitor()['failed_requests'] == 1
         assert instance.monitor()['in_flight'] == len(provider.calls) == 1
         gate.set()
         done(instance)
         assert instance.monitor()['in_flight'] == 0
         assert instance.monitor()['failed_requests'] == 1
-        instance.policy(chunk, images(90), runtime)
+        failure_step(instance, chunk, images(90), runtime)
         done(instance)
         assert len(provider.calls) == 2
         assert [item.step for item in provider.calls[1]] == [0, 60, 180]
@@ -90,12 +92,12 @@ def test_reset_clears_episode_before_drain_and_old_completion_cannot_add_metrics
     try:
         chunk = launch(instance, runtime)
         done(instance)
-        instance.policy(chunk, {}, runtime)
+        failure_step(instance, chunk, {}, runtime)
         runtime.consumed_actions = 120
-        instance.policy(chunk, images(), runtime)
+        failure_step(instance, chunk, images(), runtime)
         wait(lambda: len(instance.provider.calls) == 2)
         assert instance.monitor()['failed_requests'] == 1
-        resetter = threading.Thread(target=instance.reset_context)
+        resetter = threading.Thread(target=instance.reset)
         resetter.start()
         wait(lambda: instance.monitor()['failed_requests'] == 0)
         assert instance.monitor()['in_flight'] == 1
@@ -117,10 +119,10 @@ def test_coding_errors_are_faults_and_do_not_increment_supplier_failures():
         chunk = launch(instance, runtime)
         done(instance)
         with pytest.raises(RuntimeError, match='检查异常'):
-            instance.policy(chunk, {}, runtime)
+            failure_step(instance, chunk, {}, runtime)
         assert instance.monitor()['failed_requests'] == 0
         with pytest.raises(RuntimeError):
-            instance.policy(chunk, {}, runtime)
+            failure_step(instance, chunk, {}, runtime)
     finally:
         instance.close()
 
@@ -138,7 +140,7 @@ def test_late_local_coding_failure_stays_fault_without_supplier_failure_sample(m
         gate.set()
         done(instance)
         with pytest.raises(RuntimeError):
-            instance.policy(chunk, {}, runtime)
+            failure_step(instance, chunk, {}, runtime)
         assert instance.monitor()['failed_requests'] == 0
     finally:
         gate.set()
@@ -164,12 +166,12 @@ def test_on_time_true_verdict_is_not_timed_out_by_blocked_completion_output(monk
         assert instance._request['diagnostics']['finished_mono_s'] == 100.
         clock[0] = 105.
         for _ in range(3):
-            assert instance.policy(chunk, {}, runtime) is chunk
+            assert_action_equal(failure_step(instance, chunk, {}, runtime), chunk)
             assert instance.monitor()['failed_requests'] == 0
             assert instance.monitor()['in_flight'] == 1
         output_release.set()
         done(instance)
-        instance.policy(chunk, {}, runtime)
+        failure_step(instance, chunk, {}, runtime)
         assert len(runtime.finishes) == 1
         assert instance.monitor()['in_flight'] == instance.monitor()['failed_requests'] == 0
         assert 'llm_failure.collection.timeout' not in capsys.readouterr().out
@@ -200,19 +202,19 @@ def test_provisional_timeout_is_retracted_when_completion_is_local_fault(monkeyp
         wait(lambda: provider.calls)
         clock[0] = 104.
         for _ in range(3):
-            assert instance.policy(chunk, {}, runtime) is chunk
+            assert_action_equal(failure_step(instance, chunk, {}, runtime), chunk)
         assert instance.monitor()['failed_requests'] == 1
         gate.set()
         assert output_entered.wait(2)
         assert instance.monitor()['in_flight'] == 1
         assert instance.monitor()['failed_requests'] == 0
         # A completed local fault cannot be counted again while its output waits.
-        instance.policy(chunk, {}, runtime)
+        failure_step(instance, chunk, {}, runtime)
         assert instance.monitor()['failed_requests'] == 0
         output_release.set()
         done(instance)
         with pytest.raises(RuntimeError):
-            instance.policy(chunk, {}, runtime)
+            failure_step(instance, chunk, {}, runtime)
         assert instance.monitor()['in_flight'] == instance.monitor()['failed_requests'] == 0
         assert runtime.finishes == []
     finally:
@@ -242,11 +244,11 @@ def test_actual_on_time_completion_overrides_timeout_before_publication(monkeypa
         chunk = launch(instance, runtime)
         assert completion_captured.wait(2)
         clock[0] = 105.
-        instance.policy(chunk, {}, runtime)
+        failure_step(instance, chunk, {}, runtime)
         assert instance.monitor()['failed_requests'] == 1
         publish.set()
         done(instance)
-        instance.policy(chunk, {}, runtime)
+        failure_step(instance, chunk, {}, runtime)
         assert len(runtime.finishes) == 1
         assert instance.monitor()['failed_requests'] == 0
     finally:

@@ -23,7 +23,8 @@ def held_language_policy(tmp_path, request):
     with (directory / 'main.py').open('a') as file:
         file.write('''
 from .test_backend import Model
-from .runtime import OptimizedPolicy as RealPolicy
+from pathlib import Path
+RealPolicy = Policy
 import time
 import numpy as np
 
@@ -54,9 +55,9 @@ class HeldLanguage(Model):
         yield
         self.event('language_end')
 
-def OptimizedPolicy(config, *, policy_config, project_root):
-    root = Path(policy_config['params']['model_config_path']).parent
-    return RealPolicy(config, backend=HeldLanguage(root), policy_config=policy_config, project_root=project_root)
+class Policy(RealPolicy):
+    def __init__(self):
+        super().__init__(backend_factory=lambda model: HeldLanguage(Path(model['model']['checkpoint']).parent))
 ''')
     robot_type = 'arx_lift2' if source.name == 'a2_optimized_lift2' else 'arx_acone'
     path = model_file(directory, x=8, robot_type=robot_type)

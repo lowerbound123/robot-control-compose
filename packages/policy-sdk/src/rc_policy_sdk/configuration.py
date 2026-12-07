@@ -4,7 +4,7 @@ import copy
 import json
 import threading
 
-from .wire import encode_message
+from .serialization import encode_message
 from .catalog import validate_connector_switch_settings
 
 IMMUTABLE_FIELDS = {"schema_version", "id", "hot_reloadable", "tui_commands", "kind", "timeouts", "help", "help_details", "config_hints"}
@@ -122,3 +122,33 @@ def apply_patch(config, patch):
     assignments = prepare_patch(config, patch)
     for parent, name, value in assignments:
         parent[name] = value
+
+
+def command_candidate(config, effect, patch):
+    """Build the detached params-leaf candidate for a declared command effect."""
+    from .commands import COMMAND_EFFECTS
+    if effect not in COMMAND_EFFECTS:
+        raise ValueError(f'unknown command effect: {effect}')
+    if not isinstance(patch, dict) or (not patch and effect != 'reinitialize_policy'):
+        raise ValueError(f'{effect} requires a params leaf patch')
+    candidate = copy.deepcopy(config)
+    hot_paths = config.get('hot_reloadable', ())
+    for path, value in patch.items():
+        if not isinstance(path, str) or not path.startswith('params.'):
+            raise ValueError(f'{effect} may change only existing params.* leaves')
+        parent = candidate
+        parts = path.split('.')
+        for part in parts[:-1]:
+            if not part or not isinstance(parent, dict) or part not in parent:
+                raise ValueError(f'unknown config field: {path}')
+            parent = parent[part]
+        leaf = parts[-1]
+        if not leaf or not isinstance(parent, dict) or leaf not in parent:
+            raise ValueError(f'unknown config field: {path}')
+        if isinstance(parent[leaf], dict) or isinstance(value, dict):
+            raise ValueError(f'{effect} must address existing params.* leaves')
+        if (path in hot_paths) != (effect == 'update_config'):
+            kind = 'hot' if effect == 'update_config' else 'cold'
+            raise ValueError(f'{effect} requires {kind} params: {path}')
+        parent[leaf] = copy.deepcopy(value)
+    return candidate

@@ -1,3 +1,4 @@
+from llm_failure_helpers import initialize_failure, failure_step, assert_action_equal
 import json
 import threading
 
@@ -16,9 +17,9 @@ def events(capsys):
 
 def launch(instance, runtime):
     chunk = [[0.] * 14]
-    instance.policy(chunk, images(), runtime)
+    failure_step(instance, chunk, images(), runtime)
     runtime.consumed_actions += 60
-    instance.policy(chunk, images(), runtime)
+    failure_step(instance, chunk, images(), runtime)
     return chunk
 
 
@@ -34,7 +35,7 @@ def test_every_real_query_has_unique_id_instance_and_independent_collection_time
         chunk = launch(instance, runtime)
         done(instance)
         clock[0] = 120.
-        instance.policy(chunk, {}, runtime)
+        failure_step(instance, chunk, {}, runtime)
         first = events(capsys)
         assert [value['event'] for value in first] == [
             'llm_failure.request.started', 'llm_failure.request.completed', 'llm_failure.collection.accepted']
@@ -50,9 +51,9 @@ def test_every_real_query_has_unique_id_instance_and_independent_collection_time
         assert collected['collection_wait_s'] == 20.
         assert collected['finished_mono_s'] == 100.
         runtime.consumed_actions = 420
-        instance.policy(chunk, images(), runtime)
+        failure_step(instance, chunk, images(), runtime)
         done(instance)
-        instance.policy(chunk, {}, runtime)
+        failure_step(instance, chunk, {}, runtime)
         second = events(capsys)
         assert first[0]['query_id'] != second[0]['query_id']
         assert len(provider.calls) == 2
@@ -72,7 +73,7 @@ def test_uncollected_result_is_discarded_on_invalidation(operation, answer, caps
         gate.set()
         done(instance)
         if operation == 'reset':
-            instance.reset_context()
+            instance.reset()
         else:
             instance.close()
         values = events(capsys)
@@ -101,7 +102,7 @@ def test_pending_timeout_logs_once_and_eventual_completion_is_still_recorded(mon
         wait(lambda: provider.calls)
         clock[0] = 104.
         for _ in range(2):
-            assert instance.policy(chunk, {}, runtime) is chunk
+            assert_action_equal(failure_step(instance, chunk, {}, runtime), chunk)
         before = events(capsys)
         assert [value['event'] for value in before] == [
             'llm_failure.request.started', 'llm_failure.collection.timeout']
@@ -138,7 +139,7 @@ def test_result_that_completed_after_deadline_is_discarded(monkeypatch, capsys):
         gate.set()
         done(instance)
         clock[0] = 109.
-        assert instance.policy(chunk, {}, runtime) is chunk
+        assert_action_equal(failure_step(instance, chunk, {}, runtime), chunk)
         values = events(capsys)
         assert [value['event'] for value in values] == [
             'llm_failure.request.started', 'llm_failure.request.completed', 'llm_failure.collection.discarded']
@@ -164,7 +165,7 @@ def test_provider_error_is_recorded_before_next_policy_callback_and_redacted(cap
             'llm_failure.request.started', 'llm_failure.request.error']
         assert secret not in json.dumps(before)
         assert '[REDACTED]' in before[1]['error']
-        assert instance.policy(chunk, {}, runtime) is chunk
+        assert_action_equal(failure_step(instance, chunk, {}, runtime), chunk)
         after = events(capsys)
         assert after[0]['event'] == 'llm_failure.collection.discarded'
         assert after[0]['reason'] == 'provider_error'
@@ -183,7 +184,7 @@ def test_diagnostic_output_failure_does_not_change_boolean_decision(monkeypatch)
     try:
         chunk = launch(instance, runtime)
         done(instance)
-        instance.policy(chunk, {}, runtime)
+        failure_step(instance, chunk, {}, runtime)
         assert len(runtime.finishes) == 1
     finally:
         instance.close()

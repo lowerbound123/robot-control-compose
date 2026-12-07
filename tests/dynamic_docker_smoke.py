@@ -1,5 +1,6 @@
 """Host launcher for isolated live Docker acceptance; no hardware or provider access."""
 from config_helpers import read_config
+from source_helpers import write_fixture_bundle
 import json
 import os
 from pathlib import Path
@@ -14,23 +15,33 @@ from source_helpers import (
 )
 
 ROOT=Path(__file__).resolve().parents[1]
-POLICY='''import sys,time
+POLICY = '''
+import sys,time
 from pathlib import Path
+from rc_policy_sdk import BasePolicy, PolicyCapabilities
 type Number = float
-def initialize(config):
-    if config['params'].get('fail'): raise RuntimeError('injected initialize failure')
-    return {'frames':0,'marker':0,'identity':config['id'],'source':str(Path(__file__).resolve().parent),
-            'delay':config['params'].get('release_delay',0),'external':Path('/external/marker').read_text()}
-def policy(context,state,action_chunk,images,config):
-    assert all(not image.flags.writeable for image in images.values())
-    context['frames']+=1
-    return [state['qpos']]
-def reset_context(context):pass
-def release(context):
-    if context:time.sleep(context['delay'])
-def info(context):return {**context,'python':list(sys.version_info[:2])}
-def mark(context, value):context['marker']=value
-def monitor(context):return {'identity':context['identity'],'marker':context['marker']}
+class Policy(BasePolicy):
+    capabilities = PolicyCapabilities(monitor=True)
+    def initialize(self, config, *, services):
+        super().initialize(config, services=services)
+        self.delay = 0
+        if config['params'].get('fail'): raise RuntimeError('injected initialize failure')
+        self.frames, self.marker = 0, 0
+        self.identity = config['id']
+        self.source = str(Path(__file__).resolve().parent)
+        self.delay = config['params'].get('release_delay', 0)
+        self.external = Path('/external/marker').read_text()
+    def step(self, state, action_chunk, images, *, call):
+        assert all(not image.flags.writeable for image in images.values())
+        self.frames += 1
+        return self.make_result([state['qpos']])
+    def close(self): time.sleep(getattr(self, 'delay', 0))
+    def info(self):
+        return {'frames': self.frames, 'marker': self.marker, 'identity': self.identity,
+                'source': self.source, 'delay': self.delay, 'external': self.external,
+                'python': list(sys.version_info[:2])}
+    def mark(self, value): self.marker = value
+    def monitor(self): return {'identity': self.identity, 'marker': self.marker}
 '''
 
 
@@ -60,6 +71,7 @@ def main():
     for name,params in [('a',{}),('b',{}),('c',{}),('failed',{'fail':True}),('slow',{'release_delay':40})]:
         folder=directory/'policy'/name;folder.mkdir()
         (folder/'main.py').write_text(POLICY)
+        write_fixture_bundle(folder)
         (folder/'policy.yaml').write_text(json.dumps(dict(schema_version=3,execution=dict(mode='sync',call_every_actions=1,control_mode='qpos'),params=params,
             tui_commands={'info':dict(handler='info',args=[],help='context',timeout_s=2),
                           'mark':dict(handler='mark',args=['int'],help='mark this instance',timeout_s=2)})))

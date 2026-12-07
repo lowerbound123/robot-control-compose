@@ -1,10 +1,9 @@
 from functools import partial
 from rc_policy_sdk.testing import FixedActionBackend, expect_joints
-from unittest.mock import patch
 import json
 from pathlib import Path
 
-from rc_policy_sdk.testing import PolicyContractCase, example_config, load_entry
+from rc_policy_sdk.testing import PolicyContractCase, example_config
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -61,12 +60,11 @@ def checkpoint_fixture(root, horizon=50, execute=None):
 
 
 def build_case(tmp_path):
-    entry = load_entry(ROOT, sources=('src',))
+    from rc_pi05_policy import Pi05Policy
     config = example_config(ROOT)
     path, *_ = checkpoint_fixture(tmp_path, horizon=8)
     config['params']['model_config_path'] = str(path)
     backend = FixedActionBackend(8)
-    adapter = patch.object(entry, 'AsyncPi05Policy', partial(entry.AsyncPi05Policy, backend=backend))
-    return PolicyContractCase(entry, config, expect_joints(backend.chunk_size, grippers=(5.0, 5.0)), backend=adapter,
+    return PolicyContractCase(partial(Pi05Policy, backend=backend), config, expect_joints(backend.chunk_size, grippers=(5.0, 5.0)),
                               after_release=backend.verify_closed,
                               inject_timeout=backend.inject_timeout)

@@ -15,7 +15,7 @@ RUN --mount=type=bind,from=wheels,source=/wheels,target=/wheels \
 WORKDIR /workspace
 
 RUN --mount=type=bind,from=sdk-wheels,target=/sdk-wheels,ro \
-    python -m pip install --no-index --find-links=/sdk-wheels rc-policy-sdk==0.19.0 && python -m pip check
+    python -m pip install --no-index --find-links=/sdk-wheels 'rc-policy-sdk[host]==0.20.0' && python -m pip check
 WORKDIR /workspace/policy/openwam_maas_lift2
 COPY . ./
 ENV PYTHONPATH=/workspace/policy/openwam_maas_lift2/src

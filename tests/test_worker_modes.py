@@ -11,17 +11,16 @@ from rc_policy_sdk.images import ImagePool
 def test_real_worker_mixed_output_and_remaining_input(tmp_path, mode):
     directory = tmp_path / "policy"
     directory.mkdir()
-    (directory / "main.py").write_text('''
-def initialize(config): return None
-def reset_context(context): pass
-def release(context): pass
-def policy(context, state, action_chunk, images, config):
-    if config["execution"]["control_mode"] == "epos":
-        assert action_chunk == []
-        return [state["eef"]]
-    assert action_chunk == {"actions": [], "modes": []}
-    return {"actions": [state["qpos"], state["eef"]], "modes": ["qpos", "epos"]}
-''')
+    (directory / "main.py").write_text("""
+from rc_policy_sdk import BasePolicy
+class Policy(BasePolicy):
+    def step(self, state, action_chunk, images, *, call):
+        if self.policy_config['execution']['control_mode'] == 'epos':
+            assert action_chunk == []
+            return self.make_result([state['eef']])
+        assert action_chunk == {'actions': [], 'modes': []}
+        return self.make_result({'actions': [state['qpos'], state['eef']], 'modes': ['qpos', 'epos']})
+""")
     (directory / "main.py").with_name("compose.yaml").write_text("services:\n  policy:\n    image: fixture:local\n")
     config = {"id": "mixed",  "params": {}, "execution": {"control_mode": mode}}
     worker = PolicyProcess(directory, config, python_command=[sys.executable])

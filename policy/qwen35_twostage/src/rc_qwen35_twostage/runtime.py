@@ -10,21 +10,21 @@ from .configuration import load_model_config, resolve_config_path
 
 class AsyncQwenPolicy(AsyncChunkPolicy):
     def __init__(self, config, *, policy_config=None, backend=None, project_root=None):
-        self.config = copy.deepcopy(config)
+        self.model_config = copy.deepcopy(config)
         # SDK hot patches update this manifest in place after validation.
         self.policy_config = policy_config if policy_config is not None else {}
         self.project_root = Path(project_root or Path.cwd()).resolve()
         self.workflow = config['model']['workflow']
         if backend is None:
             from .backend import Qwen35Backend
-            backend = Qwen35Backend(self.config)
+            backend = Qwen35Backend(self.model_config)
         super().__init__(backend, instruction=self._task_instruction(),
                          chunk_size=50, request_when_remaining=30,
-                         inference_timeout_s=self.config['execution']['inference_timeout_s'])
+                         inference_timeout_s=self.model_config['execution']['inference_timeout_s'])
 
     def _task_instruction(self):
         task = self.policy_config.get('params', {}).get('task')
-        return self.config['runtime']['instruction'] if task is None else task
+        return self.model_config['runtime']['instruction'] if task is None else task
 
     def step(self, state, action_chunk, images, *, runtime):
         if self._failure is not None:

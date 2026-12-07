@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rc-llm-direction"
-version = "0.1.0"
+version = "0.2.0"
 description = "Three-camera LLM decisions converted into absolute robot epos chunks"
 requires-python = ">=3.11"
-dependencies = ["httpx2>=2,<3", "ruamel.yaml==0.19.1", "numpy>=1.26,<3", "Pillow>=10.3", "scipy>=1.11", "openai>=3.26,<4"]
+dependencies = ["rc-policy-sdk>=0.20.0,<0.21", "httpx2>=2,<3", "ruamel.yaml==0.19.1", "numpy>=1.26,<3", "Pillow>=10.3", "scipy>=1.11", "openai>=3.26,<4"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

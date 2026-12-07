@@ -1,16 +1,15 @@
 from functools import partial
 from rc_policy_sdk.testing import FixedActionBackend, expect_joints
-from unittest.mock import patch
 import json
 from pathlib import Path
 
-from rc_policy_sdk.testing import PolicyContractCase, example_config, load_entry
+from rc_policy_sdk.testing import PolicyContractCase, example_config
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def build_case(tmp_path):
-    entry = load_entry(ROOT, sources=('src',))
+    from rc_qwen35_twostage import Qwen35TwoStagePolicy
     config = example_config(ROOT)
     weights = tmp_path / 'weights'
     weights.mkdir()
@@ -23,7 +22,6 @@ def build_case(tmp_path):
                                    'runtime': {'instruction': 'contract'}}))
     config['params']['model_config_path'] = str(profile)
     backend = FixedActionBackend(50)
-    adapter = patch.object(entry, 'AsyncQwenPolicy', partial(entry.AsyncQwenPolicy, backend=backend))
-    return PolicyContractCase(entry, config, expect_joints(backend.chunk_size, grippers=(6.15, 13.15)), backend=adapter,
+    return PolicyContractCase(partial(Qwen35TwoStagePolicy, backend=backend), config, expect_joints(backend.chunk_size, grippers=(6.15, 13.15)),
                               after_release=backend.verify_closed,
                               inject_timeout=backend.inject_timeout)

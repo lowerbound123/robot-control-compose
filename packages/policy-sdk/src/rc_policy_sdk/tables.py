@@ -8,7 +8,7 @@ The normal wire frame budget applies to each detached output snapshot.
 from dataclasses import dataclass, field
 import json
 
-from .wire import encode_message, _object
+from .serialization import encode_message, _object
 
 
 def _snapshot(value):

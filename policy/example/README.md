@@ -1,6 +1,6 @@
 # 用 example 验证 RC
 
-在仓库根目录用测试环境的 Python 运行：
+按改动选择定向用例；只有本轮明确授权完整 example 验收后，才在仓库根目录运行以下入口：
 
 ```bash
 python3 scripts/test_scope.py
@@ -34,14 +34,14 @@ policy example table-stats
 
 RC / SDK 0.18 的 `policy example table-stats` 将同一完整快照附加为三张表：实例统计、观测与执行、只读图像摘要。整条复制和 operation / HTTP MCP 业务回执仍是原始 JSON，拖选复制表格的逻辑文字。已有本机 `policy.yaml` 需要由用户从模板补入 `table-stats` 注册，setup 不会覆盖私有清单；schema 仍为 3。
 
-主动表格日志默认关闭，普通初始化提示和按间隔输出的推理文字保持不变。开启方式如下；两项都是普通配置提交，保留 context 和进程：
+主动表格日志默认关闭，按间隔输出推理文字。开启方式如下；两项都是普通配置提交，保留 context 和进程：
 
 ```text
 policy example config set params.log_every_n_calls 10
 policy example config set params.table_logs true
 ```
 
-开启后 policy 与 observe 各自每 10 次调用输出一次表格；下一次初始化还会输出一次初始化表。缺少 `table_logs` 的旧配置按 false 处理。关闭用 `policy example config set params.table_logs false`。主动日志是有界的尽力发送诊断，不能作为动作、初始化或持久化成功的确认。接口与能力协商见[策略作者规范](../../docs/policy-authoring.md#结构化表格输出018)。
+开启后 policy 与 observe 各自每 10 次调用输出一次表格；下一次初始化还会输出一次初始化表。缺少 `table_logs` 的旧配置按 false 处理。关闭用 `policy example config set params.table_logs false`。主动日志是有界的尽力发送诊断，不能作为动作、初始化或持久化成功的确认。接口与能力协商见[策略作者规范](../../docs/policy-authoring.md#表格输出)。
 
 ## 可以验证什么
 
@@ -52,7 +52,7 @@ policy example config set params.table_logs true
 | 配置与日志 | `policy example config set params.message "新消息"`、`policy example config set params.log_every_n_calls 2`、`policy example example` | 普通应用保留 worker、context 与配置引用。重复节点用 `policy example-1 config set params.message "新消息"` 只修改指定实例。原 custom 命令 `policy example set-message "新消息"` 保留原效果。 |
 | 表格诊断 | `policy example table-stats`、`policy example config set params.table_logs true` | 显式命令返回完整 JSON 并附表格；主动日志按推理/观测各自计数采样，重复实例分别保留身份和复制内容。 |
 | 配置后重置 | `policy example config set params.reset_token 1` | handler 只修改候选配置并登记 reset；返回后才清空目标实例的统计与待发结果，保留 context。 |
-| 主动暂停与结束 | 先 `resume`，再 `policy example next-result pause 人工检查`、`policy example next-result completed 成功` 或 `policy example next-result terminated 未完成`（每次分别运行） | 下一轮推理提交一次请求。整条链成功后由 RC 丢弃结束轮动作、清空缓存并暂停。reset_context 会清除旧请求。 |
+| 主动暂停与结束 | 先 `resume`，再 `policy example next-result pause 人工检查`、`policy example next-result completed 成功` 或 `policy example next-result terminated 未完成`（每次分别运行） | 下一轮推理提交一次请求。整条链成功后由 RC 丢弃结束轮动作、清空缓存并暂停。reset 会清除旧请求。 |
 | 异常与恢复 | 在 mock 上运行中执行 `policy example next-result fault 演练`，观察 `status`，再 `policy example retry` | 故障走 RC 原有清理流程；MCP 已持有的控制权不会被 policy 抢回。 |
 | 全局状态 | `policy example shared-read`，再 `policy example shared-write "新值" <刚读到的版本>` | 只更新共享键 `example_note`。其他实例可读，过期版本报冲突且不修改。 |
 | 录制与快照 | `record start`、`resume`、`snapshot`、`record stop` | 录制目录有反馈、实际发送的动作、policy 追踪与图片；snapshot 生成三张原图和 state.json。 |
@@ -60,7 +60,7 @@ policy example config set params.table_logs true
 
 ## 策略自行决定配置效果
 
-`policy <实例> config set <key> <value>` 将 key 与原始 value 文本交给该策略的 `configure(context, config, key, value, callback)`。`config` 是独立候选副本；handler 不修改运行中的 context、模型或服务。处理完后不调用 callback 表示普通应用，`callback("reset")` 请求重置，`callback("reinitialize")` 请求同进程重新初始化。动作在 handler 返回后执行。
+`policy <实例> config set <key> <value>` 将 key 与原始 value 文本交给该策略的 `configure(self, candidate, key, raw_value, callback)`。`candidate` 是独立候选副本；方法不得修改运行中的 Policy 对象、模型或服务。处理完后不调用 callback 表示普通应用，`callback("reset")` 请求重置，`callback("reinitialize")` 请求同进程重新初始化。生命周期操作在 `configure` 返回后执行。
 
 内置策略使用完整的 `params.xxx` 与 `execution.xxx` 名称。值支持 JSON（例如 `null`、`4`、`"带空格的文本"`），字符串也可用单引号或不加引号的整段文字。若字符串看起来是 JSON 数字、布尔或 null，请加引号保留字符串类型。未知 key、不可变元数据以及业务不允许的值会被拒绝。新配置入口不使用 `hot_reloadable` 白名单；旧 custom 命令仍遵守其声明的效果。
 
@@ -73,12 +73,12 @@ policy example config set params.table_logs true
 | qwen35_single / qwen35_twostage / qwen35_history | `params.task` | reset；非空文本或 `null`（恢复模型配置中的默认任务），清除旧任务的动作/历史。 |
 | qwen35_single / qwen35_twostage / qwen35_history / pi05 / internvla_maas | `params.model_config_path` | 先只读验证对应模型配置，再 reinitialize；不在 handler 中加载模型。 |
 | llm_direction / llm_failure | 已有 `params` 字段 | reinitialize，因为运行时保留独立参数副本；供应商路径先验证配置文件。failure 的 task/prompt 属于供应商配置，不能作为 params 修改。 |
-| 所有可执行来源 | `execution.mode`、`execution.call_every_actions` | 普通应用；模式为 sync/async，周期为正整数。保留动作缓存与策略上下文；是否推理由策略自行决定。 |
+| 所有可执行来源 | `execution.mode`、`execution.call_every_actions` | 普通应用；模式为 sync/async，周期为正整数。保留动作缓存、Policy 对象与 context 绑定；是否推理由策略自行决定。 |
 | 所有可执行来源 | `execution.control_mode`、`execution.tui_command_workers` | reinitialize；workers 为正整数。example/failure 支持 qpos、epos、mixed；direction 仅支持 epos；其他来源仅支持 qpos。 |
 
 用 `policy <实例> config show` 查看已提交配置，`policy <实例> config save` 写回来源目录。重初始化失败不会自动冷重载，需手动执行 `policy <实例> retry`。
 
-`policy()` 和 `observe()` 只在各自回调内读取只读 NumPy 图像；摘要中的 shape、时间戳和首像素均已脱离映射。回调结束不保存图像、视图或推理 runtime。观测、命令、monitor 可以与推理并发；只有 RC 控制线程发送动作并消费缓存。
+`step()` 和 `observe()` 只在各自回调内读取只读 NumPy 图像；摘要中的 shape、时间戳和首像素均已脱离映射。回调结束不保存图像、视图或每轮 `PolicyCall`。观测、命令、`monitor()` 可以与 `step()` 并发；只有 RC 控制线程发送动作并消费缓存。
 
 ## 原生链和 MCP 交还
 
@@ -93,9 +93,9 @@ policy example-1 set-chunk-size 3
 policy example-1 config save
 ```
 
-同一来源在链里分别是 `example-0` 和 `example-1`，每个实例有独立容器、host、执行进程和 context。`policy example-1 set-chunk-size 3` 只重建第二个实例。`policy example-1 set-chunk-size-all 3` 使用相同 handler 并重建两个容器。两种命令都只修改第二个实例的参数。`policy example-1 config save` 把选中实例的配置写回来源 `policy/example/policy.yaml`；两个实例并存时不能用含糊的 `policy example config save`。在 TUI 中也可用 `policy manage` 编辑、保存和应用同样的链。
+同一来源在链里分别是 `example-0` 和 `example-1`，每个运行实例有独立容器、host、执行进程、Policy 对象和 context 绑定。`policy example-1 set-chunk-size 3` 只重建第二个实例。`policy example-1 set-chunk-size-all 3` 使用相同 handler 并重建两个容器。两种命令都只修改第二个实例的参数。`policy example-1 config save` 把选中实例的配置写回来源 `policy/example/policy.yaml`；两个实例并存时不能用含糊的 `policy example config save`。在 TUI 中也可用 `policy manage` 编辑、保存和应用同样的链。
 
-`policy example-1 reinitialize` 使用当前配置，`policy example-1 config set params.chunk_size 3` 使用策略验证后的候选配置。用 `policy example-1 example` 比较执行前后的 `module_id` 与 `context_id`，可以看到同一模块中创建了新 context。两条命令结束后均等待 `resume`。
+`policy example-1 reinitialize` 使用当前配置，`policy example-1 config set params.chunk_size 3` 使用策略验证后的候选配置。用 `policy example-1 example` 比较执行前后的 `module_id` 与 `context_id`，可以看到在同一执行进程和已加载模块中销毁了旧 Policy 对象并创建了新 Policy 对象与新 context 绑定。两条命令结束后均等待 `resume`。
 
 在启用 MCP 的 mock RC 中可验证一次完整的交接：
 
@@ -111,7 +111,7 @@ mcp get_policy_result
 
 ## 外部图像读者（可选）
 
-[外部 reader 客户端](remote_reader.py) 通过 `params.reader_url` 配置并重新初始化后启用，只向能共享同一 POSIX IPC 的演示服务传描述符。默认空地址不会发请求。example 先获取服务实例及代次、注册 owner，再为每次读取单独保留租约；只有 instance、owner、request 全部匹配且明确确认释放后才调用 `release_images`。断连或错误回执会报错，不能在 finally 里猜测读者已退出。
+[外部 reader 客户端](src/rc_example_policy/remote_reader.py) 通过 `params.reader_url` 配置并重新初始化后启用，只向能共享同一 POSIX IPC 的演示服务传描述符。默认空地址不会发请求。example 先获取服务实例及代次、注册 owner，再为每次读取单独保留租约；只有 instance、owner、request 全部匹配且明确确认释放后才调用 `release_images`。断连或错误回执会报错，不能在 finally 里猜测读者已退出。
 
 默认套件会自行启动并清理[本地参考读者](../../tests/example_reader.py)，实际映射帧并验证错误回执不会回收该帧。手动接入时，RC 和策略都必须能访问同一 reader URL（各容器的 localhost 不互通）。
 
@@ -126,11 +126,11 @@ python3 tests/example_docker_smoke.py --evidence-dir /tmp/example-evidence
 
 手动部署使用完后在 RC 输入 `exit`，再运行 `./scripts/compose.sh down`。mock、容器和 ROS 仿真验收均不代替真机或真实模型验收。
 
-## 独立构建与离线回调
+## 独立构建与离线合同
 
-本目录构建的镜像包含策略代码和已安装的 `rc-policy-sdk==0.19.0`。本策略无需模型权重。
+本目录构建的在线镜像包含策略包与已安装的 `rc-policy-sdk[host]==0.20.0`，无需模型权重。
 
-在本目录运行以下命令，`RC_SDK_WHEELS` 指向发行包的 SDK wheel 目录。
+在本目录运行以下命令，`RC_SDK_WHEELS` 指向发行包的 SDK wheel 目录：
 
 ```sh
 export RC_HOST_POLICY_DIR="$PWD"
@@ -138,6 +138,14 @@ export RC_SDK_WHEELS=/path/to/release/wheels
 docker compose build policy
 ```
 
-RC 按实例启动与关闭策略。开发时在 setup 加入 `--policy-dev example` 可启用整目录覆盖。也可将覆盖文件中的 bind 改为所需的模块或子目录。单文件 bind 经宿主侧原子替换后，需重建该实例才能读取新 inode。
+RC 按运行实例启动与关闭策略容器。开发时在 setup 加入 `--policy-dev example` 可启用整目录源码覆盖；也可将覆盖文件中的 bind 改为所需的模块或子目录。单文件 bind 经宿主侧原子替换后，需重建该运行实例才能读取新 inode。
 
-在已安装该版本 SDK 的 test extra 与本策略测试依赖的环境中，从独立目录执行 `python -m pytest -q tests`。这些用例使用离线测试输入。
+在已安装 `rc-policy-sdk[test]==0.20.0` 与本策略包的环境中，从本目录执行 `python -m pytest -q tests` 运行离线合同测试。
+
+## 类接口与离线合同
+
+- **公开类**：`from rc_example_policy import ExamplePolicy`（与 `main.py` 中的 `Policy` 为同一类）；来源包版本 `0.2.0`，`bundle_version: 2`。
+- **能力与构造注入**：`PolicyCapabilities(observe=True, monitor=True, configure=True)`；构造器 `ExamplePolicy(*, reader_factory=None)` 支持无参构造或注入外部 reader 替身工厂。
+- **`policy_root` 与所需图片**：无本地模型文件依赖；`step()` 与 `observe()` 对传入的任意相机集合记录摘要（shape、dtype、采集时间戳、只读标记与首像素），不要求固定相机名，但非空图片须提供有限采集时间。
+- **控制结果**：`next-result` 命令仅在对象内排队意图，下一轮 `step()` 返回 `PolicyResult(chunk, PauseRequest(...))` 或 `PolicyResult(chunk, FinishRequest(..., outcome='completed'|'terminated'))`（`fault` 在 `step()` 中抛 `RuntimeError`）；在线由 RC 在整链校验并释放图像后提交，离线由调用方或 `OfflinePolicySession` 检查。
+- **测试边界**：默认本地服务不支持外部 POSIX reader，设置 `params.reader_url` 会在联网前抛 `UnsupportedCapabilityError`；真实 reader 租约须通过 `--level ipc` 合同与真实 Worker/IPC 检查验证，断连不等于释放。普通 NumPy 直接调用与 `OfflinePolicySession` 用法见 [策略作者规范](../../docs/policy-authoring.md) 与 [离线执行与 Notebook](../../docs/policy-offline.md)。

@@ -25,7 +25,6 @@ def test_independent_entries_bind_workflow_and_use_registered_reload(identity, w
     validate_policy(config)
     commands = command_specs(config)
     assert commands['switch-model']['effect'] == 'reload_policy'
-    handler = resolve_handlers(module, commands)['switch-model']
     own_model = read_config(template_path(directory / 'model.json'))
     assert own_model['model']['workflow'] == workflow
     assert own_model['model']['checkpoint']
@@ -33,20 +32,25 @@ def test_independent_entries_bind_workflow_and_use_registered_reload(identity, w
     value['model']['workflow'] = workflow
     path.write_text(json.dumps(value))
     config['params']['model_config_path'] = str(path)
-    AsyncQwenPolicy = module.AsyncQwenPolicy
+    from rc_policy_sdk.offline import LocalPolicyServices
     backend = Model()
-    monkeypatch.setattr(module, 'AsyncQwenPolicy', lambda value, **kwargs: AsyncQwenPolicy(value, backend=backend, **kwargs))
-    context = module.initialize(config, runtime=metadata(0))
+    services = LocalPolicyServices(source_id=identity, instance_id='qwen-test', policy_root=directory)
+    context = module.Policy(backend=backend)
+    context.initialize(config, services=services)
     try:
-        chunk = module.policy(context, {'qpos': [0] * 14}, [], images(), config, runtime=metadata(0))
+        from rc_policy_sdk import PolicyCall
+        call = PolicyCall(observation_id='0', consumed_actions=0, control_epoch=1, config_version=1, context_id=services.identity.context_id)
+        chunk = context.step({'qpos': [0] * 14}, [], images(), call=call).chunk.actions
         assert chunk.shape == (50, 14)
-        assert handler(context, str(path)) == {'params.model_config_path': str(path)}
+        handler = resolve_handlers(context, commands)['switch-model']
+        assert handler(str(path)) == {'params.model_config_path': str(path)}
         value['model']['workflow'] = 'single' if workflow == 'two_stage' else 'two_stage'
         path.write_text(json.dumps(value))
-        with pytest.raises(ValueError, match='workflow'): handler(context, str(path))
-        module.reset_context(context)
+        with pytest.raises(ValueError, match='workflow'): handler(str(path))
+        context.reset()
     finally:
-        module.release(context)
+        context.close()
+        services.close()
     assert [name for name, _ in backend.events].count('close') == 1
 
 
@@ -62,26 +66,30 @@ def test_entry_uses_task_override_from_original_manifest(identity, workflow, mod
     value['model']['workflow'] = workflow
     path.write_text(json.dumps(value))
     config['params']['model_config_path'] = str(path)
-    from rc_qwen35_policy.runtime import AsyncQwenPolicy
+    from rc_policy_sdk.offline import LocalPolicyServices
     backend = Model()
-    monkeypatch.setattr(module, 'AsyncQwenPolicy', lambda value, **kwargs: AsyncQwenPolicy(value, backend=backend, **kwargs))
-    context = module.initialize(config, runtime=metadata(0))
+    services = LocalPolicyServices(source_id=identity, instance_id='qwen-test', policy_root=directory)
+    context = module.Policy(backend=backend)
+    context.initialize(config, services=services)
     try:
-        chunk = module.policy(context, {'qpos': [0] * 14}, [], images(), config, runtime=metadata(0))
+        from rc_policy_sdk import PolicyCall
+        call = PolicyCall(observation_id='0', consumed_actions=0, control_epoch=1, config_version=1, context_id=services.identity.context_id)
+        chunk = context.step({'qpos': [0] * 14}, [], images(), call=call).chunk.actions
         assert backend.calls[-1][2] == 'initial task'
         from rc_policy_sdk.configuration import apply_patch
         from rc_policy_sdk.commands import command_specs, resolve_handlers
         specs = command_specs(config)
         assert specs['switch-task']['effect'] == 'update_config'
-        handler = resolve_handlers(module, specs)['switch-task']
-        patch = handler(context, 'updated task')
+        handler = resolve_handlers(context, specs)['switch-task']
+        patch = handler('updated task')
         assert patch == {'params.task': 'updated task'}
         assert config['params']['task'] == 'initial task'  # Only the RC/SDK transaction commits.
         for invalid in ('', ' \n\t'):
             with pytest.raises(ValueError, match='task'):
-                handler(context, invalid)
+                handler(invalid)
         apply_patch(config, patch)
-        module.policy(context, {'qpos': [0] * 14}, chunk[1:], images(), config, runtime=metadata(1))
+        call = PolicyCall(observation_id='1', consumed_actions=1, control_epoch=1, config_version=1, context_id=services.identity.context_id)
+        context.step({'qpos': [0] * 14}, chunk[1:], images(), call=call)
         assert backend.calls[-1][2] == 'updated task'
         assert [name for name, _ in backend.events].count('load') == 1
     finally:

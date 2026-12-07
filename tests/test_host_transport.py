@@ -24,9 +24,14 @@ def wait_for(callback, timeout=8):
     raise AssertionError('host did not complete operation')
 
 
+from source_helpers import write_fixture_bundle
+
+
 class Host:
     def __init__(self, root, identity=None, *, source_policy_id=None):
         identity = identity or next(p.parent.name for p in Path(root).glob('*/main.py'))
+        for entry in Path(root).glob('*/main.py'):
+            write_fixture_bundle(entry.parent)
         assert importlib.util.find_spec('rc_policy_sdk.host') is not None, 'policy host is missing'
         self.temp = tempfile.TemporaryDirectory(prefix='rch-', dir='/tmp')
         self.socket = str(Path(self.temp.name) / 'h.sock')
@@ -62,17 +67,21 @@ class Host:
 SOURCE = '''
 import os, time
 from .helper import VALUE
-def initialize(config): return {'calls':0, 'config':config}
-def policy(context,state,action_chunk,images,config):
-    assert not images['head'].flags.writeable
-    context['calls'] += 1
-    if config['params'].get('crash'): os._exit(23)
-    if config['params'].get('retain'): context['image'] = images['head']
-    time.sleep(config['params'].get('delay', 0))
-    return [[VALUE,context['calls'],int(images['head'].sum())]+[0]*11]
-def reset_context(context): context['calls']=0
-def release(context):
-    if context: time.sleep(context['config']['params'].get('release_delay', 0))
+from rc_policy_sdk import BasePolicy
+class Policy(BasePolicy):
+    def initialize(self, config, *, services):
+        super().initialize(config, services=services)
+        self.calls = 0
+    def step(self, state, action_chunk, images, *, call):
+        assert not images['head'].flags.writeable
+        self.calls += 1
+        config = self.policy_config
+        if config['params'].get('crash'): os._exit(23)
+        if config['params'].get('retain'): self.image = images['head']
+        time.sleep(config['params'].get('delay', 0))
+        return self.make_result([[VALUE, self.calls, int(images['head'].sum())] + [0]*11])
+    def reset(self): self.calls = 0
+    def close(self): time.sleep(self.policy_config['params'].get('release_delay', 0))
 '''
 
 
@@ -80,17 +89,22 @@ def test_two_numbered_hosts_load_same_source_with_independent_contexts(tmp_path)
     source_id = 'a'
     folder = tmp_path / source_id
     folder.mkdir()
-    (folder / 'main.py').write_text('''
+    (folder / 'main.py').write_text("""
 import os
 from pathlib import Path
-def initialize(config): return {'id': config['id'], 'calls': 0}
-def policy(context, state, action_chunk, images, config):
-    context['calls'] += 1
-    return [[context['calls']] * 14]
-def reset_context(context): context['calls'] = 0
-def release(context): pass
-def info(context): return {**context, 'pid': os.getpid(), 'source': Path(__file__).parent.name}
-''')
+from rc_policy_sdk import BasePolicy
+class Policy(BasePolicy):
+    def initialize(self, config, *, services):
+        super().initialize(config, services=services)
+        self.calls = 0
+    def step(self, state, action_chunk, images, *, call):
+        self.calls += 1
+        return self.make_result([[self.calls] * 14])
+    def reset(self): self.calls = 0
+    def info(self):
+        return {'id': self.policy_config['id'], 'calls': self.calls,
+                'pid': os.getpid(), 'source': Path(__file__).parent.name}
+""")
     hosts, workers = [], []
     pool = ImagePool(cameras=('head',))
     pool.publish('head', np.zeros((2, 2), np.uint8), 1.)

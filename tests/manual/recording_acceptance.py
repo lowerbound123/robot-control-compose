@@ -32,22 +32,26 @@ CAMERAS = ('head', 'left_wrist', 'right_wrist')
 SOURCE = '''
 import base64, io, json, urllib.request
 from PIL import Image
-def initialize(config): return urllib.request.build_opener(urllib.request.ProxyHandler({}))
-def policy(context, state, action_chunk, images, config, *, runtime):
-    encoded = {}
-    for name in ('head', 'left_wrist', 'right_wrist'):
-        assert not images[name].flags.writeable
-        stream = io.BytesIO()
-        Image.fromarray(images[name]).save(stream, format='PNG', compress_level=1)
-        encoded[name] = base64.b64encode(stream.getvalue()).decode('ascii')
-    body = {'observation_id': runtime.observation_id, 'state': state, 'images_png': encoded}
-    request = urllib.request.Request(config['params']['url'], json.dumps(body).encode(),
-                                     {'Content-Type': 'application/json'})
-    with context.open(request, timeout=5) as response: result = json.load(response)
-    assert result['observation_id'] == runtime.observation_id
-    return result['actions']
-def reset_context(context): pass
-def release(context): pass
+from rc_policy_sdk import BasePolicy
+class Policy(BasePolicy):
+    def initialize(self, config, *, services):
+        super().initialize(config, services=services)
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    def step(self, state, action_chunk, images, *, call):
+        encoded = {}
+        for name in ('head', 'left_wrist', 'right_wrist'):
+            assert not images[name].flags.writeable
+            stream = io.BytesIO()
+            Image.fromarray(images[name]).save(stream, format='PNG', compress_level=1)
+            encoded[name] = base64.b64encode(stream.getvalue()).decode('ascii')
+        body = {'observation_id': call.observation_id, 'state': state, 'images_png': encoded}
+        request = urllib.request.Request(self.policy_config['params']['url'], json.dumps(body).encode(),
+                                         {'Content-Type': 'application/json'})
+        with self.opener.open(request, timeout=5) as response: result = json.load(response)
+        assert result['observation_id'] == call.observation_id
+        return self.make_result(result['actions'])
+    def close(self):
+        if hasattr(self, 'opener'): self.opener.close()
 '''
 
 ROS_SOURCE = '''
@@ -385,6 +389,8 @@ def start_policy(evidence, url, recorder):
     source = root / 'record_model'
     source.mkdir()
     (source / 'main.py').write_text(SOURCE)
+    from source_helpers import write_fixture_bundle
+    write_fixture_bundle(source)
     config = {'schema_version': 3, 'id': 'record_model', 'execution': {
         'mode': 'async', 'call_every_actions': 1, 'control_mode': 'qpos'}, 'params': {'url': url}}
     (source / 'policy.yaml').write_text(json.dumps(config))

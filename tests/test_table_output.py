@@ -6,7 +6,7 @@ import pytest
 
 from rc_policy_sdk import tables
 from rc_policy_sdk.command_runtime import CommandExecutor
-from rc_policy_sdk.runtime import PolicyRuntime
+from rc_policy_sdk.host_services import HostPolicyServices
 from rc_policy_sdk.wire import MAX_MESSAGE_BYTES, ProtocolError
 
 
@@ -82,7 +82,7 @@ def test_document_rejects_unversioned_or_ambiguous_shapes(document):
 def invoke_result(value, *, enabled=True):
     packets = []
     channel = SimpleNamespace(send=packets.append, table_output_v1=enabled)
-    executor = CommandExecutor(channel, None, {}, {"call": lambda _: value}, 1)
+    executor = CommandExecutor(channel, {}, {"call": lambda: value}, 1)
     try:
         return executor._invoke({"command_id": "cmd", "config_version": 1, "name": "call", "args": []})
     finally:
@@ -105,30 +105,30 @@ def test_runtime_logs_snapshot_current_context_version_and_request_without_contr
     packets = []
     channel = SimpleNamespace(context_id="ctx", config_version=2, table_output_v1=True,
                               send_log=lambda message: packets.append(message) or True)
-    runtime = PolicyRuntime(channel, {"context_id": "ctx", "config_version": 1, "request_id": 4, "generation": 8})
+    runtime = HostPolicyServices(channel, source_id='test', instance_id='test', policy_root='.')
     output = tables.TableOutput(result={"ok": 0}, tables=[tables.Table(columns=["ok"], rows=[[0]])])
-    assert runtime.log_table(output, level="warning") is True
+    assert runtime.logs.log_table(output, level="warning") is True
     output.result["ok"] = 9
     assert packets[0]["result"] == {"ok": 0}
-    assert {key: packets[0][key] for key in ("context_id", "config_version", "request_id", "generation")} == {
-        "context_id": "ctx", "config_version": 2, "request_id": 4, "generation": 8}
+    assert {key: packets[0][key] for key in ("context_id", "config_version")} == {
+        "context_id": "ctx", "config_version": 2}
     assert packets[0]["level"] == "warning"
     assert packets[0]["message"] == "ok\n0"
     channel.context_id = "replacement"
     with pytest.raises(RuntimeError, match="no longer active"):
-        runtime.log_table(output)
+        runtime.logs.log_table(output)
     channel.context_id = "ctx"
     channel.table_output_v1 = False
-    with pytest.raises(RuntimeError, match="upgrade"):
-        runtime.log_table(output)
+    with pytest.raises(RuntimeError, match="table output"):
+        runtime.logs.log_table(output)
 
 
 def test_runtime_rejects_non_wrapper_and_invalid_levels():
-    runtime = PolicyRuntime(SimpleNamespace(context_id=None, table_output_v1=True, send_log=lambda _: True))
+    runtime = HostPolicyServices(SimpleNamespace(context_id='ctx', config_version=1, table_output_v1=True, send_log=lambda _: True), source_id='test', instance_id='test', policy_root='.')
     with pytest.raises(TypeError):
-        runtime.log_table({"result": 1, "tables": []})
+        runtime.logs.log_table({"result": 1, "tables": []})
     with pytest.raises(ValueError):
-        runtime.log_table(tables.TableOutput(result=1, tables=[tables.Table(columns=["x"])]), level="surprise")
+        runtime.logs.log_table(tables.TableOutput(result=1, tables=[tables.Table(columns=["x"])]), level="surprise")
 
 
 def test_log_table_complete_record_obeys_frame_budget_and_no_row_truncation():
@@ -138,11 +138,11 @@ def test_log_table_complete_record_obeys_frame_budget_and_no_row_truncation():
         encode_message(message)
         packets.append(message)
         return True
-    runtime = PolicyRuntime(SimpleNamespace(context_id=None, table_output_v1=True, send_log=send))
+    runtime = HostPolicyServices(SimpleNamespace(context_id='ctx', config_version=1, table_output_v1=True, send_log=send), source_id='test', instance_id='test', policy_root='.')
     output = tables.TableOutput(result=False, tables=[tables.Table(columns=['n'], rows=[[n] for n in range(10000)])])
-    assert runtime.log_table(output)
+    assert runtime.logs.log_table(output)
     assert len(packets[0]['table_document']['tables'][0]['rows']) == 10000
     large = tables.TableOutput(result=None, tables=[tables.Table(columns=['text'], rows=[['x' * (MAX_MESSAGE_BYTES//2)]])])
     with pytest.raises(ProtocolError, match='exceeds'):
-        runtime.log_table(large)
+        runtime.logs.log_table(large)
     assert len(packets) == 1

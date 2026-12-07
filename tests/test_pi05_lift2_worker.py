@@ -20,7 +20,9 @@ SOURCE = ROOT/'policy/pi05_lift2'
 
 MODEL_BOUNDARY = '''
 import numpy as np
-_ProductionPolicy = AsyncPi05Policy
+import json
+from pathlib import Path
+_ProductionPolicy = Policy
 class FixtureBackend:
     def __init__(self, config, root):
         self.chunk_size = config['execution']['chunk_size']
@@ -39,10 +41,9 @@ class FixtureBackend:
         actions[:, 0] = .2 if instruction == 'task B' else .1
         actions[:, 6], actions[:, 13] = 2.5, 2.
         return actions
-def AsyncPi05Policy(config, *, policy_config, project_root):
-    root = Path(policy_config['params']['model_config_path']).parent
-    return _ProductionPolicy(config, policy_config=policy_config, project_root=project_root,
-                             backend=FixtureBackend(config, root))
+class Policy(_ProductionPolicy):
+    def __init__(self):
+        super().__init__(backend_factory=lambda config: FixtureBackend(config, Path(config['model']['checkpoint']).parent))
 '''
 
 

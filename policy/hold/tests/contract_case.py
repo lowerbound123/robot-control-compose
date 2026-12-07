@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def build_case(tmp_path):
-    entry = load_entry(ROOT)
+    entry = load_entry(ROOT, sources=('src',))
     config = example_config(ROOT)
     config['params']['chunk_size'] = 3
     return PolicyContractCase(entry, config, expect_joints(3))

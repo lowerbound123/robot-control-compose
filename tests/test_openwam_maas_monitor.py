@@ -15,7 +15,7 @@ def test_monitor_shows_transport_progress_and_last_valid_gripper_chunk(source):
     with peer() as server:
         module, _, ctx, _ = setup(source, server)
         def snapshot():
-            return normalize_snapshot(module.monitor(ctx))
+            return normalize_snapshot(ctx.monitor())
         try:
             initial = snapshot()
             assert initial['protocol_version'] == 2 and initial['service_origin'] == server.url
@@ -57,13 +57,13 @@ def test_monitor_shows_transport_progress_and_last_valid_gripper_chunk(source):
             failed = snapshot()
             assert failed['last_error_stage'] == 'decode' and failed['inference_errors'] == 1
             assert failed['right_gripper_raw'] == str(np.asarray(response(100)['actions'])[:, 13].tolist())
-            module.reset_context(ctx)
+            ctx.reset()
             clean = snapshot()
             assert clean['left_gripper_raw'] == clean['right_gripper_processed'] == '[]'
             assert clean['last_request_bytes'] == 0 and clean['server_latency_ms'] == '—'
             assert clean['inference_completed'] == 2
         finally:
-            module.release(ctx)
+            ctx.close()
 
 
 @pytest.mark.parametrize('source', SOURCES)
@@ -74,8 +74,8 @@ def test_invalid_optional_latency_keeps_monitor_and_actions_available(source):
             for index, latency in enumerate([False, -1, 'slow', float('nan'), 0]):
                 server.replies.put({**response(), 'latency_ms': latency})
                 assert step(ctx, 32 * index, []).shape == (32, 14)
-                values = normalize_snapshot(module.monitor(ctx))
+                values = normalize_snapshot(ctx.monitor())
                 assert values['server_latency_ms'] == (0 if index == 4 else '—')
                 assert values['inference_errors'] == 0
         finally:
-            module.release(ctx)
+            ctx.close()

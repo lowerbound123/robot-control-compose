@@ -255,10 +255,10 @@ def test_real_chain_async_check_and_mcp_ownership(setup, tmp_path, verdict, wait
     producer = root / 'producer'
     producer.mkdir()
     (producer / 'main.py').write_text('''
-def initialize(config): return None
-def policy(context, state, action_chunk, images, config): return [state['qpos']] * 180
-def reset_context(context): pass
-def release(context): pass
+from rc_policy_sdk import BasePolicy
+class Policy(BasePolicy):
+    def step(self, state, action_chunk, images, *, call):
+        return self.make_result([state['qpos']] * 180)
 ''')
     (producer / 'compose.yaml').write_text('services:\n  policy:\n    image: fixture:local\n')
     (producer / 'policy.yaml').write_text(json.dumps({'schema_version': 3, 'id': 'producer',
@@ -272,26 +272,22 @@ def release(context): pass
         (folder / 'implementation.py').write_text((folder / 'main.py').read_text())
         (folder / 'main.py').write_text(f'''
 from pathlib import Path
-from . import implementation
-def initialize(config): return implementation.initialize(config)
-def switch_provider(context, path): return implementation.switch_provider(context, path)
-def policy(context, state, action_chunk, images, config, *, runtime):
-    result = implementation.policy(context, state, action_chunk, images, config, runtime=runtime)
-    if runtime._control_requests: Path({str(marker)!r}).touch()
-    return result
-def reset_context(context): implementation.reset_context(context)
-def release(context): implementation.release(context)
+from .implementation import Policy as FailurePolicy
+class Policy(FailurePolicy):
+    def step(self, state, action_chunk, images, *, call):
+        result = super().step(state, action_chunk, images, call=call)
+        if result.control is not None: Path({str(marker)!r}).touch()
+        return result
 ''')
         tail = root / 'tail'
         tail.mkdir()
         (tail / 'main.py').write_text(f'''
 from pathlib import Path
-def initialize(config): return None
-def policy(context, state, action_chunk, images, config):
-    if Path({str(marker)!r}).exists(): raise RuntimeError('tail stage failed after finish')
-    return action_chunk
-def reset_context(context): pass
-def release(context): pass
+from rc_policy_sdk import BasePolicy
+class Policy(BasePolicy):
+    def step(self, state, action_chunk, images, *, call):
+        if Path({str(marker)!r}).exists(): raise RuntimeError('tail stage failed after finish')
+        return self.make_result(action_chunk)
 ''')
         (tail / 'compose.yaml').write_text('services:\n  policy:\n    image: fixture:local\n')
         (tail / 'policy.yaml').write_text(json.dumps({'schema_version': 3, 'id': 'tail',

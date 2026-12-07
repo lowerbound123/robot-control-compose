@@ -18,26 +18,26 @@ from test_command_controller import completed
 SOURCE = '''
 import time
 from pathlib import Path
-from rc_policy_sdk import Table, TableOutput
+from rc_policy_sdk import BasePolicy, Table, TableOutput
+
 def report(result):
     return TableOutput(result=result, tables=[Table(title='diagnostic', columns=['api_key','count'], rows=[['SECRET',0]])])
-def initialize(config, runtime):
-    validate_config(config)
-    runtime.log_table(report({'api_key':'SECRET','count':0}))
-    return config
-def validate_config(config):
-    if config['params']['value'] != 1:
-        root = Path(config['params']['root'])
-        (root/'effect-start').touch()
-        deadline = time.monotonic()+5
-        while not (root/'effect-release').exists() and time.monotonic() < deadline: time.sleep(.005)
-        if config['params']['value'] < 0: raise ValueError('effect failed')
-def policy(context, state, action_chunk, images, config): return [[0]*14]
-def reset_context(context): pass
-def release(context): pass
-def wrapped(context): return report({'api_key':'SECRET','count':0})
-def plain(context): return {'table': 0, 'tables': False, 'table_document': None}
-def change(context, value): return report({'params.value':value})
+
+class Policy(BasePolicy):
+    def initialize(self, config, *, services):
+        super().initialize(config, services=services)
+        services.logs.log_table(report({'api_key': 'SECRET', 'count': 0}))
+    def validate_config(self, config, *, policy_root):
+        if config['params']['value'] != 1:
+            root = Path(config['params']['root'])
+            (root / 'effect-start').touch()
+            deadline = time.monotonic() + 5
+            while not (root / 'effect-release').exists() and time.monotonic() < deadline: time.sleep(.005)
+            if config['params']['value'] < 0: raise ValueError('effect failed')
+    def step(self, state, action_chunk, images, *, call): return self.make_result([[0] * 14])
+    def wrapped(self): return report({'api_key': 'SECRET', 'count': 0})
+    def plain(self): return {'table': 0, 'tables': False, 'table_document': None}
+    def change(self, value): return report({'params.value': value})
 '''
 
 

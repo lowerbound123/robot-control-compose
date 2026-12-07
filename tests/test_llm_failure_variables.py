@@ -1,3 +1,4 @@
+from llm_failure_helpers import initialize_failure, failure_step, assert_action_equal
 """Prompts are bound to the same observation as their owned JPEGs."""
 import threading
 import weakref
@@ -28,7 +29,7 @@ def test_sampled_variables_reach_the_wire_without_reinterpretation(kind):
     profile = 'provider.yaml.example' if kind == 'deepseek' else f'providers/{kind}.yaml.example'
     chunk = [[0.] * 14]
     runtime = Runtime()
-    runtime.globals = shared = Shared()
+    shared = Shared()
     with model_server() as server:
         settings = provider_settings(profile=profile, base_url=server.url, task='取{$phase}',
             prompt='v={$info};time={$time};missing={$missing};bad={$bad};nan={$nan};none={$none};'
@@ -48,20 +49,21 @@ def test_sampled_variables_reach_the_wire_without_reinterpretation(kind):
             answer['probability'] = 0.25
         reply = response_for('deepseek', {'failed': False}) if kind == 'deepseek' else {'answers': [answer]}
         server.responses.extend([{'body': reply}, {'body': reply}])
-        policy = FailurePolicy(manifest(history_size=2), settings)
+        policy = initialize_failure(manifest(history_size=2), settings)
+        policy.services.globals = shared
         try:
             shared.values.update(phase='抓取', time=0, qpos='shadow', epos='shadow')
-            assert policy.policy(chunk, images(), runtime, state={'qpos': [1]}) is chunk
+            assert_action_equal(failure_step(policy, chunk, images(), runtime, state={'qpos': [1]}), chunk)
             assert shared.reads == 1
             runtime.consumed_actions = 5
-            policy.policy(chunk, {}, runtime, state={})
+            failure_step(policy, chunk, {}, runtime, state={})
             assert shared.reads == 1
 
             shared.values.update(phase='苹果{$time}{index}', time=20, info={'色': ['红', False]},
                                  bad=object(), nan=float('nan'), none=None, flag=False)
             runtime.consumed_actions = 60
             state = {'qpos': [2], 'eef': [3], 'qvel': [4], 'effort': [5], 'timestamp': 6}
-            policy.policy(chunk, images(), runtime, state=state)
+            failure_step(policy, chunk, images(), runtime, state=state)
             assert shared.reads == 2
             state['qpos'][0] = 999
             shared.values['phase'] = 'changed after submit'
@@ -85,7 +87,7 @@ def test_sampled_variables_reach_the_wire_without_reinterpretation(kind):
 
             shared.fail = True
             runtime.consumed_actions = 120
-            policy.policy(chunk, images(), runtime, state={'qpos': [7]})
+            failure_step(policy, chunk, images(), runtime, state={'qpos': [7]})
             done(policy)
             body = server.requests[1]['body']
             content = body['messages'][1]['content'] if kind == 'deepseek' else body['input'][0]['content']
@@ -102,15 +104,16 @@ def test_reserved_variables_and_escaped_input_fields_do_not_read_the_store():
     settings['input_templates'].update(task='{task};时间={$timestamp}',
         history_snapshot='{{index}} {$qpos} {{$ignored}} {index}-{index}/{step}')
     runtime = Runtime()
-    runtime.globals = shared = Shared()
+    shared = Shared()
     shared.values.update(qpos='from globals', epos='from globals', timestamp='from globals')
     provider = Provider()
-    policy = FailurePolicy(manifest(), settings, provider=provider)
+    policy = initialize_failure(manifest(), settings, provider=provider)
+    policy.services.globals = shared
     try:
         chunk = [[0.] * 14]
-        policy.policy(chunk, images(), runtime, state={'qpos': '{index}'})
+        failure_step(policy, chunk, images(), runtime, state={'qpos': '{index}'})
         runtime.consumed_actions = 60
-        policy.policy(chunk, images(), runtime, state={'eef': [3, 4]})
+        failure_step(policy, chunk, images(), runtime, state={'eef': [3, 4]})
         done(policy)
         batch, = provider.calls
         assert batch.text.task == '姿态=[3,4]/[3,4];时间='
@@ -137,18 +140,19 @@ def test_repeated_variable_is_bounded_before_a_frame_or_request_is_queued(monkey
     else:
         settings['prompt'] = large
     runtime = Runtime()
-    runtime.globals = Shared()
-    runtime.globals.values['note'] = '苹' * 16  # 96 bytes in an ASCII-escaped JSON string
+    shared = Shared()
+    shared.values['note'] = '苹' * 16  # 96 bytes in an ASCII-escaped JSON string
     provider = Provider()
-    policy = FailurePolicy(manifest(), settings, provider=provider)
+    policy = initialize_failure(manifest(), settings, provider=provider)
+    policy.services.globals = shared
     chunk = [[0.] * 14]
     try:
         if field in ('prompt', 'description'):
-            policy.policy(chunk, images(), runtime)
+            failure_step(policy, chunk, images(), runtime)
             runtime.consumed_actions = 60
         before = tuple(policy._history)
         with pytest.raises(LocalPolicyError, match='32MiB'):
-            policy.policy(chunk, images(), runtime)
+            failure_step(policy, chunk, images(), runtime)
         assert policy.pending is None and not provider.calls
         assert tuple(policy._history) == before
     finally:
@@ -159,28 +163,29 @@ def test_reset_drops_old_text_from_history_but_inflight_frames_survive_until_com
     pytest.importorskip('openai')
     gate = threading.Event()
     runtime = Runtime()
-    runtime.globals = shared = Shared()
+    shared = Shared()
     chunk = [[0.] * 14]
     with model_server() as server:
         settings = provider_settings(base_url=server.url, prompt='阶段={$phase}', timeout_s=10.)
         settings['input_templates']['camera'] = '{camera}/{$phase}'
         server.responses.extend([{'wait': gate, 'body': response_for('deepseek', {'failed': True})},
                                  {'body': response_for('deepseek', {'failed': False})}])
-        policy = FailurePolicy(manifest(history_size=2), settings)
+        policy = initialize_failure(manifest(history_size=2), settings)
+        policy.services.globals = shared
         reset = None
         try:
             shared.values['phase'] = '旧任务'
-            policy.policy(chunk, images(), runtime)
+            failure_step(policy, chunk, images(), runtime)
             frame = weakref.ref(policy._history[0])
             runtime.consumed_actions = 60
-            policy.policy(chunk, images(), runtime)
+            failure_step(policy, chunk, images(), runtime)
             assert server.received.wait(3)
             shared.values['phase'] = '新任务'
             runtime.consumed_actions = 120
-            policy.policy(chunk, {}, runtime)
+            failure_step(policy, chunk, {}, runtime)
             assert shared.reads == 2
 
-            reset = threading.Thread(target=policy.reset_context)
+            reset = threading.Thread(target=policy.reset)
             reset.start()
             wait(lambda: not policy._history)
             assert frame() is not None and reset.is_alive()
@@ -189,11 +194,11 @@ def test_reset_drops_old_text_from_history_but_inflight_frames_survive_until_com
             assert not reset.is_alive()
             wait(lambda: frame() is None)
 
-            policy.policy(chunk, images(), runtime)
+            failure_step(policy, chunk, images(), runtime)
             runtime.consumed_actions = 180
-            policy.policy(chunk, images(), runtime)
+            failure_step(policy, chunk, images(), runtime)
             done(policy)
-            policy.policy(chunk, {}, runtime)
+            failure_step(policy, chunk, {}, runtime)
             body = server.requests[1]['body']
             captions = [p['text'] for p in body['messages'][1]['content'] if 'text' in p]
             assert captions.count('head/新任务') == 2 and 'head/旧任务' not in captions
@@ -210,19 +215,20 @@ def test_only_the_request_owns_its_current_caption():
     settings = provider_settings()
     settings['input_templates']['current_snapshot'] = '当前={$volatile}'
     runtime = Runtime()
-    runtime.globals = Shared()
-    runtime.globals.values['volatile'] = 'only-needed-while-current'
+    shared = Shared()
+    shared.values['volatile'] = 'only-needed-while-current'
     provider = Provider()
-    policy = FailurePolicy(manifest(), settings, provider=provider)
+    policy = initialize_failure(manifest(), settings, provider=provider)
+    policy.services.globals = shared
     try:
         chunk = [[0.] * 14]
-        policy.policy(chunk, images(), runtime)
-        assert runtime.globals.reads == 0
+        failure_step(policy, chunk, images(), runtime)
+        assert shared.reads == 0
         runtime.consumed_actions = 60
-        policy.policy(chunk, images(), runtime)
+        failure_step(policy, chunk, images(), runtime)
         done(policy)
         current = provider.calls[0][-1]
-        assert runtime.globals.reads == 1
+        assert shared.reads == 1
         assert '2'.join(current.captions.caption) == '当前=only-needed-while-current'
         assert all('only-needed-while-current' not in '1'.join(frame.captions.caption) for frame in policy._history)
         assert policy._history[-1].images is current.images

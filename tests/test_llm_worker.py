@@ -58,10 +58,10 @@ def setup(tmp_path, monkeypatch):
             profile.write_text(json.dumps({**read_config(profile), 'base_url': server.url,
                                            'api_key': 'local-test-only', 'timeout_s': 4.}))
         (root / 'b/main.py').write_text('''
-def initialize(config): return None
-def policy(context, state, action_chunk, images, config): return action_chunk
-def reset_context(context): pass
-def release(context): pass
+from rc_policy_sdk import BasePolicy
+class Policy(BasePolicy):
+    def step(self, state, action_chunk, images, *, call):
+        return self.make_result(action_chunk)
 ''')
         (root / 'b/main.py').with_name("compose.yaml").write_text("services:\n  policy:\n    image: fixture:local\n")
         (root / 'default_chain').mkdir()

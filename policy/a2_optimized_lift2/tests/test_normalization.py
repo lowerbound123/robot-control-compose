@@ -48,11 +48,13 @@ def test_lift2_backend_uses_native_state_and_action_statistics(mixed_checkpoint,
     raw = json.loads(train.read_text())
     raw['dataset']['action_mode'] = action_mode
     train.write_text(json.dumps(raw))
-    monkeypatch.setattr(module, 'POLICY_ROOT', mixed_checkpoint.parent)
     monkeypatch.setattr(OptimizedBackend, 'load', OptimizedBackend.prepare_transforms)
     monkeypatch.setattr(OptimizedBackend, 'warmup', lambda self: None)
     manifest = {'execution': {'control_mode': 'qpos'}, 'params': {'model_config_path': mixed_checkpoint.name}}
-    context = module.initialize(manifest, runtime=None)
+    from rc_policy_sdk.offline import LocalPolicyServices
+    services = LocalPolicyServices(source_id=SOURCE.name, instance_id='normalization', policy_root=mixed_checkpoint.parent)
+    context = module()
+    context.initialize(manifest, services=services)
     try:
         backend = context.backend
         assert isinstance(backend, OptimizedBackend) and backend.schema.robot_type == 'arx_lift2'
@@ -69,3 +71,4 @@ def test_lift2_backend_uses_native_state_and_action_statistics(mixed_checkpoint,
         np.testing.assert_allclose(actions, np.tile(expected, (50, 1)), rtol=1e-6, atol=1e-6)
     finally:
         context.close()
+        services.close()

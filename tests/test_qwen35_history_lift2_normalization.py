@@ -87,31 +87,35 @@ def test_initialize_configure_and_switch_model_bind_lift2_preflight(tmp_path, mo
         return Backend()
 
     monkeypatch.setattr(shared_backend, 'HistoryBackend', fake_gpu)
+    from rc_policy_sdk.offline import LocalPolicyServices
+    services = LocalPolicyServices(source_id=SOURCE.name, instance_id='normalization', policy_root=tmp_path)
     if not has_lift2:
         with pytest.raises(ValueError, match='arx_lift2'):
-            module.initialize(manifest, runtime=None)
+            module.Policy().initialize(manifest, services=services)
         assert not selected, 'preflight must reject before any model is loaded'
         # Build a context with a supplied model to exercise switch-model preflight separately.
         from test_qwen35_history_runtime import config
-        context = module.HistoryPolicy(config(), backend=Backend(), project_root=tmp_path)
+        context = module.Engine(config(), backend=Backend(), project_root=tmp_path)
     else:
-        context = module.initialize(manifest, runtime=None)
+        context = module.Policy()
+        context.initialize(manifest, services=services)
         assert selected == ['arx_lift2']
     try:
         candidate = copy.deepcopy(manifest)
         effects = []
         if has_lift2:
-            module.configure(context, candidate, 'params.model_config_path', str(path), effects.append)
+            module.Policy.configure(context, candidate, 'params.model_config_path', str(path), effects.append)
             assert effects == ['reinitialize']
-            assert module.switch_model(context, str(path)) == {'params.model_config_path': str(path)}
+            assert context.switch_model(str(path)) == {'params.model_config_path': str(path)}
         else:
             with pytest.raises(ValueError, match='arx_lift2'):
-                module.configure(context, candidate, 'params.model_config_path', str(path), effects.append)
+                module.Policy.configure(context, candidate, 'params.model_config_path', str(path), effects.append)
             assert candidate == manifest and effects == []
             with pytest.raises(ValueError, match='arx_lift2'):
-                module.switch_model(context, str(path))
+                context.switch_model(str(path))
     finally:
         context.close()
+        services.close()
 
 
 @pytest.mark.parametrize('action_mode', ['delta', 'abs'])
@@ -123,8 +127,8 @@ def test_real_transforms_use_lift2_state_and_action_stats_and_preserve_layout(mi
     train = json.loads(train_path.read_text())
     train['dataset']['action_mode'] = action_mode
     train_path.write_text(json.dumps(train))
-    config = module.load_model_config(mixed_checkpoint, project_root=mixed_checkpoint.parent)
-    backend = HistoryBackend(config, robot_type=module.HistoryPolicy.robot_type)
+    config = module.configuration.load_model_config(mixed_checkpoint, project_root=mixed_checkpoint.parent, robot_type='arx_lift2')
+    backend = HistoryBackend(config, robot_type=module.Engine.robot_type)
     backend.prepare_transforms()
     assert backend.schema.robot_type == 'arx_lift2'
 
@@ -142,7 +146,7 @@ def test_real_transforms_use_lift2_state_and_action_stats_and_preserve_layout(mi
     if action_mode == 'delta':
         expected += np.where(np.isin(np.arange(14), [6, 13]), 0, qpos)
     np.testing.assert_allclose(actions, np.tile(expected, (50, 1)), rtol=1e-6, atol=1e-6)
-    processed = module.HistoryPolicy._process(actions)
+    processed = module.Engine._process(actions)
     np.testing.assert_array_equal(processed[:, 6], 0)
     np.testing.assert_allclose(processed[:, 13], 4.9)
     np.testing.assert_array_equal(qpos, before)

@@ -20,7 +20,7 @@ policy qwen35_history config save
 
 | 设置 | 生效方式 |
 | --- | --- |
-| `execution.mode`、`execution.call_every_actions` | RC 调用调度更新，保留动作缓存、动作代次和策略上下文；仍确认配置版本 |
+| `execution.mode`、`execution.call_every_actions` | RC 调用调度更新，保留动作缓存、动作代次、Policy 对象与 context 绑定；仍确认配置版本 |
 | `params.gripper_upper_threshold`、`gripper_upper_value`、`gripper_lower_threshold`、`gripper_lower_value` | 普通提交，保留模型及历史；已提交动作不撤回 |
 | `model_config.execution.inference_timeout_s` | 普通提交，用于后续请求，原请求期限不变 |
 | `model_config.execution.pipelined`、`replan_every_actions`、`model_config.transition.*` | reset，排空旧推理、清空动作及历史，保留权重 |
@@ -99,7 +99,7 @@ python3 scripts/migrate_gripper_params.py --apply  # 备份后改名
 
 脚本只处理这三个来源已有的 `policy.yaml`，保留原值，并同步改名热更新白名单和配置提示；原文件备份到 `.setup/backups/`。它不会创建缺失的策略配置或重载进程。新旧字段同时存在且值不同时会报错，所有文件预检完成后才开始写入；重复执行不产生额外改动。`./setup.sh --config-only` 也会先迁移这些名字，再合并模板默认值。
 
-运行时不再接受旧名称，避免旧自定义值被忽略后回退到默认值。脚本中的命令也要改成新名称。运行中的实例需通过现有流程重新加载策略源码，不能用仅重新初始化 context 的操作代替；迁移本身不改变已加载实例的参数。本次命名修改无需重建依赖镜像。
+运行时不再接受旧名称，避免旧自定义值被忽略后回退到默认值。脚本中的命令也要改成新名称。运行中的实例需通过现有流程重新加载策略源码，不能用仅在原进程 `reinitialize` 的操作代替；迁移本身不改变已加载实例的参数。本次命名修改无需重建依赖镜像。
 
 ## 暂停、恢复与复位
 

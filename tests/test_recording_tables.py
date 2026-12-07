@@ -11,7 +11,7 @@ import pytest
 
 from rc_policy_sdk import Table, TableOutput
 from rc_policy_sdk.outbox import PriorityOutbox
-from rc_policy_sdk.runtime import PolicyRuntime
+from rc_policy_sdk.host_services import HostPolicyServices
 from rc_policy_sdk.tables import normalize_table_output
 from rc_policy_sdk.wire import MAX_MESSAGE_BYTES, encode_message
 from robot_control.recording import RecordingService
@@ -141,9 +141,9 @@ def test_thousand_shallow_json_cells_preserve_all_three_copies_and_fit_sdk_budge
     raw = [[number, {'keep': False}] if array else {'x': number} for number in range(1200)]
     output = TableOutput(result=raw, tables=[Table(columns=['value'], rows=[[row] for row in raw])])
     messages = []
-    runtime = PolicyRuntime(SimpleNamespace(context_id='c', config_version=1, table_output_v1=True,
-        send_log=lambda message: messages.append(message) or True), {'context_id': 'c', 'config_version': 1})
-    assert runtime.log_table(output)
+    runtime = HostPolicyServices(SimpleNamespace(context_id='c', config_version=1, table_output_v1=True,
+        send_log=lambda message: messages.append(message) or True), source_id='test', instance_id='test', policy_root='.')
+    assert runtime.logs.log_table(output)
     size = len(encode_message(messages[0]))
     assert size < PriorityOutbox().log_maxbytes < MAX_MESSAGE_BYTES
     value = public_table_fields(*normalize_table_output(output))

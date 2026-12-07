@@ -1,8 +1,8 @@
 {
-  "bundle_version": 1,
+  "bundle_version": 2,
   "source_id": "pi05_lift2",
-  "policy_version": "0.1.1",
-  "sdk_requirement": "==0.19.0",
+  "policy_version": "0.2.0",
+  "sdk_requirement": ">=0.20.0,<0.21",
   "required_capabilities": [],
   "entry_file": "main.py",
   "image_policy_root": "/workspace/policy/pi05_lift2",
@@ -30,5 +30,7 @@
       "kind": "model_config",
       "description": "model.json"
     }
-  ]
+  ],
+  "entry_class": "Policy",
+  "policy_api_version": 2
 }

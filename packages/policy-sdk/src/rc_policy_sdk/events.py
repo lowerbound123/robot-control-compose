@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import json
 from typing import Literal
 
-from .wire import encode_message
+from .serialization import encode_message
 
 
 @dataclass(frozen=True)

@@ -1,3 +1,4 @@
+from policy_v2_helpers import initialize_policy, step_actions, policy_call, policy_images
 """百工标准网关替身；只传观测和动作，不连接设备。"""
 from contextlib import contextmanager
 import importlib.util
@@ -103,20 +104,21 @@ def tick(count=0, defer=False):
 
 @pytest.mark.parametrize('source,embodiment,opened', MACHINES)
 def test_negotiated_image_history_in_observations(tmp_path, source, embodiment, opened):
-    from rc_policy_sdk.images import ImageBatch
+    from rc_policy_sdk import PolicyImages
 
     requires = dict(images=ROLES, state=['joint_pos', 'gripper'],
                     image_history={'front': {'frames': 33, 'fps': 2}})
     with gateway(hello_patch={'requires': requires}) as remote:
         entry, config = entry_config(tmp_path, source, remote.url)
-        ctx = entry.initialize(config, runtime=tick())
+        ctx = initialize_policy(entry.Policy(), config, source_id=config['id'])
         state, frames = observation(opened)
 
+        backing = {}
         def batch(stamp, pixel):
-            images = ImageBatch({'head': {'timestamp': stamp}})
-            images.update(frames)
-            images['head'] = np.full((*ROLES['front'], 3), pixel, dtype=np.uint8)
-            return images
+            backing.clear()
+            backing.update(frames)
+            backing['head'] = np.full((*ROLES['front'], 3), pixel, dtype=np.uint8)
+            return PolicyImages.from_arrays(backing, timestamps={name: stamp for name in backing}, copy=False)
 
         def history_values():
             request = remote.requests[-1]
@@ -131,29 +133,29 @@ def test_negotiated_image_history_in_observations(tmp_path, source, embodiment, 
             return [int(frame[0, 0, 0]) for frame in frames]
 
         try:
-            assert entry.wants_observations(ctx)
-            old = entry.policy(ctx, state, [], batch(100, 1), config, runtime=tick())
+            assert ctx.wants_observations()
+            old = step_actions(ctx, state, [], batch(100, 1), tick())
             assert history_values() == [1] * 33
             for i in range(1, 36):
                 images = batch(100 + i / 2, i + 1)
                 if i % 2:
-                    entry.observe(ctx, state, images, config, runtime=tick())
+                    ctx.observe(state, policy_images(images), call=policy_call(ctx, tick()))
                 else:
-                    entry.policy(ctx, state, old, images, config, runtime=tick())
-                images['head'][:] = 250  # The SDK may release/reuse this lease immediately.
-                entry.observe(ctx, state, batch(100 + i / 2 + .1, 240), config, runtime=tick())
-            entry.policy(ctx, state, [], batch(118, 37), config, runtime=tick())
+                    step_actions(ctx, state, old, images, tick())
+                backing['head'][:] = 250  # The borrowed source may be reused after the callback.
+                ctx.observe(state, policy_images(batch(100 + i / 2 + .1, 240)), call=policy_call(ctx, tick()))
+            step_actions(ctx, state, [], batch(118, 37), tick())
             assert history_values() == list(range(5, 38))
             assert len(remote.requests) == 2
-            entry.reset_context(ctx)
-            entry.policy(ctx, state, [], batch(118.1, 77), config, runtime=tick())
+            ctx.reset()
+            step_actions(ctx, state, [], batch(118.1, 77), tick())
             assert history_values() == [77] * 33
             config['params']['task'] = 'A new episode'
-            entry.observe(ctx, state, batch(118.5, 88), config, runtime=tick())
-            entry.policy(ctx, state, [], batch(119, 99), config, runtime=tick())
+            ctx.observe(state, policy_images(batch(118.5, 88)), call=policy_call(ctx, tick()))
+            step_actions(ctx, state, [], batch(119, 99), tick())
             assert history_values() == [99] * 33
         finally:
-            entry.release(ctx)
+            ctx.close() if ctx is not None else None
 
 
 def test_history_sampling_gaps_and_late_requests():
@@ -177,14 +179,14 @@ def test_threshold_and_a2_fusion(tmp_path, defer, mode):
     with gateway() as remote:
         entry, config = entry_config(tmp_path, 'sage_maas', remote.url)
         config['params'].update(pipelined=True, replan_every_actions=3, trunk_mode=mode)
-        ctx = entry.initialize(config, runtime=tick())
+        ctx = initialize_policy(entry.Policy(), config, source_id=config['id'])
         try:
             state, images = observation(-3.4)
             old = np.arange(56, dtype='f').reshape(4, 14) / 20
-            cached = entry.policy(ctx, state, old, images, config, runtime=tick(1, defer))
+            cached = step_actions(ctx, state, old, images, tick(1, defer))
             np.testing.assert_equal(cached, old)
             assert not remote.requests
-            out = entry.policy(ctx, state, old[1:], images, config, runtime=tick(2, defer))
+            out = step_actions(ctx, state, old[1:], images, tick(2, defer))
             new = np.tile(state['qpos'], (6, 1))
             blend = TrajectoryAddTransition(trunk_mode=mode, exponential_factor=5)
             if defer:
@@ -195,7 +197,7 @@ def test_threshold_and_a2_fusion(tmp_path, defer, mode):
                 np.testing.assert_allclose(out, blend.apply(old[1:], new))
             assert len(remote.requests) == 1
         finally:
-            entry.release(ctx)
+            ctx.close() if ctx is not None else None
 
 
 def test_short_block_is_consumed_before_replanning(tmp_path):
@@ -206,17 +208,17 @@ def test_short_block_is_consumed_before_replanning(tmp_path):
     with gateway(respond=short_reply) as remote:
         entry, config = entry_config(tmp_path, 'sage_maas', remote.url)
         config['params']['replan_every_actions'] = 3
-        ctx = entry.initialize(config, runtime=tick())
+        ctx = initialize_policy(entry.Policy(), config, source_id=config['id'])
         try:
             state, images = observation(-3.4)
-            block = entry.policy(ctx, state, [], images, config, runtime=tick())
-            out = entry.policy(ctx, state, block[1:], images, config, runtime=tick(1))
+            block = step_actions(ctx, state, [], images, tick())
+            out = step_actions(ctx, state, block[1:], images, tick(1))
             np.testing.assert_equal(out, block[1:])
             assert len(remote.requests) == 1
-            entry.policy(ctx, state, [], images, config, runtime=tick(2))
+            step_actions(ctx, state, [], images, tick(2))
             assert len(remote.requests) == 2
         finally:
-            entry.release(ctx)
+            ctx.close() if ctx is not None else None
 
 
 @pytest.mark.parametrize('during_handshake', [True, False])
@@ -232,16 +234,16 @@ def test_gateway_errors_report_sanitized_field_problems(tmp_path, during_handsha
         ctx = None
         try:
             with pytest.raises(RuntimeError) as error:
-                ctx = entry.initialize(config, runtime=tick())
+                ctx = initialize_policy(entry.Policy(), config, source_id=config['id'])
                 state, images = observation(4.9)
-                entry.policy(ctx, state, [], images, config, runtime=tick())
+                step_actions(ctx, state, [], images, tick())
             message = str(error.value)
             assert code in message and 'state.gripper has the wrong shape' in message
             assert 'wrist_left' in message and 'invalid size' in message
             assert 'fixture-key' not in message and 'private image bytes' not in message and '\n' not in message
             assert len(remote.requests) == int(not during_handshake)
         finally:
-            entry.release(ctx)
+            ctx.close() if ctx is not None else None
 
 
 @pytest.mark.parametrize('corrupt', ['seq', 't_obs', 'control_hz', 'nan', 'width', 'gripper'])
@@ -259,16 +261,16 @@ def test_bad_reply_fails_without_replay(tmp_path, corrupt):
 
     with gateway(respond=broken) as remote:
         entry, config = entry_config(tmp_path, 'sage_maas', remote.url)
-        ctx = entry.initialize(config, runtime=tick())
+        ctx = initialize_policy(entry.Policy(), config, source_id=config['id'])
         try:
             state, images = observation(-3.4)
             with pytest.raises(RuntimeError):
-                entry.policy(ctx, state, [], images, config, runtime=tick())
+                step_actions(ctx, state, [], images, tick())
             with pytest.raises(RuntimeError):
-                entry.resume_context(ctx)
+                ctx.resume()
             assert len(remote.requests) == 1
         finally:
-            entry.release(ctx)
+            ctx.close() if ctx is not None else None
 
 
 def test_stop_and_reset_are_episode_boundaries(tmp_path):
@@ -282,26 +284,26 @@ def test_stop_and_reset_are_episode_boundaries(tmp_path):
 
     with gateway(respond=stop_once) as remote:
         entry, config = entry_config(tmp_path, 'sage_maas', remote.url)
-        ctx = entry.initialize(config, runtime=tick())
+        ctx = initialize_policy(entry.Policy(), config, source_id=config['id'])
         try:
             state, images = observation(-3.4)
             endings = []
             rt = tick()
             rt.finish = lambda reason, *, outcome: endings.append((reason, outcome))
-            held = entry.policy(ctx, state, [], images, config, runtime=rt)
+            held = step_actions(ctx, state, [], images, rt)
             assert endings == [('operator stop', 'terminated')]
             np.testing.assert_equal(held, [state['qpos']])
-            assert entry.monitor(ctx)['context_state'] == 'stopped'
-            entry.resume_context(ctx)
-            first = entry.policy(ctx, state, [], images, config, runtime=rt)
+            assert ctx.monitor()['context_state'] == 'stopped'
+            ctx.resume()
+            first = step_actions(ctx, state, [], images, rt)
             config['params']['task'] = 'new instruction'
-            entry.policy(ctx, state, first, images, config, runtime=rt)
+            step_actions(ctx, state, first, images, rt)
             assert [req['type'] for req in remote.requests] == ['obs', 'obs', 'reset', 'obs']
             obs = [req for req in remote.requests if req['type'] == 'obs']
             assert len({req['episode_id'] for req in obs}) == 3
             assert obs[-1]['instruction'] == 'new instruction'
         finally:
-            entry.release(ctx)
+            ctx.close() if ctx is not None else None
 
 
 def test_worker_defers_fusion_until_publication_and_releases_shared_images(tmp_path):
@@ -437,22 +439,22 @@ def test_config_changes_are_staged_and_scoped(tmp_path):
     import copy
     with gateway() as remote:
         entry, config = entry_config(tmp_path, 'sage_maas', remote.url)
-        ctx = entry.initialize(config, runtime=tick())
+        ctx = initialize_policy(entry.Policy(), config, source_id=config['id'])
         try:
             candidate = copy.deepcopy(config)
             effects = []
-            entry.configure(ctx, candidate, 'params.pipelined', 'true', effects.append)
+            ctx.configure(candidate, 'params.pipelined', 'true', effects.append)
             assert candidate['params']['pipelined'] and not config['params']['pipelined'] and not effects
-            entry.configure(ctx, candidate, 'params.replan_every_actions', '6', effects.append)
+            ctx.configure(candidate, 'params.replan_every_actions', '6', effects.append)
             assert effects == ['reset']
             with pytest.raises(ValueError):
-                entry.configure(ctx, candidate, 'params.replan_every_actions', '7', effects.append)
+                ctx.configure(candidate, 'params.replan_every_actions', '7', effects.append)
             assert candidate['params']['replan_every_actions'] == 6
-            entry.configure(ctx, candidate, 'params.model_config_path', config['params']['model_config_path'], effects.append)
+            ctx.configure(candidate, 'params.model_config_path', config['params']['model_config_path'], effects.append)
             assert effects == ['reset', 'reinitialize']
             assert not remote.requests and len(remote.hellos) == 1
         finally:
-            entry.release(ctx)
+            ctx.close() if ctx is not None else None
 
 
 @pytest.mark.parametrize('patch', [
@@ -464,7 +466,7 @@ def test_incompatible_route_is_rejected_during_initialize(tmp_path, patch):
     with gateway(hello_patch=patch) as remote:
         entry, config = entry_config(tmp_path, 'sage_maas_lift2', remote.url)
         with pytest.raises(RuntimeError, match='A2'):
-            entry.initialize(config, runtime=tick())
+            initialize_policy(entry.Policy(), config, source_id=config['id'])
         assert not remote.requests
 
 
@@ -473,15 +475,15 @@ def test_history_payload_at_acone_route_dimensions(tmp_path):
     requires = dict(images=sizes, state=['joint_pos', 'gripper'], image_history={'front': {'frames': 33, 'fps': 2}})
     with gateway(hello_patch={'requires': requires}, max_size=64 * 1024**2) as remote:
         entry, config = entry_config(tmp_path, 'sage_maas', remote.url)
-        ctx = entry.initialize(config, runtime=tick())
+        ctx = initialize_policy(entry.Policy(), config, source_id=config['id'])
         try:
             state, images = observation(-3.4)
-            entry.policy(ctx, state, [], images, config, runtime=tick())
+            step_actions(ctx, state, [], images, tick())
             history = remote.requests[0]['image_history']['front']
             assert len(history) == 33 and all(sample['image'].shape == (360, 640, 3) for sample in history)
-            assert entry.monitor(ctx)['last_image_bytes'] == (34 * 360 + 2 * 480) * 640 * 3
+            assert ctx.monitor()['last_image_bytes'] == (34 * 360 + 2 * 480) * 640 * 3
         finally:
-            entry.release(ctx)
+            ctx.close() if ctx is not None else None
 
 
 @pytest.mark.parametrize('failure', ['gateway', 'prepare', 'observe'])
@@ -493,7 +495,7 @@ def test_errors_release_mapped_history_images(tmp_path, failure):
     rejection = dict(type='error', code='bad_obs', message='invalid history payload')
     with gateway(hello_patch={'requires': requires}, respond=lambda req, reply: rejection) as remote:
         entry, config = entry_config(tmp_path, 'sage_maas', remote.url)
-        ctx = entry.initialize(config, runtime=tick())
+        ctx = initialize_policy(entry.Policy(), config, source_id=config['id'])
         state, frames = observation(-3.4)
         pool = ImagePool(cameras=tuple(frames))
         try:
@@ -506,12 +508,12 @@ def test_errors_release_mapped_history_images(tmp_path, failure):
                 with pytest.raises(RuntimeError, match=expected):
                     with map_images(lease.descriptors) as images:
                         if failure == 'observe':
-                            entry.observe(ctx, state, images, config, runtime=tick())
+                            ctx.observe(state, policy_images(images), call=policy_call(ctx, tick()))
                         else:
-                            entry.policy(ctx, state, [], images, config, runtime=tick())
+                            step_actions(ctx, state, [], images, tick())
             assert len(remote.requests) == int(failure == 'gateway')
         finally:
-            entry.release(ctx)
+            ctx.close() if ctx is not None else None
             pool.close()
 
 
@@ -526,7 +528,7 @@ def test_invalid_history_is_rejected_at_handshake(tmp_path, history):
     with gateway(hello_patch={'requires': requires}) as remote:
         entry, config = entry_config(tmp_path, 'sage_maas', remote.url)
         with pytest.raises(RuntimeError, match='A2'):
-            entry.initialize(config, runtime=tick())
+            initialize_policy(entry.Policy(), config, source_id=config['id'])
         assert not remote.requests
 
 
@@ -540,21 +542,21 @@ def test_timed_out_prediction_never_installs_or_retries(tmp_path):
     with gateway(respond=late_reply) as remote:
         entry, config = entry_config(tmp_path, 'sage_maas', remote.url)
         config['params']['inference_timeout_s'] = .12
-        ctx = entry.initialize(config, runtime=tick())
+        ctx = initialize_policy(entry.Policy(), config, source_id=config['id'])
         try:
             state, images = observation(-3.4)
             with pytest.raises(RuntimeError, match='timeout'):
-                entry.policy(ctx, state, [], images, config, runtime=tick())
-            snapshot = normalize_snapshot(entry.monitor(ctx))
+                step_actions(ctx, state, [], images, tick())
+            snapshot = normalize_snapshot(ctx.monitor())
             assert snapshot['request_count'] == snapshot['failed_requests'] == 1
             assert snapshot['pending'] == snapshot['pending_age_ms'] == snapshot['inference_count'] == 0
             delayed.set()
             with pytest.raises(RuntimeError):
-                entry.reset_context(ctx)
+                ctx.reset()
             assert len(remote.requests) == 1
         finally:
             delayed.set()
-            entry.release(ctx)
+            ctx.close() if ctx is not None else None
 
 
 @pytest.mark.parametrize('source,embodiment', [(name, robot) for name, robot, _ in MACHINES])
@@ -562,15 +564,19 @@ def test_switch_model_returns_only_validated_profile_path(tmp_path, source, embo
     root = tmp_path / source
     root.mkdir()
     entry, config = entry_config(root, source, 'https://example.invalid')
-    ctx = SimpleNamespace(root=root, config=config, embodiment=embodiment)
+    backend = SimpleNamespace(load=lambda: None, close=lambda: None, contract=SimpleNamespace(horizon=50))
+    ctx = initialize_policy(entry.Policy(backend_factory=lambda settings: backend), config,
+                            source_id=source, policy_root=root)
     candidate = Path(config['params']['model_config_path'])
-    handler = getattr(entry, config['tui_commands']['switch-model']['handler'])
-    assert handler(ctx, candidate.name) == {'params.model_config_path': candidate.name}
+    handler = getattr(ctx, config['tui_commands']['switch-model']['handler'])
+    assert handler(candidate.name) == {'params.model_config_path': candidate.name}
     external = candidate.rename(tmp_path / 'alternate.json')
-    assert handler(ctx, str(external)) == {'params.model_config_path': str(external)}
+    assert handler(str(external)) == {'params.model_config_path': str(external)}
     with pytest.raises(ValueError):
-        handler(ctx, candidate.name)
+        handler(candidate.name)
     assert config['params']['model_config_path'] == str(candidate)
+    ctx.close()
+    ctx.services.close()
 
 
 @pytest.mark.skipif(sys.version_info < (3, 14), reason='RC controller requires Python 3.14')

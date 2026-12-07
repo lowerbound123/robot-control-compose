@@ -14,33 +14,40 @@ from test_chain_config import add_chain, add_policy
 
 SOURCE = '''
 import json, time
+from rc_policy_sdk import BasePolicy, PolicyCapabilities, PauseRequest, FinishRequest
+
 def event(config, value):
     with open(config['params']['events'], 'a') as f: f.write(json.dumps([config['id'], value]) + '\\n')
-def initialize(config):
-    event(config, 'initialize')
-    if config['params'].get('fail_init'): raise ValueError('load failed')
-    return {'config':config, 'calls':0}
-def policy(context,state,action_chunk,images,config,*,runtime):
-    context['calls'] += 1
-    event(config, 'policy')
-    time.sleep(config['params'].get('delay', 0))
-    if config['params'].get('fail'): raise ValueError('model failed')
-    assert runtime.consumed_actions == 7
-    assert config is context['config']
-    assert not images['head'].flags.writeable
-    mode = config['execution']['control_mode']
-    rows = action_chunk['actions'] if mode == 'mixed' else action_chunk
-    row = rows[0] if rows else state['qpos']
-    row = [v * 10 if config['id'] == 'b' else v + context['calls'] for v in row]
-    return {'actions':[row], 'modes':['qpos']} if mode == 'mixed' else [row]
-def reset_context(context):
-    context['calls'] = 0
-    event(context['config'], 'reset')
-def release(context):
-    if context is not None: event(context['config'], 'release')
-def test(context): return [context['config']['id'], context['calls']]
-def delay(context, seconds): time.sleep(seconds)
-def observe(context, state, images, config, *, runtime): event(config, 'observe')
+
+class Policy(BasePolicy):
+    capabilities = PolicyCapabilities(observe=True)
+    def initialize(self, config, *, services):
+        super().initialize(config, services=services)
+        self.calls = 0
+        event(config, 'initialize')
+        if config['params'].get('fail_init'): raise ValueError('load failed')
+    def step(self, state, action_chunk, images, *, call):
+        config = self.policy_config
+        self.calls += 1
+        control = None
+        event(config, 'policy')
+        time.sleep(config['params'].get('delay', 0))
+        if config['params'].get('fail'): raise ValueError('model failed')
+        assert call.consumed_actions == 7
+        assert not images['head'].flags.writeable
+        mode = config['execution']['control_mode']
+        rows = action_chunk['actions'] if mode == 'mixed' else action_chunk
+        row = rows[0] if rows else state['qpos']
+        row = [v * 10 if config['id'] == 'b' else v + self.calls for v in row]
+        return self.make_result({'actions': [row], 'modes': ['qpos']} if mode == 'mixed' else [row], control=control)
+    def reset(self):
+        self.calls = 0
+        event(self.policy_config, 'reset')
+    def close(self):
+        if hasattr(self, 'policy_config'): event(self.policy_config, 'release')
+    def test(self): return [self.policy_config['id'], self.calls]
+    def delay(self, seconds): time.sleep(seconds)
+    def observe(self, state, images, *, call): event(self.policy_config, 'observe')
 '''
 
 
@@ -194,17 +201,19 @@ def test_command_timeout_is_fatal_for_aggregate(setup_chain):
 def test_observation_error_waits_for_every_image_reader(setup_chain, frames, tmp_path):
     worker, _, events = setup_chain()
     gate = tmp_path / 'observation-finished'
-    observer = '''
+    observer = """
 from pathlib import Path
-def observe(context, state, images, config, *, runtime):
-    event(config, 'observe-start')
-    if config['id'] == 'b':
-        while not Path(GATE).exists():
-            assert int(images['head'][0,0,0]) == 0
-            time.sleep(.005)
-    event(config, 'observe-done')
-    if config['id'] == 'a-0': raise ValueError('observer failed')
-'''.replace('GATE', repr(str(gate)))
+class Policy(Policy):
+    def observe(self, state, images, *, call):
+        config = self.policy_config
+        event(config, 'observe-start')
+        if config['id'] == 'b':
+            while not Path(GATE).exists():
+                assert int(images['head'][0,0,0]) == 0
+                time.sleep(.005)
+        event(config, 'observe-done')
+        if config['id'] == 'a-0': raise ValueError('observer failed')
+""".replace('GATE', repr(str(gate)))
     for member in worker.record.members:
         (member.directory / 'main.py').write_text(SOURCE + observer)
         (member.directory / 'main.py').with_name("compose.yaml").write_text("services:\n  policy:\n    image: fixture:local\n")
@@ -237,17 +246,17 @@ def test_external_resource_rpc_uses_exact_member_owner(setup_chain, frames):
             messages.append(dict(message))
             return {'retained':True}
     worker.resources = Resources()
-    rpc_source = '''
-def initialize(config, *, runtime):
-    runtime.register_remote('same-id', 'http://localhost:1', config['id'], 'model')
-    return config
-def policy(context, state, action_chunk, images, config, *, runtime):
-    runtime.retain_remote('same-id', 'inference', images.descriptors)
-    runtime.release_images('same-id', 'inference')
-    return [state['qpos']]
-def reset_context(context): pass
-def release(context): pass
-'''
+    rpc_source = """
+class Policy(Policy):
+    def initialize(self, config, *, services):
+        super().initialize(config, services=services)
+        services.image_leases.register_remote('same-id', 'http://localhost:1', config['id'], 'model')
+    def step(self, state, action_chunk, images, *, call):
+        leases = self.services.image_leases
+        leases.retain_remote('same-id', 'inference', leases.descriptors(images))
+        leases.release_images('same-id', 'inference')
+        return self.make_result([state['qpos']])
+"""
     for member in worker.record.members:
         (member.directory / 'main.py').write_text(SOURCE + rpc_source)
         (member.directory / 'main.py').with_name("compose.yaml").write_text("services:\n  policy:\n    image: fixture:local\n")
@@ -267,11 +276,14 @@ def test_cancel_during_second_initialize_cleans_first_and_current_worker(setup_c
     worker, children, _ = setup_chain()
     entered = tmp_path / 'initializing'
     second = worker.record.members[1].directory / 'main.py'
-    second.write_text(SOURCE + f'''\nfrom pathlib import Path
-def initialize(config):
-    Path({str(entered)!r}).touch()
-    time.sleep(20)
-''')
+    second.write_text(SOURCE + f"""
+from pathlib import Path
+class Policy(Policy):
+    def initialize(self, config, *, services):
+        super().initialize(config, services=services)
+        Path({str(entered)!r}).touch()
+        time.sleep(20)
+""")
     cancel = threading.Event()
     errors = []
     def start():

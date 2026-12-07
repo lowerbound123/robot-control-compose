@@ -13,3 +13,5 @@
 需要显式替换配置时，使用可重复的 `--config SOURCE:相对路径=候选文件`。RC 自身配置使用 `@rc:rc.mock.yaml`。预检和提交都检查源目录与文件身份。同一物理目的不能指定两次。每个文件单独原子替换，跨来源提交的可恢复性由私有 journal 和 before/candidate 副本提供。开发覆盖路径记录在事务中，回滚镜像后仍使用原有开发文件。
 
 详情保存在 state/upgrades/<事务>/journal.json。pending.json 指向未完成的事务。恢复时保留这些文件，以及 outputs/runtime 和 outputs/recovery 下的设备/进程证明。
+
+升级至 `0.20.0` 时须同步更新 RC、`rc-policy-sdk`、各来源包与 bundle v2（配置迁移工具仅处理配置数据，不提供旧四函数代码兼容层），详见 [0.20.0 迁移说明](releases/0.20.0.md) 与 [候选兼容性](compatibility.md)。

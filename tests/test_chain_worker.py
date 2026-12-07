@@ -63,47 +63,41 @@ def test_chain_hold_example_runs_hot_updates_and_resets_in_real_worker(tmp_path,
 
 LIFECYCLE_POLICY = '''
 import json
-from rc_policy_sdk import PolicyChain
+from rc_policy_sdk import BasePolicy, PolicyChain
 
 def record(config, event):
     with open(config['params']['events'], 'a') as stream:
         stream.write(json.dumps(event) + '\\n')
 
-class Stage:
+class Stage(BasePolicy):
     def __init__(self, name):
         self.name = name
-        self.config = None
-
-    def initialize(self, config, *, runtime):
-        self.config = config
-        record(config, [self.name, 'initialize', runtime.config_version])
+        self.initialized = False
+    def initialize(self, config, *, services):
+        super().initialize(config, services=services)
+        self.calls = 0
+        record(config, [self.name, 'initialize', services.config_version])
         if self.name == 'second' and config['params']['fail_init']:
             raise ValueError('load failed')
-        return {'calls': 0, 'config': config}
-
-    def policy(self, context, state, action_chunk, images, config, *, runtime):
-        assert config is context['config']
+        self.initialized = True
+    def step(self, state, action_chunk, images, *, call):
+        config = self.policy_config
         assert not images['head'].flags.writeable
-        assert runtime.consumed_actions == 7
-        context['calls'] += 1
-        record(config, [self.name, 'policy', context['calls']])
+        assert call.consumed_actions == 7
+        self.calls += 1
+        record(config, [self.name, 'policy', self.calls])
         if self.name == 'first':
-            return [[config['params']['value']] * 14]
-        return [[value + context['calls'] for value in action_chunk[0]]]
+            return self.make_result([[config['params']['value']] * 14])
+        return self.make_result(action_chunk.actions + self.calls)
+    def reset(self):
+        self.calls = 0
+        record(self.policy_config, [self.name, 'reset'])
+    def close(self):
+        record(self.policy_config, [self.name, 'release', not self.initialized])
 
-    def reset_context(self, context):
-        context['calls'] = 0
-        record(self.config, [self.name, 'reset'])
-
-    def release(self, context):
-        record(self.config, [self.name, 'release', context is None])
-
-chain = PolicyChain([Stage('first'), Stage('second')])
-def initialize(config, *, runtime): return chain.initialize(config, runtime=runtime)
-def policy(context, state, action_chunk, images, config, *, runtime):
-    return chain.policy(context, state, action_chunk, images, config, runtime=runtime)
-def reset_context(context): chain.reset_context(context)
-def release(context): chain.release(context)
+class Policy(PolicyChain):
+    def __init__(self):
+        super().__init__([lambda: Stage('first'), lambda: Stage('second')])
 '''
 
 

@@ -1,10 +1,9 @@
 from functools import partial
 from rc_policy_sdk.testing import FixedActionBackend, expect_joints
-from unittest.mock import patch
 import json
 from pathlib import Path
 
-from rc_policy_sdk.testing import PolicyContractCase, example_config, load_entry
+from rc_policy_sdk.testing import PolicyContractCase, example_config
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -48,14 +47,13 @@ class HistoryBackend(FixedActionBackend):
 
 
 def build_case(tmp_path):
-    entry = load_entry(ROOT, sources=('src',))
+    from rc_a2_optimized_lift2 import A2OptimizedLift2Policy
     config = example_config(ROOT)
     checkpoint(tmp_path / 'weights', robot_type='arx_lift2')
     path = tmp_path / 'model.json'
     path.write_text(json.dumps({'model': {'checkpoint': 'weights'}, 'runtime': {'instruction': 'contract'}}))
     config['params']['model_config_path'] = str(path)
     backend = HistoryBackend(50)
-    adapter = patch.object(entry, 'OptimizedPolicy', partial(entry.OptimizedPolicy, backend=backend))
-    return PolicyContractCase(entry, config, expect_joints(backend.chunk_size, grippers=(4.9, 4.9)), backend=adapter,
+    return PolicyContractCase(partial(A2OptimizedLift2Policy, backend=backend), config, expect_joints(backend.chunk_size, grippers=(4.9, 4.9)),
                               after_release=backend.verify_closed,
                               inject_timeout=backend.inject_timeout)

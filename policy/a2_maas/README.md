@@ -37,15 +37,19 @@ resume
 
 ## Monitor
 
-`history_tick` 为当前上下文记录的历史消费步数，`context_slots` 是最近一次提交的历史槽数。`generation`、`seq` 显示已确认的代次和会话序列。`pending`、`inference_count` 和 `cached_actions` 表示在途预测、已完成预测数及最近输出的剩余动作数。
+`history_tick` 为当前 Policy 对象记录的历史消费步数，`context_slots` 是最近一次提交的历史槽数。`generation`、`seq` 显示已确认的代次和会话序列。`pending`、`inference_count` 和 `cached_actions` 表示在途预测、已完成预测数及最近输出的剩余动作数。
 
 `predict_ms` 为最近一次预测的客户端总耗时。`jpeg_ms` 为提交前准备 JPEG 和历史数据的耗时。`request_roundtrip_ms` 从客户端开始发出二进制请求计至收到并校验完整动作响应。`server_inference_ms`、`subtask`、`language_refresh_pending`、`language_refresh_completed`、`language_refresh_error` 来自最近的动作响应。读取 monitor 使用本地快照。超时、响应代次或序列不符、非有限动作、握手不匹配会关闭会话，`last_error` 给出故障原因；客户端不会重发已提交请求。
 
-## 独立构建与离线回调
+## 独立构建与直接调用
 
-本目录构建的镜像包含策略代码和已安装的 `rc-policy-sdk==0.19.0`。运行资源及外部服务见 `bundle.json` 的 `assets` 和本目录的 Compose 声明。
+- **公开类与能力**：`from rc_a2_maas import RemotePolicy`（`main.py` 导出 `Policy`，两者为同一类）；来源包 `0.2.0`，`bundle_version: 2`，声明 `PolicyCapabilities(observe=True, monitor=True, configure=True, resume=True)`。
+- **构造与注入**：`RemotePolicy(*, session_factory=None)`；构造器只记录依赖注入，WebSocket 会话与资源在 `initialize(config, *, services)` 中建立，结束时调用幂等的 `close()`。默认后端仍会访问 `params.service_url` 指向的远端服务；完全无网络测试须通过 `session_factory` 注入替身。
+- **`policy_root` 与所需图片**：无本地模型文件依赖（`services.policy_root` 仍由调用方显式提供）；`step()` 需要三路只读 RGB 图像键 `head`、`left_wrist`、`right_wrist`（`observe()` 采样 `head` 编码历史 JPEG，所有非空图片须附有限采集时间）及 14 维 `state["qpos"]`，仅支持 `execution.control_mode: qpos`。
+- **控制结果**：`step()` 返回 `PolicyResult(chunk, control=None)`，不主动发出 `PauseRequest` / `FinishRequest`；故障时抛异常并关闭会话。
+- **测试边界**：在已安装 `rc-policy-sdk[test]==0.20.0` 与本策略依赖的环境中，从本目录执行 `python -m pytest -q tests/test_direct_contract.py tests/test_callbacks.py`，或用 `python3 scripts/release/check_policy.py --path policy/a2_maas --level direct --python <env_python>` 做仓库外隔离检查。这些定向用例使用普通 NumPy 图像与替身会话；真实 GPU 模型、远端网络及 IPC 租约须另行验收。公共生命周期与离线 `OfflinePolicySession` 用法见 [策略作者规范](../../docs/policy-authoring.md) 与 [离线执行与 Notebook](../../docs/policy-offline.md)。
 
-在本目录运行以下命令，`RC_SDK_WHEELS` 指向发行包的 SDK wheel 目录。
+本目录构建的在线镜像包含策略包与 `rc-policy-sdk[host]==0.20.0`。运行资源及外部服务见 `bundle.json` 的 `assets` 和本目录的 Compose 声明。在本目录运行以下命令（`RC_SDK_WHEELS` 指向发行包的 SDK wheel 目录）：
 
 ```sh
 export RC_HOST_POLICY_DIR="$PWD"
@@ -53,6 +57,4 @@ export RC_SDK_WHEELS=/path/to/release/wheels
 docker compose build policy
 ```
 
-RC 按实例启动与关闭策略。开发时在 setup 加入 `--policy-dev a2_maas` 可启用整目录覆盖。也可将覆盖文件中的 bind 改为所需的模块或子目录。单文件 bind 经宿主侧原子替换后，需重建该实例才能读取新 inode。
-
-在已安装该版本 SDK 的 test extra 与本策略测试依赖的环境中，从独立目录执行 `python -m pytest -q tests`。这些用例使用离线测试输入。
+RC 按运行实例启动与关闭策略。开发时在 setup 加入 `--policy-dev a2_maas` 可启用整目录源码覆盖；也可将覆盖文件中的 bind 改为所需的模块或子目录。单文件 bind 经宿主侧原子替换后，需重建该运行实例才能读取新 inode。

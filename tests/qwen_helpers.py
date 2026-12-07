@@ -29,13 +29,16 @@ def prepare_policies(root, identities=IDENTITIES):
         entry = (ROOT / 'policy' / identity / 'main.py').read_text()
         # Test-only substitution after loading the unchanged production entry.
         entry += '''
-from .test_backend import make_policy as AsyncQwenPolicy
-_original_policy = policy
-def policy(context, state, action_chunk, images, config, *, runtime):
-    assert all(not image.flags.writeable for image in images.values())
-    return _original_policy(context, state, action_chunk, images, config, runtime=runtime)
-def probe(context):
-    return context.backend.describe()
+from .test_backend import Backend
+_ProductionPolicy = Policy
+class Policy(_ProductionPolicy):
+    def __init__(self):
+        super().__init__(backend_factory=Backend)
+    def step(self, state, action_chunk, images, *, call):
+        assert all(not image.flags.writeable for image in images.values())
+        return super().step(state, action_chunk, images, call=call)
+    def probe(self):
+        return self.backend.describe()
 '''
         (directory / 'main.py').write_text(entry)
         (directory / 'main.py').with_name("compose.yaml").write_text("services:\n  policy:\n    image: fixture:local\n")

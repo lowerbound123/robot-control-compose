@@ -1,5 +1,33 @@
 # a2_optimized
 
+## Policy v2 与离线调用
+
+- **公开类与能力**：`from rc_a2_optimized import A2OptimizedPolicy`（`main.py` 导出 `Policy`，两者为同一类）；来源包 `0.2.0`，`bundle_version: 2`，声明 `PolicyCapabilities(configure=True, monitor=True, observe=True, resume=True, export_config=True)`。
+- **构造与注入**：`A2OptimizedPolicy(*, backend=None, backend_factory=None)`；构造器只记录依赖，模型加载、预热与执行线程在 `initialize(config, *, services)` 中建立。活动 manifest 使用 `policy_config`，独立模型设置使用 `model_config`。
+- **`policy_root` 与所需图片**：相对 `model_config_path` 从 `services.policy_root` 解析；每轮 `step` 需要三路只读 RGB 图像键 `head`、`left_wrist`、`right_wrist`（`observe` 采样 `head` 用于历史视频，所有非空图片须附有限采集时间）及 14 维 `state["qpos"]`，仅支持 `execution.control_mode: qpos`。
+- **控制结果**：`step` 返回 `PolicyResult(chunk, control=None)`，不主动发出 `PauseRequest` / `FinishRequest`，也不直接发送机器人动作。
+
+安装本来源包及 `rc-policy-sdk>=0.20.0,<0.21` 后，可以在对应模型环境中使用普通 NumPy 图像调用：
+
+```python
+from pathlib import Path
+from rc_a2_optimized import A2OptimizedPolicy
+from rc_policy_sdk.offline import OfflinePolicySession
+
+# config 为 schema 3 的配置字典；images 包含 head/left_wrist/right_wrist 及真实采集时间。
+with OfflinePolicySession(
+    A2OptimizedPolicy, config=config, source_id="a2_optimized",
+    policy_root=Path("/path/to/policy/a2_optimized"),
+) as session:
+    result = session.step(
+        state=state, action_chunk=[], images=images,
+        observation_id="frame-1", consumed_actions=0, control_epoch=1,
+    )
+    actions = result.chunk.actions
+```
+
+- **测试与验证边界**：独立测试可使用 `A2OptimizedPolicy(backend=fake_backend)` 或 `backend_factory(model_config)` 注入替身。`tests/test_direct_contract.py` 覆盖类调用、普通图像、独立实例及失败清理，`tests/contract_case.py` 供 `check_policy.py --level direct` 仓库外隔离检查；在线镜像安装 `rc-policy-sdk[host]==0.20.0`。替身测试不替代真实模型、GPU 或机器人验收。公共生命周期与回放规则见 [策略作者规范](../../docs/policy-authoring.md) 与 [离线执行与 Notebook](../../docs/policy-offline.md)。
+
 ACOne 视觉历史策略。默认在启动、切任务或重置后的首次预测中，先根据任务指令、三路相机、头相机历史和关节状态生成 Memory、Scene、Subtask，再用同一观测和刚生成的语言段预测 50 步动作。此后每生成 4 个新动作块，使用该块的观测在后台刷新一次语言段。
 
 | 动作块 | 动作使用的语言条件 | 动作生成后的工作 |
@@ -84,7 +112,7 @@ policy a2_optimized config save
 
 ## 独立构建与离线回调
 
-本目录构建的镜像包含策略代码和已安装的 `rc-policy-sdk==0.19.0`。运行资源及外部服务见 `bundle.json` 的 `assets` 和本目录的 Compose 声明。
+本目录构建的镜像包含策略代码和已安装的 `rc-policy-sdk[host]==0.20.0`。运行资源及外部服务见 `bundle.json` 的 `assets` 和本目录的 Compose 声明。
 
 在本目录运行以下命令，`RC_SDK_WHEELS` 指向发行包的 SDK wheel 目录。先按模板设置 `deployment.env`。
 

@@ -277,17 +277,17 @@ def build_chain(tmp_path, events, *, delay=0., timeout=2., fail=False):
         config = add_policy(tmp_path, identity)
         config['params'].update(delay=delay, fail=fail and identity == 'b')
         (tmp_path / identity / 'policy.yaml').write_text(json.dumps(config))
-        (tmp_path / identity / 'main.py').write_text('''
+        (tmp_path / identity / 'main.py').write_text("""
 import time
-def initialize(config): return config
-def policy(context, state, action_chunk, images, config, *, runtime):
-    time.sleep(config['params']['delay'])
-    if config['params']['fail']: raise ValueError('intentional failure')
-    source = action_chunk[0] if action_chunk else state['qpos']
-    return [[value + 1 for value in source]]
-def reset_context(context): pass
-def release(context): pass
-''')
+from rc_policy_sdk import BasePolicy
+class Policy(BasePolicy):
+    def step(self, state, action_chunk, images, *, call):
+        params = self.policy_config['params']
+        time.sleep(params['delay'])
+        if params['fail']: raise ValueError('intentional failure')
+        source = action_chunk[0] if action_chunk else state['qpos']
+        return self.make_result([[value + 1 for value in source]])
+""")
     add_chain(tmp_path, ['a', 'b', 'a'])
     record = PolicyRegistry(tmp_path).get('default_chain')
     return ChainProcess(record, process_factory=LocalPolicyProcess, on_trace=events.append,

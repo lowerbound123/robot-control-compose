@@ -1,6 +1,6 @@
 version: 1
 distribution: internal
-release_candidate: 0.19.0
+release_candidate: 0.20.0
 certification: not-run
 core:
   robot-control: {python: 3.14.10t, os: linux, target: stable-candidate}

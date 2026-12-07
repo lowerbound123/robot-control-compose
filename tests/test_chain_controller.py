@@ -15,37 +15,37 @@ from test_controller import until
 
 
 SOURCE = '''
-import json
-import time
-def configure(context, candidate, key, value, callback):
-    if key != 'params.value': raise ValueError('unsupported configuration key')
-    candidate['params']['value'] = json.loads(value)
-    validate_config(candidate)
-    callback("reinitialize")
-def validate_config(config):
-    if config['params']['value'] < 0:
-        raise ValueError('invalid candidate value')
-def initialize(config):
-    from pathlib import Path
-    if config['params']['value'] == 77 and not Path(config['params']['allow_77']).exists():
-        raise ValueError('candidate unavailable')
-    return {'config':config, 'calls':0}
-def policy(context,state,action_chunk,images,config):
-    time.sleep(config['params'].get('delay', 0))
-    context['calls'] += 1
-    return [state['qpos']] * 10
-def reset_context(context): context['calls'] = 0
-def release(context):
-    from pathlib import Path
-    if context and context['config']['id'] == 'a-1':
-        marker = Path(context['config']['params']['allow_77']).with_name('fail_release')
-        if marker.is_file():
-            with marker.open('a') as stream:
-                stream.write('release failed\\n')
-            raise RuntimeError('injected release failure')
-def test(context): return context['config']['id']
-def change(context, value): return {'params.value':value}
-def monitor(context): return {'id':context['config']['id'], 'value':context['config']['params']['value']}
+import json, time
+from pathlib import Path
+from rc_policy_sdk import BasePolicy, PolicyCapabilities
+class Policy(BasePolicy):
+    capabilities = PolicyCapabilities(configure=True, monitor=True)
+    def configure(self, candidate, key, value, callback):
+        if key != 'params.value': raise ValueError('unsupported configuration key')
+        candidate['params']['value'] = json.loads(value)
+        self.validate_config(candidate, policy_root=self.services.policy_root)
+        callback('reinitialize')
+    def validate_config(self, config, *, policy_root):
+        if config['params']['value'] < 0: raise ValueError('invalid candidate value')
+    def initialize(self, config, *, services):
+        super().initialize(config, services=services)
+        self.calls = 0
+        if config['params']['value'] == 77 and not Path(config['params']['allow_77']).exists():
+            raise ValueError('candidate unavailable')
+    def step(self, state, action_chunk, images, *, call):
+        time.sleep(self.policy_config['params'].get('delay', 0))
+        self.calls += 1
+        return self.make_result([state['qpos']] * 10)
+    def reset(self): self.calls = 0
+    def close(self):
+        if hasattr(self, 'policy_config') and self.policy_config['id'] == 'a-1':
+            marker = Path(self.policy_config['params']['allow_77']).with_name('fail_release')
+            if marker.is_file():
+                with marker.open('a') as stream: stream.write('release failed\\n')
+                raise RuntimeError('injected release failure')
+    def test(self): return self.policy_config['id']
+    def change(self, value): return {'params.value': value}
+    def monitor(self): return {'id': self.policy_config['id'], 'value': self.policy_config['params']['value']}
 '''
 
 

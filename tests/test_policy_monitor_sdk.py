@@ -45,13 +45,14 @@ def request(number=1):
 def test_monitor_runs_independently_and_lifecycle_waits():
     started, finish, drained = threading.Event(), threading.Event(), threading.Event()
     context = {"calls": 0}
-    def callback(ctx):
+    def callback():
+        ctx = context
         ctx["calls"] += 1
         started.set()
         assert finish.wait(2)
         return {"count": ctx["calls"]}
     channel = Channel()
-    executor = MonitorExecutor(channel, context, callback)
+    executor = MonitorExecutor(channel, callback)
     executor.submit(request(), 1)
     assert started.wait(1)
     executor.submit(request(2), 1)
@@ -76,12 +77,12 @@ def test_monitor_runs_independently_and_lifecycle_waits():
 def test_monitor_errors_are_bounded_and_recoverable():
     channel = Channel()
     calls = []
-    def callback(context):
+    def callback():
         calls.append(1)
         if len(calls) == 1:
             raise ValueError("x" * 100000 + chr(0xd800))
         return {"ok": 1}
-    executor = MonitorExecutor(channel, None, callback)
+    executor = MonitorExecutor(channel, callback)
     try:
         executor.submit(request(), 1)
         error = channel.results.get(timeout=1)

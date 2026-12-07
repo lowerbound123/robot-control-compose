@@ -53,7 +53,7 @@ class OptimizedPolicy(HistoryPolicy):
         }
 
     def _launch(self, *args):
-        self.backend.capture_refresh = bool(self.config['inference']['generate_language']
+        self.backend.capture_refresh = bool(self.model_config['inference']['generate_language']
                                            and (self._chunks + 1) % REFRESH_CHUNKS == 0)
         super()._launch(*args)
 

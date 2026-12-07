@@ -32,26 +32,33 @@ def running(request,tmp_path):
     entry=importlib.util.module_from_spec(spec);spec.loader.exec_module(entry)
     manifest=read_config(ROOT/'policy'/source/'policy.yaml.example')
     path,*_= (native_fixture if source=='pi05' else dev_fixture)(tmp_path)
-    cfg=entry.load_model_config(path,project_root=tmp_path)
+    manifest["params"]["model_config_path"] = str(path)
     model=TaskModel()
-    policy=entry.AsyncPi05Policy(cfg,policy_config=manifest,backend=model,project_root=tmp_path)
+    from rc_policy_sdk.offline import LocalPolicyServices
+    services = LocalPolicyServices(source_id=source, instance_id="task-test", policy_root=tmp_path)
+    policy = entry.Policy(backend=model)
+    policy.initialize(manifest, services=services)
     try: yield source,entry,manifest,policy,model
     finally:
-        model.gate.set();policy.close()
+        model.gate.set();policy.close();services.close()
 
 
 def step(policy,chunk,count,epoch=1,version=1):
-    return policy.step({'qpos':np.full(14,count)},chunk,images(),runtime=SimpleNamespace(
-        consumed_actions=count,control_epoch=epoch,config_version=version))
+    from rc_policy_sdk import BasePolicy, PolicyCall
+    metadata = dict(consumed_actions=count, control_epoch=epoch, config_version=version)
+    if isinstance(policy, BasePolicy):
+        call = PolicyCall(observation_id=str(count), context_id=policy.services.identity.context_id, **metadata)
+        return policy.step({'qpos': np.full(14, count)}, chunk, images(), call=call).chunk.actions
+    return policy.step({'qpos': np.full(14, count)}, chunk, images(), runtime=SimpleNamespace(**metadata))
 
 
 def test_task_command_validates_without_mutating_running_context(running):
     _,entry,manifest,policy,model=running
     before=copy.deepcopy(manifest)
-    assert entry.switch_task(policy,'task B')=={'params.task':'task B'}
+    assert policy.switch_task('task B')=={'params.task':'task B'}
     assert manifest==before and policy.instruction=='pick up the object'
     for bad in ('','  ',None,[],True):
-        with pytest.raises(ValueError,match='task'):entry.switch_task(policy,bad)
+        with pytest.raises(ValueError,match='task'):policy.switch_task(bad)
     assert manifest==before and len(model.calls)==0
 
 
@@ -63,7 +70,7 @@ def test_pending_old_task_cannot_blend_into_new_task(running,old_failure):
     chunk=step(policy,chunk[21:],21)
     assert model.started.wait(1)
     if old_failure:model.fail_task='pick up the object'
-    manifest['params'].update(task=entry.switch_task(policy,'task B')['params.task'])
+    manifest['params'].update(task=policy.switch_task('task B')['params.task'])
     with ThreadPoolExecutor(1) as executor:
         pending=executor.submit(step,policy,[],22,2,2)
         try: assert not pending.done()
@@ -81,11 +88,11 @@ def test_configure_task_reset_and_null_fallback_keep_loaded_model(running):
     _,entry,manifest,policy,model=running
     step(policy,[],0)
     actions=[]
-    entry.configure(policy,manifest,'params.task','"task B"',actions.append)
+    policy.configure(manifest,'params.task','"task B"',actions.append)
     assert actions==['reset']
     policy.reset()  # SDK calls reset only after committing the candidate.
     np.testing.assert_array_equal(step(policy,[],1,2,2)[:,0],2.)
-    entry.configure(policy,manifest,'params.task','null',actions.append)
+    policy.configure(manifest,'params.task','null',actions.append)
     policy.reset()
     np.testing.assert_array_equal(step(policy,[],2,3,3)[:,0],1.)
     assert model.calls[-1][2]=='pick up the object'
@@ -97,7 +104,7 @@ def test_invalid_task_config_has_no_side_effects(running,raw):
     _,entry,manifest,policy,_=running
     before=copy.deepcopy(manifest)
     with pytest.raises(ValueError,match='task'):
-        entry.configure(policy,manifest,'params.task',raw,lambda _:pytest.fail('no callback'))
+        policy.configure(manifest,'params.task',raw,lambda _:pytest.fail('no callback'))
     assert manifest==before
 
 

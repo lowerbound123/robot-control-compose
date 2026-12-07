@@ -5,6 +5,7 @@ and robot-control-compose-policy-result-worker:local with policy/hold/Dockerfile
 Then run this script on the Docker host. No model or hardware service is used.
 """
 from config_helpers import read_config
+from source_helpers import write_fixture_bundle
 import json
 import os
 from pathlib import Path
@@ -24,24 +25,27 @@ WORKER_IMAGE = os.environ.get('RC_TEST_WORKER314_IMAGE', 'robot-control-compose-
 WORKER = '''
 import sys, time
 from pathlib import Path
+from rc_policy_sdk import BasePolicy, FinishRequest
 type Number = float
-def initialize(config):
-    assert sys.version_info[:2] == (3, 14)
-    import rc_policy_sdk
-    assert rc_policy_sdk.__file__.startswith('/workspace/packages/policy-sdk/src/')
-    return {'calls': 0}
-def policy(context, state, action_chunk, images, config, *, runtime):
-    context['calls'] += 1
-    assert images and all(not image.flags.writeable for image in images.values())
-    if Path(__file__).resolve().parent.name == 'a':
-        runtime.finish('container result')
-    else:
-        while not Path(__file__).with_name('allow').exists(): time.sleep(.01)
-        if Path(__file__).with_name('fail').exists(): raise RuntimeError('container failure')
-    return [state['qpos']]
-def reset_context(context): context['calls'] = 0
-def release(context): pass
-def info(context): return {'calls': context['calls'], 'python': list(sys.version_info[:2])}
+class Policy(BasePolicy):
+    def initialize(self, config, *, services):
+        super().initialize(config, services=services)
+        assert sys.version_info[:2] == (3, 14)
+        import rc_policy_sdk
+        assert rc_policy_sdk.__file__.startswith('/workspace/packages/policy-sdk/src/')
+        self.calls = 0
+    def step(self, state, action_chunk, images, *, call):
+        self.calls += 1
+        assert images and all(not image.flags.writeable for image in images.values())
+        control = None
+        if Path(__file__).resolve().parent.name == 'a':
+            control = FinishRequest('container result')
+        else:
+            while not Path(__file__).with_name('allow').exists(): time.sleep(.01)
+            if Path(__file__).with_name('fail').exists(): raise RuntimeError('container failure')
+        return self.make_result([state['qpos']], control=control)
+    def reset(self): self.calls = 0
+    def info(self): return {'calls': self.calls, 'python': list(sys.version_info[:2])}
 '''
 
 
@@ -186,6 +190,7 @@ def host():
             folder = directory / 'policy' / name
             folder.mkdir()
             (folder / 'main.py').write_text(WORKER)
+            write_fixture_bundle(folder)
             (folder / 'policy.yaml').write_text(json.dumps(dict(schema_version=3,
                 execution=dict(mode='sync', call_every_actions=1, control_mode='qpos'), params={},
                 tui_commands={'info': dict(handler='info', args=[], timeout_s=3)})))

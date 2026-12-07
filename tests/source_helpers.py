@@ -47,3 +47,19 @@ def source_report():
 
 def anchor_override(services):
     services['ipc-anchor'] = {'image': os.environ.get('RC_TEST_ANCHOR_IMAGE', 'robot-control-compose-anchor:local')}
+
+
+def write_fixture_bundle(folder):
+    """Create v2 metadata for synthetic class fixtures, without loading code."""
+    folder = Path(folder)
+    if (folder / 'bundle.json').exists():
+        return
+    (folder / 'tests').mkdir(exist_ok=True)
+    (folder / 'tests' / 'contract_case.py').write_text('def build_case(): raise NotImplementedError\n')
+    (folder / 'bundle.json').write_text(json.dumps({
+        'bundle_version': 2, 'source_id': folder.name, 'policy_version': '0.1.0',
+        'sdk_requirement': '>=0.20,<0.21', 'required_capabilities': [], 'entry_file': 'main.py',
+        'entry_class': 'Policy', 'policy_api_version': 2,
+        'image_policy_root': '/workspace/policy/' + folder.name, 'config_schema_version': 0,
+        'migration_entry': None, 'contract_entry': 'tests/contract_case.py:build_case', 'assets': [],
+    }))

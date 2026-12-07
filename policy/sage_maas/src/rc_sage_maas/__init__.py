@@ -1,1 +1,4 @@
-"""Baigong A2 policy for dual-arm ACOne and LIFT2 robots."""
+"""Installable Sage MaaS policy class."""
+from .entry import SagePolicy
+
+__all__ = ["SagePolicy"]

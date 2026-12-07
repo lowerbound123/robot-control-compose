@@ -52,13 +52,6 @@ def load_service(path, root, instance, embodiment):
     return service
 
 
-def switch_model(context, config_path):
-    path = resolve_config_path(config_path, context.root)
-    load_service(path, context.root, context.config['id'], context.embodiment)
-    selected = path.relative_to(context.root) if path.is_relative_to(context.root) else path
-    return {'params.model_config_path': str(selected)}
-
-
 def transition(params):
     return TrajectoryAddTransition(**{key: params[key] for key in TrajectoryAddTransition.SETTINGS})
 
@@ -93,7 +86,7 @@ def validate_config(config):
     transition(p)
 
 
-def configure(context, config, key, value, callback):
+def configure_candidate(config, key, value, callback, *, policy_root, embodiment, horizon):
     scope, _, leaf = key.partition('.')
     allowed = {'task', 'model_config_path', 'connect_timeout_s', 'inference_timeout_s',
                'replan_every_actions', 'pipelined', *TrajectoryAddTransition.SETTINGS}
@@ -113,9 +106,9 @@ def configure(context, config, key, value, callback):
     candidate[scope][leaf] = parsed
     validate_config(candidate)
     if leaf == 'model_config_path':
-        load_service(parsed, context.root, config['id'], context.embodiment)
+        load_service(parsed, policy_root, config['id'], embodiment)
     if leaf == 'replan_every_actions':
-        replan_interval(candidate['params'], context.backend.contract.horizon)
+        replan_interval(candidate['params'], horizon)
     config[scope][leaf] = parsed
     if leaf in ('model_config_path', 'connect_timeout_s', 'control_mode', 'tui_command_workers'):
         callback('reinitialize')

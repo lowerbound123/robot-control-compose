@@ -40,7 +40,7 @@ mcp return
 
 ## 策略配置
 
-`policy_config(instance_id, action="show"|"set"|"save", key=None, value_text=None, wait=false, timeout_s=30, expected_control=None)` 使用明确实例。show 只读；set/save 要先 take。set 的 value_text 是原始文本，例如 `{"instance_id":"example-1","action":"set","key":"params.message","value_text":"保留空格的消息"}`，由策略 configure 解析，不在 MCP 层先转为 JSON 值。成功后保留 MCP 控制权，policy 暂停。show 返回已提交配置，save 写回来源目录。
+`policy_config(instance_id, action="show"|"set"|"save", key=None, value_text=None, wait=false, timeout_s=30, expected_control=None)` 使用明确实例。show 只读；set/save 要先 take。set 的 value_text 是原始文本，例如 `{"instance_id":"example-1","action":"set","key":"params.message","value_text":"保留空格的消息"}`，由策略 `configure` 解析（见 [策略作者规范](policy-authoring.md#配置事务命令与导出)），不在 MCP 层先转为 JSON 值。成功后保留 MCP 控制权，policy 暂停。show 返回已提交配置，save 写回来源目录。
 
 ## 直接提交链
 
@@ -57,7 +57,7 @@ mcp return {"wait":false}
 
 `action="save"` 只把给定列表写入 `policy/default_chain/policy.yaml`，不改变当前运行组，不写成员运行参数。链列表使用该结构化工具保存；保存成员参数使用 `policy <精确实例> config save`。带 UI 草稿的 `policy manage` 保持本地使用。
 
-恢复运行通常使用 `return(wait=false)`，通过 `get_operation` 确认归还完成后让 policy 持续运行。只有当前 policy 或链内成员明确会为本次任务调用 `runtime.finish`，且需要等待该业务结果时，才选择 `return_and_wait` 并通过 `get_policy_result` 查询。连续输出动作的 policy 没有必然的业务终态；`return_and_wait(timeout_s=0)` 也会创建等待任务，不能代替普通 no-wait return。
+恢复运行通常使用 `return(wait=false)`，通过 `get_operation` 确认归还完成后让 policy 持续运行。只有当前 policy 或链内成员明确会为本次任务返回含 `FinishRequest` 的 `PolicyResult`（见 [每轮输入与完整结果](policy-authoring.md#每轮输入与完整结果)），且需要等待该业务结果时，才选择 `return_and_wait` 并通过 `get_policy_result` 查询。连续输出动作的 policy 没有必然的业务终态；`return_and_wait(timeout_s=0)` 也会创建等待任务，不能代替普通 no-wait return。
 
 ## 失败与重试
 

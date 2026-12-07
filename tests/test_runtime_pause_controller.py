@@ -135,26 +135,29 @@ def test_real_native_chain_pauses_only_after_final_cell_and_frees_lease(native_c
     controller, children, root = native_controller
     events = root / 'calls'
     gate = root / 'finish-chain'
-    source = f'''
+    source = fr"""
 import json, time
 from pathlib import Path
-def initialize(config): return {{'calls': 0}}
-def policy(context, state, action_chunk, images, config, *, runtime):
-    context['calls'] += 1
-    with open({str(events)!r}, 'a') as stream:
-        stream.write(json.dumps([config['id'], context['calls']]) + '\\n')
-    if config['id'] == 'a-0' and context['calls'] == 1:
-        runtime.pause('native complete')
-    if config['id'] == 'b':
-        while not Path({str(gate)!r}).exists():
-            assert images['head'].shape[0] > 0
-            time.sleep(.005)
-    return [[.9] * 14]
-def reset_context(context): context['calls'] = 0
-def release(context): pass
-def test(context): return context['calls']
-def change(context, value): return {{'params.value': value}}
-'''
+from rc_policy_sdk import BasePolicy, PauseRequest
+class Policy(BasePolicy):
+    def initialize(self, config, *, services):
+        super().initialize(config, services=services)
+        self.calls = 0
+    def step(self, state, action_chunk, images, *, call):
+        self.calls += 1
+        config = self.policy_config
+        with open({str(events)!r}, 'a') as stream:
+            stream.write(json.dumps([config['id'], self.calls]) + '\n')
+        control = PauseRequest('native complete') if config['id'] == 'a-0' and self.calls == 1 else None
+        if config['id'] == 'b':
+            while not Path({str(gate)!r}).exists():
+                assert images['head'].shape[0] > 0
+                time.sleep(.005)
+        return self.make_result([[.9] * 14], control=control)
+    def reset(self): self.calls = 0
+    def test(self): return self.calls
+    def change(self, value): return {{'params.value': value}}
+"""
     for identity in ('a', 'b'):
         (root / 'policy' / identity / 'main.py').write_text(source)
         (root / 'policy' / identity / 'main.py').with_name("compose.yaml").write_text("services:\n  policy:\n    image: fixture:local\n")

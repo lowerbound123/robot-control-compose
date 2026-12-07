@@ -11,24 +11,24 @@ from .gripper import process_grippers
 
 class AsyncPi05Policy(MonitoredAsyncChunkPolicy):
     def __init__(self, config, *, policy_config=None, backend=None, project_root=None):
-        self.config = copy.deepcopy(config)
+        self.model_config = copy.deepcopy(config)
         self.policy_config = policy_config if policy_config is not None else {}
         self._config_version = None
         self.project_root = Path(project_root or Path.cwd()).resolve()
         if backend is None:
             from .backend import Pi05Backend
-            backend = Pi05Backend(self.config, record_stage=self.prediction_stage)
-        execution = self.config['execution']
+            backend = Pi05Backend(self.model_config, record_stage=self.prediction_stage)
+        execution = self.model_config['execution']
         super().__init__(backend, instruction=self._task_instruction(),
                          chunk_size=execution['chunk_size'],
                          request_when_remaining=execution['request_when_remaining'],
                          inference_timeout_s=execution['inference_timeout_s'],
                          closest_point_alignment=True)
-        model = self.config.get('model', {})
+        model = self.model_config.get('model', {})
         loaded = getattr(backend, 'policy_config', None)
         metadata = dict(checkpoint=model.get('checkpoint'), device=model.get('device'),
                         model_horizon=model.get('chunk_size'),
-                        action_mode=self.config.get('actions', {}).get('representation'),
+                        action_mode=self.model_config.get('actions', {}).get('representation'),
                         num_inference_steps=getattr(loaded, 'num_inference_steps', None),
                         model_dtype=getattr(loaded, 'dtype', None))
         self._record(left_gripper_raw='[]', right_gripper_raw='[]',
@@ -37,7 +37,7 @@ class AsyncPi05Policy(MonitoredAsyncChunkPolicy):
 
     def _task_instruction(self):
         task = self.policy_config.get('params', {}).get('task')
-        return self.config['runtime']['instruction'] if task is None else task
+        return self.model_config['runtime']['instruction'] if task is None else task
 
     def _launch(self, state, images, runtime):
         params = self.policy_config.get('params', {})

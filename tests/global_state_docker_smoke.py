@@ -1,5 +1,6 @@
 """Mounted-source RC 3.14t + workers 3.11/3.14; task-owned mock deployment only."""
 from config_helpers import read_config
+from source_helpers import write_fixture_bundle
 import json
 import os
 from pathlib import Path
@@ -19,30 +20,32 @@ IMAGES = {'a': os.environ.get('RC_TEST_WORKER314_IMAGE', 'robot-control-compose-
           'b': os.environ.get('RC_TEST_WORKER311_IMAGE', 'robot-control-compose-global-worker311:local')}
 SOURCE = '''
 import sys,time
-def initialize(config,*,runtime):
-    g=runtime.globals
-    assert g['baseline']==17
-    # This fixture maps its known instance names to identifier-only global keys.
-    key=config['id'].replace('-','_')+'_initialized'
-    g[key]=g.get(key,0)+1
-    return {'g':g,'id':config['id'],'key':config['id'].replace('-','_')}
-def policy(context,state,action_chunk,images,config,*,runtime):
-    assert images and all(not x.flags.writeable for x in images.values())
-    key=context['key']+'_inferences'
-    runtime.globals[key]=runtime.globals.get(key,0)+1
-    return action_chunk if len(action_chunk) else [state['qpos']]
-def reset_context(context): context['g'][context['key']+'_reset']=True
-def release(context):
-    if context:
-        time.sleep(1.2)
-        key=context['key']+'_released'
-        context['g'][key]=context['g'].get(key,0)+1
-def info(context):
-    version,data=context['g'].snapshot()
-    return {'python':list(sys.version_info[:2]),'version':version,'data':data}
-def write(context):
-    context['g'][context['key']+'_message']={'text':'跨容器 hello','ok':True}
-    return context['g'].snapshot()[0]
+from rc_policy_sdk import BasePolicy
+class Policy(BasePolicy):
+    def initialize(self, config, *, services):
+        super().initialize(config, services=services)
+        self.g = services.globals
+        assert self.g['baseline'] == 17
+        self.key = config['id'].replace('-', '_')
+        key = self.key + '_initialized'
+        self.g[key] = self.g.get(key, 0) + 1
+    def step(self, state, action_chunk, images, *, call):
+        assert images and all(not x.flags.writeable for x in images.values())
+        key = self.key + '_inferences'
+        self.g[key] = self.g.get(key, 0) + 1
+        return self.make_result(action_chunk if len(action_chunk) else [state['qpos']])
+    def reset(self): self.g[self.key + '_reset'] = True
+    def close(self):
+        if hasattr(self, 'key'):
+            time.sleep(1.2)
+            key = self.key + '_released'
+            self.g[key] = self.g.get(key, 0) + 1
+    def info(self):
+        version, data = self.g.snapshot()
+        return {'python': list(sys.version_info[:2]), 'version': version, 'data': data}
+    def write(self):
+        self.g[self.key + '_message'] = {'text': '跨容器 hello', 'ok': True}
+        return self.g.snapshot()[0]
 '''
 
 
@@ -179,6 +182,7 @@ def host():
             folder = directory / 'policy' / name
             folder.mkdir()
             (folder / 'main.py').write_text(SOURCE)
+            write_fixture_bundle(folder)
             (folder / 'policy.yaml').write_text(json.dumps(dict(schema_version=3,
                 execution=dict(mode='sync', call_every_actions=1, control_mode='qpos'), params={},
                 tui_commands={key: dict(handler=key, args=[], timeout_s=3) for key in ('info', 'write')})))

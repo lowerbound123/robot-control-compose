@@ -308,7 +308,8 @@ class MaasBackend:
         with self._lock:
             self._interrupted = True
             loop = self._loop
-        if loop is not None and not loop.is_closed():
+        if (loop is not None and not loop.is_closed() and self._thread is not None
+                and self._thread.ident is not None):
             future = asyncio.run_coroutine_threadsafe(self._interrupt(), loop)
             future.result(self.service['close_timeout_s'] + 2)
 
@@ -326,8 +327,11 @@ class MaasBackend:
             with self._lock:
                 self._closed = True
             if self._loop is not None and not self._loop.is_closed():
-                self._loop.call_soon_threadsafe(self._loop.stop)
-            if self._thread is not None:
+                if self._thread is None or self._thread.ident is None:
+                    self._loop.close()
+                else:
+                    self._loop.call_soon_threadsafe(self._loop.stop)
+            if self._thread is not None and self._thread.ident is not None:
                 self._thread.join(self.service['close_timeout_s'] + 2)
                 if self._thread.is_alive():
                     raise MaasError('MaaS network thread did not exit')

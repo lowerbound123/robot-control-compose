@@ -1,10 +1,38 @@
 # qwen35_single
 
+## Policy v2 与离线调用
+
+- **公开类与能力**：`from rc_qwen35_policy import Qwen35Policy`（`main.py` 导出 `Policy`，两者为同一类）；来源包 `0.2.0`，`bundle_version: 2`，声明 `PolicyCapabilities(configure=True)`。
+- **构造与注入**：`Qwen35Policy(*, backend=None, backend_factory=None)`；构造器只记录依赖，模型加载、预热与执行线程在 `initialize(config, *, services)` 中建立。活动 manifest 使用 `policy_config`，独立模型设置使用 `model_config`。
+- **`policy_root` 与所需图片**：相对 `model_config_path` 从 `services.policy_root` 解析；每轮 `step` 需要三路只读 RGB 图像键 `head`、`left_wrist`、`right_wrist`（须附有限采集时间）及 14 维 `state["qpos"]`，仅支持 `execution.control_mode: qpos`。
+- **控制结果**：`step` 始终返回 `PolicyResult(chunk, control=None)`，不主动发出 `PauseRequest` / `FinishRequest`，也不直接发送机器人动作。
+
+安装本来源包及 `rc-policy-sdk>=0.20.0,<0.21` 后，可以在对应模型环境中使用普通 NumPy 图像调用：
+
+```python
+from pathlib import Path
+from rc_qwen35_policy import Qwen35Policy
+from rc_policy_sdk.offline import OfflinePolicySession
+
+# config 为 schema 3 的配置字典；images 包含 head/left_wrist/right_wrist 及真实采集时间。
+with OfflinePolicySession(
+    Qwen35Policy, config=config, source_id="qwen35_single",
+    policy_root=Path("/path/to/policy/qwen35_single"),
+) as session:
+    result = session.step(
+        state=state, action_chunk=[], images=images,
+        observation_id="frame-1", consumed_actions=0, control_epoch=1,
+    )
+    actions = result.chunk.actions
+```
+
+- **测试与验证边界**：独立测试可使用 `Qwen35Policy(backend=fake_backend)` 或 `backend_factory(model_config)` 注入替身。`tests/test_direct_contract.py` 覆盖类调用、普通图像、独立实例及失败清理，`tests/contract_case.py` 供 `check_policy.py --level direct` 仓库外隔离检查；在线镜像安装 `rc-policy-sdk[host]==0.20.0`。替身测试不替代真实模型、GPU 或机器人验收。公共生命周期与回放规则见 [策略作者规范](../../docs/policy-authoring.md) 与 [离线执行与 Notebook](../../docs/policy-offline.md)。
+
 0.1.1 使用 SageVLA-A-series 公开 A1.5 模型的 action-only 推理实现。已有 `qwen3_5vla_ki_wan` checkpoint 和 RC 配置可沿用。来源、许可及逐文件摘要见 [许可说明](LICENSE.md) 与 [来源清单](vendor/SOURCE_MANIFEST.json)。
 
 本策略的业务实现位于 `src/rc_qwen35_policy/`，模型源码、补丁与来源记录位于 `vendor/`，专用校验脚本位于 `scripts/`。这些文件均由本目录独立持有，不从其他 policy 或仓库级业务包导入。
 
-`qwen35_single` 与 `qwen35_twostage` 各自独占容器、host instance、模型和 context，各使用包含自身 bundle 的 Python 3.11 镜像。基础依赖锁在各目录 `dependencies/requirements.lock`，FLA 和 causal-conv1d 单独锁在 `kernels/kernels.lock`。Dockerfile 和 build 声明各自完整。单独准备 twostage 不依赖先安装 single。
+`qwen35_single` 与 `qwen35_twostage` 各自独占容器、host、执行进程、Policy 对象与 context 绑定，各使用包含自身 bundle 的 Python 3.11 镜像。基础依赖锁在各目录 `dependencies/requirements.lock`，FLA 和 causal-conv1d 单独锁在 `kernels/kernels.lock`。Dockerfile 和 build 声明各自完整。单独准备 twostage 不依赖先安装 single。
 
 首次迁移到 0.1.1 时请使用本目录 Dockerfile 的默认依赖阶段。之后可把已构建的 `qwen-runtime-base` 依赖阶段作为 `QWEN_RUNTIME_BASE` 复用。构建会复核基础来源标记、依赖锁和源码目录，再从指定 wheelhouse 安装 SDK。
 
@@ -141,7 +169,7 @@ CPU 替身、镜像构建、跨容器共享内存、GPU 推理和真机动作是
 
 ## 独立构建与离线回调
 
-本目录构建的镜像包含策略代码和已安装的 `rc-policy-sdk==0.19.0`。运行资源及外部服务见 `bundle.json` 的 `assets` 和本目录的 Compose 声明。
+本目录构建的镜像包含策略代码和已安装的 `rc-policy-sdk[host]==0.20.0`。运行资源及外部服务见 `bundle.json` 的 `assets` 和本目录的 Compose 声明。
 
 在本目录运行以下命令，`RC_SDK_WHEELS` 指向发行包的 SDK wheel 目录。先按模板设置 `deployment.env`。
 

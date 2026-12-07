@@ -96,7 +96,7 @@ def main():
     policies = set(args.policy)
     packages = {"policy-sdk", "connector-sdk"}
     policy_sources = (sorted((ROOT / "policy").glob("*/src")) if args.interface else
-                      [ROOT / "policy" / name / "src" for name in sorted(policies)
+                      [ROOT / "policy" / name / "src" for name in sorted(policies | {'hold', 'example'})
                        if (ROOT / "policy" / name / "src").is_dir()])
     # pytest 的 pythonpath 只影响主进程；真正的 host/worker 和 ROS 仿真器也必须能导入本次源码。
     sources = [ROOT / "src", *(ROOT / "packages" / p / "src" for p in sorted(packages)),

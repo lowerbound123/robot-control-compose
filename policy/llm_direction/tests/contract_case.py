@@ -1,6 +1,4 @@
-from functools import partial
 from ruamel.yaml import YAML
-from unittest.mock import patch
 import numpy as np
 from pathlib import Path
 
@@ -36,7 +34,7 @@ def build_case(tmp_path):
         yaml.dump(profile, output)
     config['params']['provider_config_path'] = str(profile_file)
     provider = Provider()
-    adapter = patch.object(entry, 'DirectionPolicy', partial(entry.DirectionPolicy, provider=provider))
+    factory = lambda: entry(provider_factory=lambda settings, **kwargs: provider)
     expected = np.zeros((config['params']['chunk_size'], 14))
-    return PolicyContractCase(entry, config, lambda result: np.testing.assert_allclose(result, expected),
-                              backend=adapter, after_release=provider.verify_closed)
+    return PolicyContractCase(factory, config, lambda result: np.testing.assert_allclose(result.chunk.actions, expected),
+                              after_release=provider.verify_closed)

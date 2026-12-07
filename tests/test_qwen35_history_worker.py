@@ -40,11 +40,15 @@ def running(tmp_path, monkeypatch, request):
     manifest['params']['model_config_path'] = str(model_file(root, x=5, pipelined=request.param))
     (root / 'policy.yaml').write_text(json.dumps(manifest))
     (root / 'compose.yaml').write_text('services:\n  policy:\n    image: fixture:local\n')
-    (root / 'main.py').write_text(source.read_text()+'''\nfrom .test_backend import factory as HistoryPolicy
-_production_policy = policy
-def policy(context, state, action_chunk, images, config, *, runtime):
-    assert all(not image.flags.writeable for image in images.values())
-    return _production_policy(context, state, action_chunk, images, config, runtime=runtime)
+    (root / 'main.py').write_text(source.read_text()+'''\nfrom pathlib import Path
+from .test_backend import Model
+_ProductionPolicy = Policy
+class Policy(_ProductionPolicy):
+    def __init__(self):
+        super().__init__(backend_factory=lambda model: Model(Path(model['model']['checkpoint']).parent))
+    def step(self, state, action_chunk, images, *, call):
+        assert all(not image.flags.writeable for image in images.values())
+        return super().step(state, action_chunk, images, call=call)
 ''')
     shutil.copyfile(ROOT / 'tests/fixtures/history_test_backend.py', root / 'test_backend.py')
     (root / 'controls.json').write_text(json.dumps({'value': .1}))

@@ -1,3 +1,4 @@
+from policy_v2_helpers import initialize_policy, step_actions
 """Contract tests: real geometry, callback and HTTP adapters; no paid requests."""
 import copy
 import json
@@ -21,7 +22,7 @@ def manifest(**params):
 
 
 def with_test_provider(config, provider):
-    return DirectionPolicy(config, {'type': 'deepseek', 'model': 'test'}, provider=provider)
+    return initialize_direction(config, {'type': 'deepseek', 'model': 'test'}, provider=provider)
 
 
 def baseline():
@@ -79,3 +80,13 @@ class Provider:
 def images():
     return {name: np.full((8, 12, 3), value, np.uint8)
             for name, value in zip(('head', 'left_wrist', 'right_wrist'), (25, 75, 125))}
+
+
+def initialize_direction(config, settings, *, provider=None):
+    factory = None if provider is None else lambda settings: provider
+    return initialize_policy(DirectionPolicy(provider_factory=factory, provider_settings=settings), config,
+                             source_id='llm_direction')
+
+
+def direction_step(policy, state, action_chunk, images, runtime):
+    return step_actions(policy, state, action_chunk, images, runtime)

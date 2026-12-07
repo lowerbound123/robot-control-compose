@@ -1,3 +1,4 @@
+from policy_v2_helpers import initialize_policy, step_actions
 """OpenWAM protocol v2 and chunk boundaries through both production entry points."""
 import base64
 from contextlib import contextmanager
@@ -95,15 +96,15 @@ def setup(source, server, **params):
     cfg = manifest(source)
     cfg['params'].update(service_url=server.url, **params)
     module = entry(source)
-    ctx = module.initialize(cfg, runtime=None)
+    ctx = initialize_policy(module.Policy(), cfg, source_id=source)
     connection, ping = server.messages.get(timeout=2)
     assert ping == {'type': 'ping'}
     return module, cfg, ctx, connection
 
 
 def step(ctx, count, old, *, epoch=1, version=1):
-    return ctx.step({'qpos': list(range(count + 1, count + 15))}, old, frames(),
-                    runtime=SimpleNamespace(control_epoch=epoch, consumed_actions=count, config_version=version))
+    return step_actions(ctx, {'qpos': list(range(count + 1, count + 15))}, old, frames(),
+                        SimpleNamespace(control_epoch=epoch, consumed_actions=count, config_version=version))
 
 
 def test_real_worker_releases_shared_images_and_keeps_socket_on_idle_reset(tmp_path, monkeypatch, source):

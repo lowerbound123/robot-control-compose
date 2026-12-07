@@ -1,3 +1,4 @@
+from direct_helpers import initialize_policy, step_actions
 """Contract tests: real geometry, callback and HTTP adapters; no paid requests."""
 import copy
 import json
@@ -17,7 +18,7 @@ def manifest(**params):
 
 
 def with_test_provider(config, provider):
-    return DirectionPolicy(config, {'type': 'deepseek', 'model': 'test'}, provider=provider)
+    return initialize_direction(config, {'type': 'deepseek', 'model': 'test'}, provider=provider)
 
 
 def baseline():
@@ -87,12 +88,12 @@ def test_threshold_preserves_prefix_and_uses_tail_for_new_targets():
     instance = with_test_provider(manifest(request_when_remaining=2, chunk_size=4), provider)
     prefix = np.tile(baseline(), (3, 1)).astype(np.float32)
     runtime = Runtime()
-    passed = instance.policy({'eef': [0] * 14}, prefix, {}, runtime)
+    passed = direction_step(instance, {'eef': [0] * 14}, prefix, {}, runtime)
     np.testing.assert_array_equal(passed, prefix)
     assert provider.calls == []
     prefix = prefix[:2]
     prefix[-1, 2] = .9
-    result = instance.policy({'eef': [0] * 14}, prefix, images(), runtime)
+    result = direction_step(instance, {'eef': [0] * 14}, prefix, images(), runtime)
     np.testing.assert_array_equal(result[:2], prefix)
     assert result.shape == (6, 14)
     assert result[-1, 2] == pytest.approx(.95)
@@ -105,13 +106,13 @@ def test_empty_uses_feedback_and_aba_calls_model_once():
     provider = Provider(Decision('forward', 'noop', False))
     instance = with_test_provider(manifest(), provider)
     runtime = Runtime()
-    chunk = instance.policy({'eef': baseline()}, [], images(), runtime)
+    chunk = direction_step(instance, {'eef': baseline()}, [], images(), runtime)
     assert chunk[-1, 0] == pytest.approx(.25)
     # Native-chain A -> pass-through B -> A, same instance and snapshot.
-    output = instance.policy({'eef': baseline()}, chunk, images(), runtime)
+    output = direction_step(instance, {'eef': baseline()}, chunk, images(), runtime)
     np.testing.assert_array_equal(output, chunk)
     assert len(provider.calls) == 1
-    instance.reset_context()
+    instance.reset()
     instance.close()
     assert provider.closed
 
@@ -120,7 +121,7 @@ def test_completion_requests_pause_and_returns_valid_placeholder():
     provider = Provider(Decision('noop', 'noop', True))
     instance = with_test_provider(manifest(), provider)
     runtime = Runtime()
-    result = instance.policy({'eef': baseline()}, [], images(), runtime)
+    result = direction_step(instance, {'eef': baseline()}, [], images(), runtime)
     assert len(runtime.pauses) == 1
     assert result.shape == (1, 14) and np.isfinite(result).all()
 
@@ -129,6 +130,16 @@ def test_incomplete_camera_input_pauses_without_sending_request():
     provider = Provider(Decision('up', 'noop', False))
     instance = with_test_provider(manifest(), provider)
     runtime = Runtime()
-    result = instance.policy({'eef': baseline()}, [], {'head': images()['head']}, runtime)
+    result = direction_step(instance, {'eef': baseline()}, [], {'head': images()['head']}, runtime)
     assert runtime.pauses and not provider.calls
     assert result.shape == (1, 14)
+
+
+def initialize_direction(config, settings, *, provider=None):
+    factory = None if provider is None else lambda settings: provider
+    return initialize_policy(DirectionPolicy(provider_factory=factory, provider_settings=settings), config,
+                             source_id='llm_direction')
+
+
+def direction_step(policy, state, action_chunk, images, runtime):
+    return step_actions(policy, state, action_chunk, images, runtime)

@@ -14,7 +14,7 @@ from qwen_helpers import wait
 def test_monitor_tracks_pending_prediction_without_collecting_it(running):
     _, entry, _, policy, model = running
     def snapshot():
-        return normalize_snapshot(entry.monitor(policy))
+        return normalize_snapshot(policy.monitor())
 
     initial = snapshot()
     assert initial['task'] == 'pick up the object'
@@ -84,11 +84,12 @@ def test_monitor_discovery_and_snapshots_through_worker(running_worker):
 
 def test_backend_without_model_details_only_reports_observed_metrics(running):
     _, entry, _, existing, model = running
-    settings = {key: existing.config[key] for key in ('execution', 'runtime')}
-    policy = entry.AsyncPi05Policy(settings, backend=type(model)())
+    settings = {key: existing.model_config[key] for key in ('execution', 'runtime')}
+    from rc_pi05_policy.runtime import AsyncPi05Policy
+    policy = AsyncPi05Policy(settings, backend=type(model)())
     try:
         step(policy, [], 0)
-        values = normalize_snapshot(entry.monitor(policy))
+        values = normalize_snapshot(policy.monitor())
         assert values['predict_ms'] > 0
         assert {'checkpoint', 'model_dtype', 'num_inference_steps', 'processor_ms',
                 'model_forward_ms', 'post_ms', 'subtask', 'history_frames'}.isdisjoint(values)

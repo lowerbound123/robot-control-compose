@@ -1,4 +1,4 @@
-"""Runtime tools and real local worker transport (not production Conda tests)."""
+"""Explicit pause results and the real local worker transport."""
 import sys
 import threading
 import json
@@ -8,61 +8,26 @@ import numpy as np
 import pytest
 
 from rc_policy_sdk.images import ImagePool
-from rc_policy_sdk.runtime import PolicyRuntime
+from rc_policy_sdk import PauseRequest
+from rc_policy_sdk.host_services import result_control, HostPolicyServices
 from host_helpers import LocalPolicyProcess as PolicyProcess
 from test_process import wait_response
 from test_native_chain_process import wait_for
 
 
-def runtime(tools=("pause",)):
-    value = PolicyRuntime(SimpleNamespace(runtime_tools=frozenset(tools)))
-    assert callable(getattr(value, "pause", None)), "PolicyRuntime must offer pause()"
-    return value
+def test_pause_is_explicit_result_data_without_a_runtime_control_method():
+    request = PauseRequest('完成')
+    assert result_control(request, {'pause'}) == [{'type': 'pause', 'reason': '完成'}]
+    services = HostPolicyServices(SimpleNamespace(context_id='ctx'),
+        source_id='test', instance_id='test', policy_root='.')
+    assert not hasattr(services, 'pause') and not hasattr(services, 'finish')
 
 
-def test_pause_records_once_without_contacting_rc_and_closes_with_callback():
-    value = runtime()
-    with value._inference_scope():
-        assert value.pause("完成") is None
-        value.pause("later reason")
-    assert value._control_requests == [{"type": "pause", "reason": "完成"}]
-    with pytest.raises(RuntimeError, match="policy.*callback"):
-        value.pause()
-    # A runtime from initialize/observe never enters an inference scope.
-    with pytest.raises(RuntimeError, match="policy.*callback"):
-        runtime().pause()
-
-
-def test_pause_rejects_another_thread_even_while_inference_is_active():
-    value = runtime()
-    errors = []
-
-    def background():
-        try:
-            value.pause("background")
-        except RuntimeError as exc:
-            errors.append(str(exc))
-
-    with value._inference_scope():
-        thread = threading.Thread(target=background)
-        thread.start()
-        thread.join(1)
-        assert not thread.is_alive()
-    assert len(errors) == 1 and "thread" in errors[0]
-    assert value._control_requests == []
-
-
-def test_pause_requires_host_capability_and_valid_reason():
-    unsupported = runtime(())
-    with unsupported._inference_scope():
-        with pytest.raises(RuntimeError, match="upgrade robot-control"):
-            unsupported.pause()
-    value = runtime()
-    with value._inference_scope():
-        with pytest.raises(TypeError, match="reason"):
-            value.pause(1)
-        value.pause()
-    assert value._control_requests == [{"type": "pause", "reason": ""}]
+def test_pause_requires_negotiated_host_capability_and_valid_reason():
+    with pytest.raises(RuntimeError, match='support'):
+        result_control(PauseRequest(''), ())
+    with pytest.raises((TypeError, ValueError), match='reason'):
+        PauseRequest(1)
 
 
 @pytest.fixture
@@ -95,30 +60,21 @@ def local_worker(tmp_path):
     pool.close()
 
 
-PAUSING_POLICY = '''
-def initialize(config, *, runtime):
-    return {'calls': 0, 'initial_runtime': runtime}
-def policy(context, state, action_chunk, images, config, *, runtime):
-    context['calls'] += 1
-    if context['calls'] == 1:
-        runtime.pause('task done')
-        runtime.pause('ignored duplicate')
-        context['last_runtime'] = runtime
-    else:
-        for old in (context['initial_runtime'], context['last_runtime']):
-            try:
-                old.pause('stale')
-            except RuntimeError:
-                pass
-            else:
-                raise AssertionError('old runtime allowed a pause')
-    mode = config['execution']['control_mode']
-    if mode == 'mixed':
-        return {'actions': [state['qpos'], state['eef']], 'modes': ['qpos', 'epos']}
-    return [state['eef'] if mode == 'epos' else state['qpos']]
-def reset_context(context): pass
-def release(context): pass
-'''
+PAUSING_POLICY = """
+from rc_policy_sdk import BasePolicy, PauseRequest
+class Policy(BasePolicy):
+    def initialize(self, config, *, services):
+        super().initialize(config, services=services)
+        self.calls = 0
+    def step(self, state, action_chunk, images, *, call):
+        self.calls += 1
+        control = PauseRequest('task done') if self.calls == 1 else None
+        mode = self.policy_config['execution']['control_mode']
+        actions = ({'actions': [state['qpos'], state['eef']], 'modes': ['qpos', 'epos']}
+                   if mode == 'mixed' else [state['eef'] if mode == 'epos' else state['qpos']])
+        return self.make_result(actions, control=control)
+"""
+
 
 
 @pytest.mark.parametrize("mode", ["qpos", "epos", "mixed"])
@@ -139,24 +95,21 @@ def test_worker_transmits_pause_with_valid_actions_only_for_that_inference(local
 
 
 def test_sdk_chain_runs_all_stages_and_merges_pause_requests(local_worker):
-    source = '''
-from rc_policy_sdk import PolicyChain
-class Stage:
-    def initialize(self, config): return {'calls': 0}
-    def policy(self, context, state, action_chunk, images, config, *, runtime):
-        context['calls'] += 1
-        if context['calls'] == 1:
-            runtime.pause('stage done')
-        return [[v + 1 for v in (action_chunk[0] if action_chunk else state['qpos'])]]
-    def reset_context(self, context): pass
-    def release(self, context): pass
-chain = PolicyChain([Stage(), PolicyChain([Stage(), Stage()])])
-def initialize(config, *, runtime): return chain.initialize(config, runtime=runtime)
-def policy(context, state, action_chunk, images, config, *, runtime):
-    return chain.policy(context, state, action_chunk, images, config, runtime=runtime)
-def reset_context(context): chain.reset_context(context)
-def release(context): chain.release(context)
-'''
+    source = """
+from rc_policy_sdk import BasePolicy, PolicyChain, PauseRequest, ActionChunk
+class Stage(BasePolicy):
+    def initialize(self, config, *, services):
+        super().initialize(config, services=services)
+        self.calls = 0
+    def step(self, state, action_chunk, images, *, call):
+        self.calls += 1
+        previous = action_chunk.actions[0] if isinstance(action_chunk, ActionChunk) else state['qpos']
+        return self.make_result([[v + 1 for v in previous]],
+            control=PauseRequest('stage done') if self.calls == 1 else None)
+class Policy(PolicyChain):
+    def __init__(self):
+        super().__init__([Stage, lambda: PolicyChain([Stage, Stage])])
+"""
     worker, request = local_worker(source)
     worker.start()
     worker.submit(request)
@@ -169,37 +122,30 @@ def release(context): chain.release(context)
 
 
 def test_initialize_observe_and_parallel_command_cannot_request_pause(local_worker):
-    source = '''
+    source = """
 import threading
-def rejected(runtime):
-    try:
-        runtime.pause('outside inference')
-    except RuntimeError:
-        return True
-    raise AssertionError('pause allowed outside its callback thread')
-def initialize(config, *, runtime):
-    assert rejected(runtime)
-    return {'entered': threading.Event(), 'finish': threading.Event()}
-def policy(context, state, action_chunk, images, config, *, runtime):
-    context['active_runtime'] = runtime
-    runtime.pause('valid inference')
-    context['entered'].set()
-    if not context['finish'].wait(2):
-        raise AssertionError('command did not complete while inference was active')
-    return [state['qpos']]
-def observe(context, state, images, config, *, runtime):
-    assert context['entered'].wait(1)
-    assert rejected(runtime)
-    assert rejected(context['active_runtime'])
-    context['observed'] = True
-def probe(context):
-    assert context['observed']
-    assert rejected(context['active_runtime'])
-    context['finish'].set()
-    return 'command rejected pause'
-def reset_context(context): pass
-def release(context): pass
-'''
+from rc_policy_sdk import BasePolicy, PolicyCapabilities, PauseRequest
+class Policy(BasePolicy):
+    capabilities = PolicyCapabilities(observe=True)
+    def initialize(self, config, *, services):
+        super().initialize(config, services=services)
+        assert not hasattr(services, 'pause')
+        self.entered, self.finish = threading.Event(), threading.Event()
+        self.observed = False
+    def step(self, state, action_chunk, images, *, call):
+        self.entered.set()
+        assert self.finish.wait(2), 'command did not run during inference'
+        return self.make_result([state['qpos']], control=PauseRequest('valid inference'))
+    def observe(self, state, images, *, call):
+        assert self.entered.wait(1)
+        assert not hasattr(self.services, 'pause')
+        self.observed = True
+    def probe(self):
+        assert self.observed
+        assert not hasattr(self.services, 'pause')
+        self.finish.set()
+        return 'command has no control side effects'
+"""
     worker, request = local_worker(source, commands={'probe': {'handler': 'probe', 'args': [], 'timeout_s': 1}})
     worker.start()
     wait_for(lambda: worker.supports_observe)
@@ -210,7 +156,7 @@ def release(context): pass
     response = wait_for(worker.poll_command)
     if response['type'] == 'command_started':
         response = wait_for(worker.poll_command)
-    assert response['result'] == 'command rejected pause'
+    assert response['result'] == 'command has no control side effects'
     result = wait_response(worker)
     assert result['type'] == 'result', result
     assert result['control_requests'] == [{'type': 'pause', 'reason': 'valid inference'}]
@@ -231,19 +177,18 @@ def test_pause_against_older_host_fails_explicitly(local_worker, monkeypatch):
     worker.submit(request)
     result = wait_response(worker)
     assert result["type"] == "error"
-    assert "upgrade robot-control" in result["error"]
+    assert "does not support pause" in result["error"]
 
 
 @pytest.mark.parametrize("ending", ["return None", "return []", "raise ValueError('model failed')"])
 def test_pause_does_not_hide_bad_output_or_callback_failure(local_worker, ending):
-    source = f'''
-def initialize(config): return None
-def policy(context, state, action_chunk, images, config, *, runtime):
-    runtime.pause('done')
-    {ending}
-def reset_context(context): pass
-def release(context): pass
-'''
+    source = f"""
+from rc_policy_sdk import BasePolicy, PauseRequest
+class Policy(BasePolicy):
+    def step(self, state, action_chunk, images, *, call):
+        control = PauseRequest('done')
+        {ending}
+"""
     worker, request = local_worker(source)
     worker.start()
     worker.submit(request)
@@ -254,7 +199,7 @@ def release(context): pass
 
 
 @pytest.mark.parametrize("controls,tools,expected", [
-    (None, [], "result"),  # Older SDK: no capability or result metadata.
+    (None, [], "result"),  # Ordinary v2 result without control capability.
     ([], ["pause"], "result"),
     ([{"type": "pause", "reason": "ok"}], ["pause"], "result"),
     ([{"type": "pause", "reason": "ok"}], [], "error"),
@@ -265,13 +210,13 @@ def release(context): pass
     ([{"type": "pause", "reason": "one"}] * 2, ["pause"], "error"),
     ([{"type": "pause", "reason": "ok", "source": {"policy_id": "spoof", "cell": 1}}], ["pause"], "error"),
 ])
-def test_supervisor_validates_tool_results_and_accepts_legacy_workers(local_worker, monkeypatch, controls, tools, expected):
-    worker, request = local_worker('''
-def initialize(config): return None
-def policy(context, state, action_chunk, images, config): return [[0.] * 14]
-def reset_context(context): pass
-def release(context): pass
-''')
+def test_supervisor_validates_result_control_metadata(local_worker, monkeypatch, controls, tools, expected):
+    worker, request = local_worker("""
+from rc_policy_sdk import BasePolicy
+class Policy(BasePolicy):
+    def step(self, state, action_chunk, images, *, call):
+        return self.make_result([[0.] * 14])
+""")
     receive = worker._receive
 
     def raw_metadata(packet):

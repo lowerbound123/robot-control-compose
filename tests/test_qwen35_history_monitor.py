@@ -15,7 +15,7 @@ from qwen_helpers import wait
 
 @pytest.mark.parametrize('lift2', [False, True])
 def test_monitor_reports_configuration_counters_history_and_errors_without_changing_actions(lift2):
-    cls = entry().HistoryPolicy if lift2 else implementation()
+    cls = entry().Engine if lift2 else implementation()
     backend = Backend()
     settings = config(x=2)
     settings['model'] = {'checkpoint': '/models/history-test'}
@@ -63,7 +63,7 @@ def test_monitor_reports_configuration_counters_history_and_errors_without_chang
 @pytest.mark.parametrize('lift2', [False, True])
 def test_monitor_stays_responsive_while_inference_is_blocked_and_does_not_collect(lift2):
     backend = Backend()
-    policy = (entry().HistoryPolicy if lift2 else implementation())(config(), backend=backend)
+    policy = (entry().Engine if lift2 else implementation())(config(), backend=backend)
     backend.gate.clear()
     with ThreadPoolExecutor(max_workers=1) as caller:
         running = caller.submit(step, policy, [], 0)
@@ -88,7 +88,7 @@ def test_monitor_keeps_complete_raw_grippers_before_fusion_and_threshold(pipelin
     left = [-1., .125, 2.5, 2.75, 5.] * 10
     right = [4., 3., 2.5, .25, -2.] * 10
     backend.output[:, 6], backend.output[:, 13] = left, right
-    cls = entry().HistoryPolicy if lift2 else implementation()
+    cls = entry().Engine if lift2 else implementation()
     policy = cls(config(x=25, pipelined=pipelined), backend=backend)
     try:
         chunk = step(policy, [], 0)
@@ -145,7 +145,7 @@ def test_backend_monitor_is_a_detached_scalar_snapshot_without_any_torch_calls(m
 @pytest.mark.parametrize('lift2', [False, True])
 @pytest.mark.parametrize('fields', [[], ['Memory', 'Scene'], ['Memory', 'Scene', 'Subtask']])
 def test_monitor_subtask_is_empty_unless_requested(lift2, fields):
-    cls = entry().HistoryPolicy if lift2 else implementation()
+    cls = entry().Engine if lift2 else implementation()
     backend = Backend()
     backend.monitor = lambda: {'subtask': 'Pick up the cup'}
     settings = config()

@@ -91,16 +91,16 @@ def test_real_host_reinitializes_same_pid_with_global_state(tmp_path):
     from test_host_transport import Host
     directory = tmp_path / 'policies' / 'a'
     directory.mkdir(parents=True)
-    (directory / 'main.py').write_text('''
-def initialize(config, *, runtime):
-    runtime.globals["initialized"] = config["params"]["value"]
-    return runtime.globals
-def validate_config(config): pass
-def policy(context, state, action_chunk, images, config): return [[0]*14]
-def reset_context(context): pass
-def release(context): context["released"] = True
-def reload(context): return None
-''')
+    (directory / 'main.py').write_text("""
+from rc_policy_sdk import BasePolicy
+class Policy(BasePolicy):
+    def initialize(self, config, *, services):
+        super().initialize(config, services=services)
+        services.globals['initialized'] = config['params']['value']
+    def step(self, state, action_chunk, images, *, call): return self.make_result([[0] * 14])
+    def close(self): self.services.globals['released'] = True
+    def reload(self): return None
+""")
     (directory / 'compose.yaml').write_text('services:\n  policy:\n    image: fixture:local\n')
     service = GlobalStateService(tmp_path/'global.env', tmp_path/'ipc', run_id='run')
     service.start()

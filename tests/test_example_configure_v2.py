@@ -176,14 +176,15 @@ def test_chain_passthrough_keeps_marker_source_and_reports_confirmed_counts(exam
     path.write_text(path.read_text() + '''
 from rc_policy_sdk.actions import ActionChunk
 import numpy as np
-_unmarked_policy = policy
-def policy(context, state, action_chunk, images, config, *, runtime):
-    result = _unmarked_policy(context, state, action_chunk, images, config, runtime=runtime)
-    if not config['id'].endswith('-0') or len(action_chunk): return result
-    values = np.asarray(result, dtype=np.float32)
-    markers = np.zeros(values.shape, bool)
-    markers[:, 0] = True
-    return ActionChunk(values, ('qpos',)*len(values), clipped=markers)
+_Base = Policy
+class Policy(_Base):
+    def step(self, state, action_chunk, images, *, call):
+        result = super().step(state, action_chunk, images, call=call)
+        if not self.policy_config['id'].endswith('-0') or len(action_chunk): return result
+        values = result.chunk.actions
+        markers = np.zeros(values.shape, bool)
+        markers[:, 0] = True
+        return self.make_result(ActionChunk(values, ('qpos',)*len(values), clipped=markers), result.control)
 ''')
     copy_templates(ROOT / 'policy/example_chain', rc.registry.directory / 'example_chain')
     command(rc, 'policy switch example_chain')

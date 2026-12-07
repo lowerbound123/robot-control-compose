@@ -15,16 +15,18 @@ def test_example_resume_and_explicit_reset_are_distinct(example_rc, chain):
     entry = root / 'policy/example/main.py'
     original = entry.read_text()
     callbacks = '''
-_original_reset = reset_context
-_original_example = example
-def reset_context(context):
-    _original_reset(context)
-    context['test_resets'] = context.get('test_resets', 0) + 1
-def resume_context(context):
-    context['test_resumes'] = context.get('test_resumes', 0) + 1
-def example(context):
-    return {**_original_example(context), 'test_resets': context.get('test_resets', 0),
-            'test_resumes': context.get('test_resumes', 0)}
+from rc_policy_sdk import PolicyCapabilities
+_Base = Policy
+class Policy(_Base):
+    capabilities = PolicyCapabilities(observe=True, monitor=True, configure=True, resume=True)
+    def reset(self):
+        super().reset()
+        self.test_resets = getattr(self, 'test_resets', 0) + 1
+    def resume(self):
+        self.test_resumes = getattr(self, 'test_resumes', 0) + 1
+    def example(self):
+        return {**super().example(), 'test_resets': getattr(self, 'test_resets', 0),
+                'test_resumes': getattr(self, 'test_resumes', 0)}
 '''
     entry.write_text(original + callbacks)
     if chain:
@@ -34,8 +36,9 @@ def example(context):
         manifest = read_config(legacy / 'policy.yaml')
         manifest['id'] = 'legacy'
         (legacy / 'policy.yaml').write_text(json.dumps(manifest))
-        (legacy / 'main.py').write_text(original + callbacks.replace(
-            "def resume_context(context):\n    context['test_resumes'] = context.get('test_resumes', 0) + 1\n", ''))
+        (legacy / 'main.py').write_text(original + callbacks.replace('resume=True', 'resume=False'))
+        bundle = json.loads((legacy/'bundle.json').read_text());bundle['source_id'] = 'legacy'
+        (legacy/'bundle.json').write_text(json.dumps(bundle))
         (root / 'policy/example_chain/policy.yaml').write_text(json.dumps({
             'schema_version': 3, 'id': 'example_chain', 'kind': 'chain', 'policies': ['example', 'legacy']}))
     command(controller, 'policy switch ' + ('example_chain' if chain else 'example'))

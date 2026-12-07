@@ -58,15 +58,25 @@ def test_handler_validation_and_zero_arguments():
     value = config()
     value["tui_commands"] = {"ping": {"handler": "ping", "args": []}}
     specs = command_specs(value)
-    def ping(context): return "pong"
-    assert resolve_handlers(types.SimpleNamespace(ping=ping), specs)["ping"] is ping
+    from rc_policy_sdk import BasePolicy
+    class Policy(BasePolicy):
+        def step(self, state, action_chunk, images, *, call): pass
+        def ping(self): return 'pong'
+    policy = Policy()
+    assert resolve_handlers(policy, specs)['ping']() == 'pong'
     assert parse_command("ping", specs) == ("ping", [])
-    for module in (types.SimpleNamespace(), types.SimpleNamespace(ping=lambda: None)):
+    with pytest.raises(TypeError):
+        resolve_handlers(types.SimpleNamespace(ping=lambda: None), specs)
+    class Invalid(Policy):
+        def ping(self, required): pass
+    class Async(Policy):
+        async def ping(self): pass
+    for policy in (Invalid(), Async()):
         with pytest.raises(ValueError):
-            resolve_handlers(module, specs)
-    async def async_ping(context): pass
-    with pytest.raises(ValueError):
-        resolve_handlers(types.SimpleNamespace(ping=async_ping), specs)
+            resolve_handlers(policy, specs)
+    for name in ('_private', 'initialize', 'step', 'close', 'configure'):
+        with pytest.raises(ValueError):
+            command_specs({'tui_commands': {'test': {'handler': name, 'args': []}}})
     original = copy.deepcopy(value)
     command_specs(value)
     assert original == value

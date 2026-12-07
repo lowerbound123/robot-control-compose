@@ -1,27 +1,43 @@
 """Qwen single processing over the SDK scheduler and a cancellable MaaS backend."""
-import copy
-from pathlib import Path
 from time import monotonic
 
 import numpy as np
 from rc_policy_sdk.async_chunks import AsyncChunkPolicy
+from rc_policy_sdk import BasePolicy, PolicyCapabilities
+from rc_policy_sdk.actions import normalize_actions
 
-from .configuration import load_model_config, resolve_config_path
+from .configuration import configure_candidate, load_model_config, resolve_config_path, validate_manifest
 from .metrics import StageTimings
 
 
-class AsyncMaasPolicy(AsyncChunkPolicy):
-    def __init__(self, config, *, backend=None, project_root=None):
-        self.config = copy.deepcopy(config)
-        self.project_root = Path(project_root or Path.cwd()).resolve()
+class InternVLAPolicy(AsyncChunkPolicy, BasePolicy):
+    capabilities = PolicyCapabilities(monitor=True, configure=True)
+
+    def __init__(self, *, backend_factory=None):
+        self._backend_factory = backend_factory
+        self.backend = self._executor = None
+        self.pending = None
+        self._closed = False
+
+    def validate_config(self, candidate, *, policy_root):
+        validate_manifest(candidate)
+        load_model_config(candidate['params']['model_config_path'], project_root=policy_root)
+
+    def initialize(self, config, *, services):
+        BasePolicy.initialize(self, config, services=services)
+        validate_manifest(config)
+        self.project_root = services.policy_root
+        self.model_config = load_model_config(config['params']['model_config_path'], project_root=self.project_root)
         self._timings = StageTimings(
             ('snapshot_submit', 'predict', 'result_ready_wait', 'collect', 'postprocess', 'callback'))
-        if backend is None:
+        factory = self._backend_factory
+        if factory is None:
             from .backend import MaasBackend
-            backend = MaasBackend(self.config)
-        super().__init__(backend, instruction=self.config['runtime']['instruction'],
+            factory = MaasBackend
+        self.backend = factory(self.model_config)
+        super().__init__(self.backend, instruction=self.model_config['runtime']['instruction'],
                          chunk_size=50, request_when_remaining=30,
-                         inference_timeout_s=self.config['execution']['inference_timeout_s'])
+                         inference_timeout_s=self.model_config['execution']['inference_timeout_s'])
 
     def _launch(self, state, images, runtime):
         with self._timings.measure('snapshot_submit'):
@@ -44,7 +60,7 @@ class AsyncMaasPolicy(AsyncChunkPolicy):
     def _process(self, actions):
         with self._timings.measure('postprocess'):
             result = actions.copy()
-            if self.config['actions']['gripper_compensation']:
+            if self.model_config['actions']['gripper_compensation']:
                 for index in (6, 13):
                     column = result[:, index]
                     column[column > -2.0] += np.float32(.15)
@@ -53,11 +69,13 @@ class AsyncMaasPolicy(AsyncChunkPolicy):
     def monitor(self):
         return {**self.backend.monitor(), **self._timings.snapshot()}
 
-    def step(self, state, action_chunk, images, *, runtime):
+    def step(self, state, action_chunk, images, *, call):
         with self._timings.measure('callback'):
             try:
                 self.backend.check_health()
-                return super().step(state, action_chunk, images, runtime=runtime)
+                incoming = normalize_actions(action_chunk, 'qpos', allow_empty=True)
+                output = super().step(state, incoming.actions, images, runtime=call)
+                return self.make_result(incoming if np.shares_memory(output, incoming.actions) else output)
             except Exception as error:
                 self._failure = error
                 raise
@@ -70,7 +88,13 @@ class AsyncMaasPolicy(AsyncChunkPolicy):
         super().reset()
 
     def close(self):
+        BasePolicy.close(self)
         if self._closed:
+            return
+        if self._executor is None:
+            self._closed = True
+            if self.backend is not None:
+                self.backend.close()
             return
         try:
             self.backend.abort()
@@ -81,3 +105,6 @@ class AsyncMaasPolicy(AsyncChunkPolicy):
         path = resolve_config_path(config_path, self.project_root)
         load_model_config(path, project_root=self.project_root)
         return {'params.model_config_path': str(path)}
+
+    def configure(self, candidate, key, raw_value, callback):
+        configure_candidate(candidate, key, raw_value, callback, policy_root=self.services.policy_root)

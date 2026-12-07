@@ -34,7 +34,7 @@ def candidate_manifest(path):
     safe_name(manifest['release_id'])
     if (manifest.get('manifest_version') != 1 or manifest.get('distribution') != 'internal'
             or [manifest.get(k) for k in ('config_schema', 'bundle_version', 'wire_version', 'image_protocol_version')]
-            != [3, 1, 1, 1]):
+            != [3, 2, 1, 1]):
         raise ValueError('incompatible candidate manifest')
     import re
     images = {}

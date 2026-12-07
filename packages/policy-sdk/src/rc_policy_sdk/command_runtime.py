@@ -29,8 +29,8 @@ def _error_text(exc):
 
 
 class CommandExecutor:
-    def __init__(self, channel, context, specs, handlers, workers):
-        self.channel, self.context = channel, context
+    def __init__(self, channel, specs, handlers, workers):
+        self.channel = channel
         self.specs, self.handlers = specs, handlers
         self.pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="policy-command")
         self.lock = threading.RLock()
@@ -64,7 +64,7 @@ class CommandExecutor:
                 raise CancelledError()
             self.channel.send({"type": "command_started", "command_id": message["command_id"],
                                "config_version": message["config_version"], "started_at": time.monotonic()})
-        result = self.handlers[message["name"]](self.context, *message["args"])
+        result = self.handlers[message["name"]](*message["args"])
         table_fields = {}
         if isinstance(result, TableOutput):
             if not getattr(self.channel, 'table_output_v1', False):
@@ -123,3 +123,8 @@ class CommandExecutor:
     def close(self):
         self.pause()
         self.pool.shutdown(wait=True, cancel_futures=True)
+        # Bound methods retain their policy. Release them before constructing
+        # the replacement instance, including futures holding exceptions.
+        with self.lock:
+            self.handlers.clear()
+            self.futures.clear()

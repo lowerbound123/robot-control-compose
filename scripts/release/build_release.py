@@ -18,9 +18,10 @@ from zipfile import ZipFile
 from build_wheels import ROOT, build_wheels
 
 CORE = ('example', 'hold', 'example_chain')
-BUNDLE_FILES = {'main.py', 'remote_reader.py', 'bundle.json', 'compose.yaml', 'compose.dev.yaml',
+BUNDLE_FILES = {'main.py', 'bundle.json', 'compose.yaml', 'compose.dev.yaml',
                 '.dockerignore', 'Dockerfile', 'Dockerfile.dockerignore', 'SOURCE_MANIFEST.json',
-                'README.md', 'LICENSE.md', 'pyproject.toml', 'requirements.lock'}
+                'README.md', 'LICENSE.md', 'pyproject.toml', 'requirements.lock',
+                'build-requirements.in', 'build-requirements.lock'}
 
 
 def digest(path):
@@ -47,7 +48,7 @@ def copy_bundle(source, destination):
         if not path.is_file() or '__pycache__' in relative.parts or '.local.' in path.name:
             continue
         if ((len(relative.parts) == 1 and (path.name in BUNDLE_FILES or path.name == 'policy.yaml.example'))
-                or (relative.parts[0] == 'tests' and path.suffix == '.py')):
+                or (relative.parts[0] in ('tests', 'src') and path.suffix == '.py')):
             copy_file(path, destination / relative)
 
 
@@ -92,7 +93,8 @@ def assemble(output, work):
                      'release/render_verification.py', 'release/check_policy.py')
     for name in runtime_tools:
         copy_file(ROOT / 'scripts' / name, deploy / 'scripts' / name)
-    for name in ('release.md', 'upgrade.md', 'compatibility.md', 'testing.md', 'release-scope.md', 'policy-sources.md', 'releases/0.19.0.md'):
+    for name in ('release.md', 'upgrade.md', 'compatibility.md', 'testing.md', 'release-scope.md', 'policy-sources.md',
+                 'policy-authoring.md', 'policy-offline.md', 'global-state.md', 'releases/0.20.0.md'):
         copy_file(ROOT / 'docs' / name, deploy / 'docs' / name)
     wheels = build_wheels(output / 'wheels', projects=('robot-control', 'policy-sdk', 'connector-sdk'))
     components = []
@@ -215,7 +217,7 @@ def build_candidate(destination):
         version = next(c['version'] for c in components if c['name'] == 'robot-control')
         manifest = dict(manifest_version=1, release_id=f'{version}-{source[:8]}-{fingerprint}', git_sha=source,
             source_dirty=bool(capture(['git', 'status', '--porcelain'])), built_at=datetime.now(timezone.utc).isoformat(),
-            distribution='internal', components=components, artifacts=artifacts, config_schema=3, bundle_version=1,
+            distribution='internal', components=components, artifacts=artifacts, config_schema=3, bundle_version=2,
             wire_version=1, image_protocol_version=1, capabilities=next(c['capabilities'] for c in components if c['name'] == 'policy/example'),
             provenance='deployment/licenses/manifest.json',
             inputs={p: digest(ROOT / p) for p in ('requirements/rc.lock', 'docker/rc.Dockerfile',

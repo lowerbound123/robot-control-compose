@@ -32,7 +32,7 @@ class HistoryPolicy:
     default_gripper_upper_threshold = GRIPPER_DEFAULTS['gripper_upper_threshold']
 
     def __init__(self, config, *, policy_config=None, backend=None, project_root=None):
-        self.config = copy.deepcopy(config)
+        self.model_config = copy.deepcopy(config)
         self.policy_config = policy_config if policy_config is not None else {}
         self.project_root = Path(project_root or Path.cwd()).resolve()
         self.instruction = self._instruction()
@@ -111,7 +111,7 @@ class HistoryPolicy:
 
     def _instruction(self):
         override = self.policy_config.get('params', {}).get('task')
-        return self.config['runtime']['instruction'] if override is None else override
+        return self.model_config['runtime']['instruction'] if override is None else override
 
     def _record(self, **values):
         with self._metrics_lock:
@@ -129,7 +129,7 @@ class HistoryPolicy:
                         last_prediction_age_s=max(0., now-finished) if finished else -1.)
         result = {'subtask': '', **self._backend_snapshot(), **snapshot}
         result['request_when_remaining'] = self.backend.chunk_size - self.x
-        if 'Subtask' not in self.config.get('inference', {}).get('generate_language', []):
+        if 'Subtask' not in self.model_config.get('inference', {}).get('generate_language', []):
             result['subtask'] = ''
         return result
 
@@ -142,7 +142,7 @@ class HistoryPolicy:
         # Model/processor changes use reinitialize; these leaves only change
         # execution at a committed callback/reset boundary, never reread disk.
         for section in ('execution', 'runtime', 'history', 'transition'):
-            self.config[section] = copy.deepcopy(raw[section])
+            self.model_config[section] = copy.deepcopy(raw[section])
         self.model_config_snapshot = copy.deepcopy(raw)
         self._settings_token = token
         self.x = raw['execution']['replan_every_actions']

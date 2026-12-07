@@ -16,7 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 MODEL_BOUNDARY = '''
 import numpy as np
-_Policy = AsyncPi05Policy
+from pathlib import Path
+_Policy = Policy
 class _FixtureBackend:
     def __init__(self, config, root):
         self.chunk_size = config['execution']['chunk_size']
@@ -30,8 +31,9 @@ class _FixtureBackend:
         actions[:, 0] = float(images['head'][0, 0, 0]) / 100
         return actions
     def close(self): (self.root / 'released').write_text('released')
-def AsyncPi05Policy(config, *, policy_config, project_root):
-    return _Policy(config, policy_config=policy_config, project_root=project_root, backend=_FixtureBackend(config, project_root))
+class Policy(_Policy):
+    def __init__(self):
+        super().__init__(backend_factory=lambda config: _FixtureBackend(config, Path(config['model']['checkpoint']).parent))
 '''
 
 

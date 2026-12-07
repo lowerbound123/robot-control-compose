@@ -40,7 +40,7 @@ class SageBackend(MaasBackend):
             history = {}
             for name, sampler in self.contract.history.items():
                 role = CAMERAS[name]
-                stamp = self.contract.capture_time(images, name, observed_at)
+                stamp = self.contract.capture_time(images, name)
                 window = sampler.window(stamp, frames[role])
                 history[role] = [
                     {'t': observed_at - (len(window) - 1 - i) / sampler.fps, 'image': frame}

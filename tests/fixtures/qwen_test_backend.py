@@ -65,11 +65,3 @@ class Backend:
         import sys
         return dict(pid=os.getpid(), calls=self.calls, workflow=self.workflow,
                     python=sys.version.split()[0], numpy=np.__version__)
-
-
-def make_policy(config, **kwargs):
-    if config['model']['workflow']=='two_stage':
-        from rc_qwen35_twostage.runtime import AsyncQwenPolicy as RealPolicy
-    else:
-        from rc_qwen35_policy.runtime import AsyncQwenPolicy as RealPolicy
-    return RealPolicy(config, backend=Backend(config), **kwargs)

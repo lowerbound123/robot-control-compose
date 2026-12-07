@@ -6,11 +6,11 @@ from test_native_chain_process import (
 )
 
 
-PAUSE_SOURCE = SOURCE.replace("    event(config, 'policy')", """
-    if context['calls'] in config['params'].get('pause_calls', []):
-        runtime.pause(config['id'] + ' finished')
-        event(config, 'pause-requested')
-    event(config, 'policy')""")
+PAUSE_SOURCE = SOURCE.replace("        event(config, 'policy')", """
+        if self.calls in config['params'].get('pause_calls', []):
+            control = PauseRequest(config['id'] + ' finished')
+            event(config, 'pause-requested')
+        event(config, 'policy')""")
 
 
 def enable_pause(worker, calls):

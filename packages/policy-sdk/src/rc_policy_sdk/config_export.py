@@ -45,8 +45,7 @@ def validate_export(value, config=None):
     return plain
 
 
-def export_config(module, context, config):
-    callback = getattr(module, 'export_config', None)
-    if not callable(callback):
+def export_config(policy, config):
+    if not policy.capabilities.export_config:
         return None
-    return validate_export(callback(context, copy.deepcopy(config)), config)
+    return validate_export(policy.export_config(copy.deepcopy(config)), config)

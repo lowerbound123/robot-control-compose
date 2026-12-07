@@ -365,6 +365,8 @@ class PolicyProcess(MonitorClient):
             self.runtime_id = packet['runtime_id']
             message = packet['event']; kind = message['type']
             if kind == 'ready':
+                if message.get('policy_api_version') != 2:
+                    self._record_failure('policy worker requires class API v2'); return
                 self.supports_table_output = message.get('table_output_v1') is True and getattr(self.host, 'table_output_v1', False)
                 self.supports_connector_switch = message.get('connector_switch_v1') is True and getattr(self.host, 'connector_switch_v1', False)
                 if message.get('global_state_version') not in (None, 1):

@@ -58,15 +58,15 @@ def test_path_scan_and_output_are_bounded(tmp_path):
     assert list_paths({'type': 'path', 'root': 'models'}, '', tmp_path, timeout=0)['error']
 
 
-SOURCE = '''
+SOURCE = """
 import time
-def initialize(config): return config
-def policy(context, state, action_chunk, images, config): return [[0] * 14]
-def reset_context(context): pass
-def release(context): pass
-def busy(context): time.sleep(.3); return 'done'
-def choose(context, path): return path
-'''
+from rc_policy_sdk import BasePolicy
+class Policy(BasePolicy):
+    def step(self, state, action_chunk, images, *, call): return self.make_result([[0] * 14])
+    def busy(self): time.sleep(.3); return 'done'
+    def choose(self, path): return path
+"""
+
 
 
 from contextlib import contextmanager
@@ -81,6 +81,8 @@ def running_host(tmp_path, identity='example-0'):
     folder = tmp_path / 'example'
     folder.mkdir(exist_ok=True)
     (folder / 'main.py').write_text(SOURCE)
+    from test_host_transport import write_fixture_bundle
+    write_fixture_bundle(folder)
     if not (folder / 'models').exists(): tree(folder)
     settings = {'schema_version': 3, 'id': identity, 'execution': {'mode': 'sync', 'control_mode': 'qpos', 'call_every_actions': 1},
                 'params': {}, 'tui_commands': {'busy': {'handler': 'busy', 'args': []}, 'choose': {'handler': 'choose', 'args': [{'name': 'model', 'type': 'path', 'root': 'models', 'suffixes': ['.pt']}]}},

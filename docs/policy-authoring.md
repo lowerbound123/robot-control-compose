@@ -1,237 +1,182 @@
 # 策略作者规范
 
-RC / SDK 0.18 提供显式 `Table`、`TableOutput` 和 `runtime.log_table()`；manifest 仍使用 schema 3。表格是附加展示信息，命令的业务 JSON、普通 `print()` 与未包装的返回值保持原有语义，见下文“结构化表格输出”。
+RC 与 Policy SDK `0.20.0` 使用 **Policy Python API v2** 与 **bundle v2**。每个可执行来源提供一个可安装的 `BasePolicy` 子类，在线 Worker、受管离线 Session、普通脚本和 Notebook 使用同一公开类。旧四函数入口、导出的单例和 bundle v1 均拒绝加载。配置继续使用 schema 3，wire 与图像协议不变。
 
-`connector switch` 在每个已加载的 policy 实例上调用 `reset_context(context)`。回调须收齐后台推理、清空旧机器人相关的动作与观测，并保留模型供下一次推理使用。切换机型后由用户显式选择策略。详见 [connector 热切换](connector-switching.md)。
+- **按目标跳转**：最小完整实现见 [hold](../policy/hold/README.md)；服务、观测、命令及控制结果示例见 [example](../policy/example/README.md)；裸类调用与受管 Session 见 [离线执行与 Notebook](policy-offline.md)；旧接口迁移对照见 [0.20.0 迁移说明](releases/0.20.0.md)；18 个内置来源的公开类清单见 [外部策略与公开类](policy-sources.md#可安装的公开类)。
 
-SDK 0.11 的 `runtime.globals` 提供跨策略共享状态：直接读取共享内存，RC 统一提交写入，退出全量保存到 global.env。完整接口、并发与持久化约定见 [全局共享状态](global-state.md)。
+## 核心概念与术语
 
-可直接运行的参考实现见 [example 策略](../policy/example/README.md)：Python 3.14、三种控制模式、动作透传、共享图片、观测/监控、热配置、实例冷重载、共享状态、pause/finish 及可选外部 reader。新增或修改公共能力时应一起更新 example 和真实 worker 的验收路径。
+为避免用模糊的“上下文”同时指代不同对象，本规范和各来源文档统一区分以下概念：
 
-## 目录身份与声明
+| 术语 | 含义 |
+| --- | --- |
+| **来源（`source_id`）** | 策略目录名与来源包身份（如 `hold`、`a2_maas`）；决定镜像、模板和代码来源。 |
+| **运行实例（`instance_id`）** | 运行组中的一个成员（如单例 `hold` 或链中重复成员 `example-0`、`example-1`）；命令、监控、配置保存与退出证明均按实例区分。 |
+| **Policy 对象** | 公开 `BasePolicy` 子类的单个实例；由它自身持有模型句柄、队列、历史等业务状态，`initialize` 返回 `None`。 |
+| **执行进程** | 在线部署时承载单个运行实例的独立 worker 进程与容器；`reinitialize` 保留该进程和已导入模块，冷重载（`reload_policy` / `reload_all_policy`）重建容器与进程。 |
+| **context 绑定（`PolicyServices` / `context_id`）** | 单次 `initialize` 至 `close` 周期内绑定到该 Policy 对象的长期服务集合（含 `identity`、`policy_root`、`globals`、`events`、`logs`、`image_leases`）；`close` 后失效，`reinitialize` 创建新绑定与新 `context_id`。 |
+| **每轮调用数据（`PolicyCall`）** | 每次 `step` / `observe` 传入的不可变元数据（`observation_id`、`consumed_actions`、`control_epoch`、`config_version`、`context_id`、`action_stats`、`defer_action_transition`）。 |
 
-每个可执行策略实例独占一个 host 容器和受监督执行进程。来源目录名必须匹配 `[a-z0-9][a-z0-9_-]{0,47}`，manifest 的 id 可省略或与目录一致。运行实例另有身份，重复链成员自动编号；没有额外 host/socket 表。
+## 来源包、路径与版本
 
 ```text
-policy/example/
-  policy.yaml
+policy/<source>/
+  pyproject.toml
   main.py
+  bundle.json
+  policy.yaml.example
   compose.yaml
+  compose.dev.yaml
+  src/<owned_package>/
+    __init__.py
+    policy.py
+  tests/
+    contract_case.py
+    test_direct_contract.py
 ```
 
-```yaml
-schema_version: 3
-execution:
-  mode: sync
-  call_every_actions: 1
-  control_mode: qpos
-params:
-  gain: 1.0
-hot_reloadable:
-- params.gain
-```
+目录名是来源身份；运行实例另有唯一 `instance_id`。`main.py` 只导出包中的同一类，例如 `from rc_hold_policy import HoldPolicy as Policy`。不得创建全局 Policy 单例、加载模型或重新导出旧四函数入口。
 
-```yaml
-services:
-  policy:
-    image: your-prepared-policy-image:tag
-```
+bundle 声明 `bundle_version: 2`、`entry_file: "main.py"`、`entry_class: "Policy"`、`policy_api_version: 2`、`sdk_requirement: ">=0.20.0,<0.21"`。`config_schema_version` 继续独立描述该来源的配置数据迁移。静态发现、帮助和目录检查不导入模型；类继承、方法签名及能力在执行环境内检查。
 
-新 bundle 使用本目录作为构建上下文，镜像内安装 SDK wheel、复制策略目录和相邻资源。bundle.json 的 image_policy_root 指向含 main.py 的绝对目录。RC 注入实例身份、socket、用户、IPC anchor 与 RPC 卷。host 根据 source_id 验证加载目录，多次使用同一来源时每个实例拥有自己的进程和 context。旧依赖镜像仍支持原 source 模式。
+SDK core 仅依赖 NumPy；在线环境安装 `rc-policy-sdk[host]`，增加 POSIX IPC 支持。来源包不依赖 RC、TUI 或其他来源的私有模块；模型依赖继续由各来源环境锁定。完整 bundle 可以包含 `vendor/`、配置模板和资源元数据。权重与私有配置独立挂载。
 
-策略可以使用平铺布局，也可以将业务包放在 src/、必要供应商快照放在 vendor/。将构建输入、来源声明、配置迁移和隔离合同测试放入同一来源。模型权重、缓存和私有配置可单独挂载。独立环境运行 `scripts/release/check_policy.py --path <目录> --level callbacks --python <装有 SDK 与测试依赖的解释器>`。外部注册和同源实例保存见 [策略来源](policy-sources.md)。
+所有相对资源路径从 `services.policy_root` 解析，不能从当前工作目录或源码的 `parents[n]` 猜测。模型配置文件内部的相对权重、分词器路径按该来源的配置合同解释。
 
-相对 bind source 以策略目录为基准，由框架转换到宿主路径。Compose env 为本目录的 `deployment.env`。需要外部目录时写清宿主路径并提前创建。发现只读声明与文件是否存在，不 import main.py；新 Python 语法只由目标容器预检。
-
-非 external 网络由管理器按运行实例项目重命名并独立清理，包括 Compose 自动生成及显式 `name` 的网络；其余网络选项保留。需要跨实例共用的已有网络应声明 `external: true`，其名称保持原配置，管理器不负责创建或清理。
-
-镜像内直接运行源码包时，在 Compose 的 environment 中声明业务包的 PYTHONPATH。开发覆盖写入该来源的 compose.dev.yaml，挂入整个 image_policy_root 或 src 下的单个文件。一次性替换通过 bind 挂入的单文件后，需要重新创建容器才能看到新 inode。目录挂载可以看到目录内的文件替换。模块代码在下一次冷加载时生效。见 [部署示例](release.md)。
-
-## 回调
+## 生命周期与能力
 
 ```python
-from pathlib import Path
-ASSET_ROOT = Path(__file__).resolve().parent
+from rc_policy_sdk import BasePolicy, PolicyCapabilities
 
-def initialize(config):
-    return {"config": config}
+class MyPolicy(BasePolicy):
+    capabilities = PolicyCapabilities(configure=True)
 
-def policy(context, state, action_chunk, images, config):
-    return [state["qpos"]]
+    def __init__(self, *, backend_factory=None):
+        self.backend_factory = backend_factory
+        self.backend = None
 
-def reset_context(context):
-    pass
+    def initialize(self, config, *, services):
+        super().initialize(config, services=services)
+        # 分配资源后立即记录到 self，失败时 close 仍能清理。
 
-def release(context):
-    pass
+    def step(self, state, action_chunk, images, *, call):
+        return self.make_result([state['qpos']])
+
+    def configure(self, candidate, key, raw_value, callback):
+        raise ValueError(f'unsupported configuration key: {key}')
+
+    def close(self):
+        if self.backend is not None:
+            backend, self.backend = self.backend, None
+            backend.close()
+        super().close()
 ```
 
-四个同步函数必须在 main.py 顶层声明。辅助模块使用相对 import，资源路径以本策略目录或模型配置文件为基准，不依赖仓库 parents[2]。策略依赖只装在对应镜像中，RC 不安装 Torch 等模型框架。
+构造器必须可无参数调用，只保存轻量字段或注入依赖，不联网、不加载模型、不开线程。`initialize` 调用基类并返回 `None`；`self.policy_config` 保存 SDK 持有的活动配置引用，`self.services` 保存当前绑定。业务状态由对象自身持有，不能返回独立 context。
 
-策略还可提供同步 `resume_context(context)`，将恢复执行与重置上下文分开。RC/SDK 通过 `resume_context_v1` 协商后，`resume` 和 MCP 归还调用这个回调；显式 `reset` 在机器人复位目标完整发布后调用 `reset_context`，等待确认后返回成功并保持暂停。两类回调都在 SDK 的推理、观测、命令和监控屏障之后执行。恢复回调应排空旧后台工作与动作计划，可保留视觉历史等连续状态。原生链逐实例处理；没有协商该能力的策略仍沿用恢复时调用 `reset_context` 的行为，显式机械臂复位不新增策略回调。
+`reset()` 清理任务状态但保留资源；`resume()` 默认调用 reset。`close()` 必须幂等并能处理未完成初始化的对象。session 在初始化前持有对象，初始化失败也会调用一次 close。已关闭对象不能再初始化；重初始化创建新对象，保留原执行进程和已导入模块。
 
-配置 callback("reset") 和 connector 的 reset 路径仍调用 `reset_context`。SDK 内部 `PolicyChain.resume_context` 会逐环节调用可选恢复回调，缺少时回退到该环节的 `reset_context`；组合策略需在 `main.py` 显式暴露恢复回调才能启用该能力。升级时同步更新 RC、SDK 和需要此语义的策略源码。
+`PolicyCapabilities` 的 `observe`、`monitor`、`configure`、`export_config`、`resume` 默认关闭。声明的 hook 必须是符合签名的普通同步实例方法，不接受 coroutine、generator、async generator 或把基类拒绝实现当成能力。策略能力与运行环境的服务能力彼此独立。
 
-可使用 SDK 的 `runtime`、`observe`、`monitor`、命令、外部资源接口。`runtime.pause(reason)` 只在当前推理回调线程使用，成功结果才携带暂停请求。运行时配置引用保持稳定，热补丁仅允许白名单叶字段，两端确认 config_version 后生效；RC 参数和身份/命令/时限属于冷配置。
+| Hook | 合同 |
+| --- | --- |
+| `validate_config(candidate, *, policy_root)` | NEW 状态即可调用，无模型、网络、线程或活动状态修改；返回 None |
+| `wants_observations()` | 初始化后返回 bool；只有声明 observe 能力才订阅 |
+| `observe(state, images, *, call)` | 只观察，返回 None；不能提交控制结果 |
+| `monitor()` | 有界、脱离共享状态的标量 dict；无模型、图像或网络调用 |
+| `configure(candidate, key, raw_value, callback)` | 仅编辑隔离候选，登记后续生命周期意图 |
+| `export_config(config_snapshot)` | 返回可保存投影，不写文件、不执行推理 |
 
-## 任务完成与终止
+在线 Worker 保留 step 串行、单独 observe/monitor worker 和命令线程池；策略自行用小范围锁保护共享业务状态。生命周期操作先关闭入口并等待屏障。UI 不执行推理、socket 或生命周期工作。
 
-SDK 0.10 新增 `runtime.finish(message="", *, outcome="completed")`。`outcome` 只接受 `completed`（任务完成）或 `terminated`（主动终止），`message` 为字符串。以下仅演示结果回传，实际策略应在自身判断满足结束条件时调用：
+## 每轮输入与完整结果
+
+`PolicyCall` 是每轮新建的只读对象，包含 `observation_id`、`consumed_actions`、`control_epoch`、`config_version`、`context_id`、`action_stats`、`defer_action_transition` 及可选 `performance`。嵌套元数据会复制并冻结。`consumed_actions` 表示设备已完整发布并消费的动作量，不能用推理次数代替；`config_version` 和 `context_id` 必须匹配当前 context 绑定。
+
+`step` 必须返回 `PolicyResult(chunk, control=None)`。`self.make_result(raw_actions, control=None)` 按活动 `control_mode` 校验、复制并冻结动作。裸数组仍可作为内部算法结果，但不能作为公开 `step` 的完整返回值。动作继续要求非空、有限、`T×14`，模式为 `qpos`、`epos` 或逐帧 `mixed`。
 
 ```python
-def policy(context, state, action_chunk, images, config, *, runtime):
-    runtime.finish("任务已完成", outcome="completed")
-    return [state["qpos"]]  # 仍须返回符合本策略 control_mode 的合法动作
+from rc_policy_sdk import PauseRequest, FinishRequest
+
+# 在 step 中返回；不要从后台线程、命令或 observe 直接控制 RC。
+result = self.make_result(actions, PauseRequest('等待检查'))
+result = self.make_result(actions, FinishRequest('任务已完成', outcome='completed'))
+result = self.make_result(actions, FinishRequest('无法继续', outcome='terminated'))
 ```
 
-终止示例为 `runtime.finish("抓取未成功，需要外部处理", outcome="terminated")`。它只登记本轮结果，不抛出中断、不等待 MCP，也不直接改控制权。只能在当前 `policy()` 回调线程调用，不能用于 initialize、observe、monitor、命令处理或后台线程；旧 runtime 不得跨轮复用。
+动作与控制意图的**请求—验证—提交**边界如下：
 
-无论原生 chain 或 SDK `PolicyChain`，后续成员都继续运行，全部成功、动作合法且图像释放得到确认后才提交结果。无普通暂停时保留最早的 finish；任一 `runtime.pause` 优先于 finish。后续成员异常、超时、取消或非法结果不能被此前 finish 掩盖。RC 丢弃结束轮的全部动作、清空缓存并保持当前目标；不再发起新推理，正常模型保留。
+1. **谁请求**：Policy 只能在 `step` 的返回值中提出动作块与 `PauseRequest` / `FinishRequest`；后台线程可记录待处理意图，等待后续 `step` 返回，不能从后台线程、命令或 `observe` 直接控制 RC。
+2. **谁验证**：SDK 的 `PolicySession` 与 `validate_result` 校验返回值类型为 `PolicyResult`、动作形状（`T×14`）、数值有限性、坐标模式以及 `defer_action_transition` 权限；组合链内每个环节都逐段校验。
+3. **何时提交**：
+   - **在线模式**：整条链所有环节成功返回、完成动作校验并释放图像后，才交由 RC 控制线程按控制周期提交；带 `PauseRequest` / `FinishRequest` 的该轮动作不发送给设备。设备返回完整发布确认后，RC 才消费该目标并增加 `consumed_actions`。
+   - **离线模式**：`OfflinePolicySession` 保留预测动作供检查，但在 `result.control` 非空时会自动标记为暂停，调用方不得将该轮动作当作普通可执行结果。
 
-有未结束的 `return_and_wait` 任务时，RC 将控制权交还 MCP，并返回 `result={"outcome":..., "message":..., "source":{"policy_id":...}}`，原生链来源还含从 1 开始的 `cell`。MCP 超时或断连不会撤销这个资格。没有等待任务时只暂停，所有权仍属于 policy，可显式 resume。普通 `runtime.pause` 会取消等待任务，回执 `reason="人工接管"`；原始 pause reason 仍记录在日志中。
+公开类接受列表、`mixed` 映射与 `ActionChunk` 输入。透传时保留 `modes`、`clipped` 和有效 `transition`。裁剪标记随目标消费，只有完整设备发布确认才增加统计。`call.action_stats` 按运行实例提供数据，不能把不同 context 绑定的计数混合。
 
-RC 与 worker 通过 `runtime_tools` 协商 finish 能力。未协商时调用会明确报错，不会降级成 pause 或伪造完成。使用此 API 前同步更新 RC/SDK 源码并完整重建运行组；依赖变化时才重建镜像。SDK 仍仅依赖 NumPy 与 posix-ipc。
+`call.defer_action_transition` 只在调用方支持安全动作安装融合时启用。原生链和 SDK 组合链只向最后一环节传递该权限。普通离线 session 固定为 `False`；高级裸调用者自行承担安装语义。
 
-## 命令
+## 服务、事件与图像
 
-配置入口是 `policy <实例ID> config show|set|save`，例如 `policy example-1 config set params.message 新消息`。目标必须是明确运行实例；歧义来源和未运行实例都拒绝。`set` 把字段名及其后完整原文交给策略的 `configure(context, candidate, key, value, callback) -> None`，RC 不解析策略值。策略校验并修改 candidate 中的 `params` / `execution`，不能修改实例 ID、命令声明等结构。没有 configure 的策略仍可运行，但配置编辑明确失败。
+`PolicyServices` 按 context 绑定，含 `identity`、`policy_root`、`globals`、`events.emit`、`logs.log_table` 与 `image_leases`。策略不访问 channel、socket、worker 或 wire 握手字段。
 
-configure 可调用 `callback("reset")` 或 `callback("reinitialize")`：前者在提交新配置时重置原 context，后者在原执行进程和已加载模块中 release/initialize；两者完成后保持暂停，需显式恢复。不调用则普通提交。回调只登记意图，不能立即执行生命周期；重复同一种请求幂等，冲突请求拒绝，函数退出后 callback 失效。函数只能返回 None。校验、初始化和提交均复核目标、配置版本及控制代次；初始化或提交不确定时不自动回滚或重试。
+全局状态支持 detached snapshot、JSON 校验及 CAS，见 [全局共享状态](global-state.md)。事件和表格可在后台线程及 close 期间使用；一次 step 返回不会撤销服务。事件 envelope 使用当前绑定与已提交版本，请求发起时的观测／版本放入事件 document。close 完成后旧绑定失效，重初始化创建新绑定。
 
-普通提交保持原 config 对象引用，双端确认后更新目标及逻辑链版本；其他成员的配置与版本不变。重初始化暂停整链并等待读者确认。保存使用 `policy <实例ID> config save`，只落盘已提交的有效配置。旧 `set policy.*`、`set <实例>.*`、裸命令及实例前缀别名均不接受。RC 冷草稿、全局状态和姿态命令见 [统一命令树](commands.md)。
+`PolicyImages` 是相机名到只读 NumPy 数组的 mapping；`images.metadata[name]` 提供 timestamp、shape、dtype。普通数组使用 `PolicyImages.from_arrays(frames, timestamps=...)`，默认复制为 owned snapshot，必须提供有限的采集时间。在线 adapter 借用只读 POSIX 映射，不增加整帧复制。需要跨回调保存的图片必须显式复制。
+
+外部 reader 通过 `services.image_leases` 获取共享描述符并登记 retain/release。普通本地服务不支持这项能力，开启 `reader_url` 会在联网前失败。租约只有明确释放 ACK 或旧执行进程树退出证明才可回收，断连不等于释放；普通数组合同通过不能替代 IPC 泄漏检查。
+
+## 配置事务、命令与导出
+
+`configure` 接收设置项和原始文本，由来源解析；SDK 仅允许修改 params/execution。`callback('reset')` 或 `callback('reinitialize')` 只登记意图，hook 返回后 callback 失效。候选拒绝不改变活动对象；普通 apply 原位更新已有 dict/list，随后两端确认新版本。改变 control_mode 或命令 worker 数必须重新初始化。提交或初始化发生不确定失败时只能冷重试该实例。
+
+重初始化先验证候选、暂停并收齐读者／回调屏障，再 close 旧对象；清空命令 handlers、monitor callback 和其他绑定引用，撤销旧 services 并丢弃旧实例。新 initialize 开始前旧实例应可回收。成功后保持暂停，等待明确 resume。
+
+YAML 中的 `tui_commands`、args、help、effect 保留，handler 指向实例成员方法，调用形式为 `method(*args)`。只暴露 manifest 声明的方法，禁止私有属性和生命周期核心方法。`update_config` 命令只能修改 `hot_reloadable` 中已有的 `params` 叶字段。`reinitialize_policy` 命令可返回空补丁，或修改已有的 `params` 冷字段。命令补丁校验失败时，旧实例和配置版本保持有效。
 
 ```yaml
 tui_commands:
-  set-gain:
-    handler: set_gain
-    args:
-    - float
-    help: 设置任务参数
-    timeout_s: 5
+  set-message:
+    handler: set_message
+    args: [str]
+    effect: update_config
 ```
 
-在 main.py 声明 handler，业务验证由策略完成。使用 `policy help example` 查看静态声明，即使尚未运行也可以查看；执行 `policy example set-gain 0.5` 需要该实例已运行。所有策略命令都必须写出 `policy <实例> <命令>`。重复实例分别注册命令，例如 `policy a-0 set-gain 0.5`、`policy a-1 set-gain 0.8`，原名 a 不会指向其中某个实例。声明的命令同时向 MCP 开放：`policy_commands(policy_id=...)` 和 `help(policy_id=..., command=...)` 只读查询参数、时限、effect 与运行状态，不导入模型；重复来源查询展开全部实例。
+```python
+def set_message(self, message):
+    return {'params.message': message}
+```
 
-MCP 执行必须先 `take`，再调用 `policy_command(instance_id=..., command=..., args=[...])`；参数保留 JSON 原生 str/int/float/bool 类型，布尔值不能作为整数，字符串不自动转为数字。`command("policy <实例> <命令> ...")` 受支持，沿用本地字符串参数解析。工具 `timeout_s` 仅限制回执等待，handler 执行时限仍来自 manifest。等待超时或断连不取消已受理命令。普通命令不自动恢复推理，三种生命周期 effect 完成后继续由 MCP 持有控制权，显式 `return` 或 `return_and_wait` 才恢复 policy。
+离线 session 支持普通命令、update_config 与 reinitialize_policy。reload_policy/reload_all_policy 在调用 handler 前抛 `UnsupportedCapabilityError`，不改变配置、实例或暂停状态。硬冷启动测试请显式使用新解释器，不把冷重载替换为同进程重初始化。
 
-`effect: update_config` 提交热配置补丁。handler 验证并返回非空补丁，只能修改 manifest 白名单中的叶字段，不直接修改 context 或配置。RC 使用现有 SDK `update_config` 事务，在双端确认后更新目标配置及逻辑链版本；配置对象、context、模型、进程和容器保持不变。TUI 调用保留原运行/暂停状态，MCP 调用仍需先 take，完成后保持 MCP 控制权和 policy 暂停。链中必须解析为明确实例，其他成员的配置与版本不变；`policy example-1 set-message "新消息"` 展示该用法。命令回包与 ACK 提交都复核 worker、配置版本、控制权及动作代次；未确认或失效的提交沿用热更新故障清理，不自动重试。该 effect 通过 `tui_command_effects_v2` 双端协商，需同步更新 RC/SDK。
+可选导出返回 `{'policy': manifest_projection, 'settings': display_fields, 'files': [{'path': 'model.json', 'data': model_snapshot}]}`。SDK 验证保存投影，RC 缓存供 config show/save 使用；离线 `export_config()` 返回同样投影，不自动写用户文件。保存来源配置必须指定确切实例。
 
-`effect: reload_policy` 只重建命令目标实例的容器、host 和执行进程。`effect: reload_all_policy` 重建整个活动运行组。两者的 handler 都在旧实例校验候选设置，返回已有 `params.*` 冷叶字段的非空补丁。只有目标配置和逻辑链版本递增。相同补丁也会重新初始化。成功后暂停；`resume` 按上述可选恢复回调规则执行。Docker 生命周期由 RC 管理。
-
-候选校验被拒时原实例继续使用。局部重载在旧目标退出后初始化失败，健康成员驻留，链停止推理。`status.retry_reload_instance` 指示失败目标。修复文件后在本地 TUI 执行 `policy <精确实例ID> retry`，按已校验的候选配置重新初始化；显式保存只使用最近生效的配置。整组重载初始化失败按整组清理，使用 `policy switch <来源>` 恢复。
-
-MCP 持有控制权时可用 `retry_reload(instance_id=...)` 或 `command("policy <实例> retry")` 冷重试同一失败候选，不能使用来源名代替重复实例。成功和失败均不抢夺 MCP 控制权。TUI 的重载、重初始化及重试仍要求 policy 拥有控制权。MCP 生命周期变更在预检通过后取消手动运动并保持当前目标；预检失败保留原状态。所有延迟回包和提交都必须通过控制代次、worker、实例、配置版本及动作代次复核。
-
-`effect: reinitialize_policy` 复用目标容器、host、执行 PID 和已导入模块。handler 返回 `{}` 表示沿用生效配置，或返回已有 `params.*` 冷叶字段的补丁。相同值也会重建 context。目标已加载模块先运行可选的 `validate_config(config)`。校验拒绝时，原 context、动作代次和正在运行的任务均保留。校验通过后 RC 暂停整链、清空动作缓存并等待各成员及外部 reader 确认图像释放。随后 SDK 排空目标推理、观测、命令和 monitor 回调，调用 `release(old_context)`，然后以新绑定调用 `initialize(config, *, runtime)`。其他实例的 context 继续驻留。Python 模块级变量跨初始化保留，轮次或配置相关的状态应放在 context 中。
-
-旧 `release` 可使用此前保存的 `runtime.globals`。回调退出后，旧 runtime 的资源登记和全局写入失效。释放时请自行结束创建的后台任务。`initialize` 可以正常返回 `None`，初始化抛错时也可能需要 `release(None)` 收尾。新 context 通过确认后，RC 才提交配置、更新目标及链的版本，等待显式 `resume`。释放、初始化或最终确认失败时，先检查 `status.retry_reload_command`，修复后手动冷重建目标实例。未确认释放的图像将继续占用租约。
-
-`policy a-0 config save` 保存该实例的有效配置到来源目录 `policy/a/`，保留 YAML 注释和顺序，并将落盘 ID 写为 a。不会创建实例目录或修改其他实例。重复来源必须指定实例，不能用 `policy a config save`。多个实例先后保存时，最后一次成功保存决定来源默认配置。链顺序通过本地 `policy manage save` 或 MCP `policy_chain(action="save", policies=[...])` 保存。
-
-## RC 调用调度与 policy 推理判断
-
-所有 policy 的外部调用模式由 RC 的 `execution.mode`（sync/async）控制，调用间隔由 `execution.call_every_actions` 控制；合法值统一由 SDK/RC 校验，policy 不应再限制必须 sync 或间隔必须为 1。只修改这两个字段且不请求生命周期动作时，配置事务保留动作缓存、动作代次和已加载 context，仍执行读者屏障与配置版本确认。
-
-调用 policy 不等于启动模型推理。policy 可根据输入剩余 chunk 自行选择原样返回或推理；需要推理的回调可以等待结果，外部 async 的 RC 继续执行缓存。返回 chunk 保持请求时的起点，RC 负责裁掉请求到回包期间已消费的前缀及保护已提交目标。独立 `observe` 可在推理期间采样历史。
-
-RC 的发送循环在两种模式下都按配置频率工作：sync 等待策略结果时重复最近一次实际提交的限速后目标（hold），不推进后续缓存；async 在等待时继续提交后续缓存动作，缓存耗尽后同样发送 hold。sync 对原动作目标完整发布确认的等待也发送 hold。hold 保留各臂原有 qpos／epos 模式，首次策略请求前使用连接初始化得到的有效目标；不增加 `consumed_actions`、`consumed_since_request` 或动作裁剪计数，也不触发额外的 policy 调用。只有原动作的完整发布确认才消费该动作，hold 的在途回执不会延长原动作的确认屏障。
-
-结果就绪事件只唤醒 RC／链协调线程，以便收取结果和明确释放已确认的图像读者；通知线程不发送动作或消费缓存。动作仍只在发送截止时间到达后提交。一个 tick 超期后跳过错过的周期，继续名义节拍，并保留现有最小发送间隔（周期的 0.8 倍）；不补发错过的 tick。故障处理开始新的周期相位。暂停、接管、退出及已提交动作的 FIFO 规则保持原样。
-
-## 可选动作计数标记
-
-`ActionChunk(actions, modes, clipped=...)` 可附带与动作数组形状相同的布尔矩阵，表示 policy 已对哪些目标维度执行过裁剪。SDK 复制并验证标记，通过结果的 `action_annotations` 传递；标记只用于统计，不要求 RC 改变动作或再次限幅。
-
-当 `runtime.defer_action_transition` 为真时，策略可通过 `ActionChunk(actions, modes, transition=...)` 把新预测和 `TrajectoryAddTransition` 交给 RC。支持全为 `qpos` 的动作及 `close`、`tail` 模式，此类结果不带 `clipped` 标记。RC 在异步回包安装时用仍可替换的旧动作运行融合，并保留已提交及已开始限速执行的目标。该能力每次请求单独提供，原生链与 SDK `PolicyChain` 都只将它传给最后一个环节。当能力未提供时，策略返回已经计算好的普通动作。
-
-RC 随动作一起裁掉过时标记并保留已提交目标的标记，只在完整发布确认后累计。无标记的原样返回保留相同目标的来源和标记；原生链中透传的标记保留原实例/context 归属，发生变化的前缀不继续冒用旧标记。统计通过 `runtime.action_stats` 按实例 ID 返回，包含 `context_id`、`clipped_actions` 和 `clipped_dimensions`。policy 应校验 context 绑定，缓存统计供 monitor 只读展示；普通 reset 保留，重新初始化的新 context 从零开始。
-
-## 可选配置导出
-
-策略可提供纯数据 `export_config(context, config)`，返回 `{"policy": manifest_projection, "settings": display_fields, "files": [{"path": "model.json", "data": model_snapshot}]}`。SDK 在初始化、配置提交和重新初始化确认时导出，RC 缓存结果供 `config show/save` 使用；查询和保存不临时调用策略。hook 不读写文件、不执行推理，不修改传入的配置或 context。
-
-`policy` 保持身份、execution 和元数据原值，只允许从 params 省略内部运行快照；`settings` 不得覆盖 manifest 顶层字段。`files` 为最多 32 个唯一 JSON 目标，内容必须是有限、普通 JSON 对象。优先使用来源目录相对路径；本地 host 使用源副本时可给出原来源内绝对路径，RC 始终检查目标不越出来源目录，拒绝符号链接、路径穿越和与 manifest 重复的目标。
-
-`config save` 在生命周期线程复核目标实例、版本和动作代次后，将保存投影写入来源 manifest，并保存附属 JSON；先预写临时文件，再原子替换，普通替换失败回滚已替换文件。失败及回滚失败会明确报告，保存不更新其他已加载实例，也不替换当前内存配置或版本。未实现 hook 的策略沿用原有保存方式。该能力需配套更新 RC 与 SDK。
-
-配置 set 的成功回执额外包含 `configuration_effect`（`ordinary`、`reset` 或 `reinitialize`），说明此次配置实际采用的生命周期方式。
-
-## 结构化表格输出（0.18）
-
-命令 handler 可以显式返回 `TableOutput(result=..., tables=[...])`。`result` 放完整业务返回值，`tables` 放按显示顺序排列的表格。下面复用 example 已有的 `monitor(context)` 快照；原命令 `example(context)` 继续直接返回该字典：
+## 表格输出
 
 ```python
 from rc_policy_sdk import Table, TableOutput
 
-def table_stats(context):
-    snapshot = monitor(context)
-    return TableOutput(
-        result=snapshot,
-        tables=[Table(
-            title="实例统计",
-            columns=["实例", "推理次数", "观测次数", "已释放"],
-            rows=[[snapshot["instance"], snapshot["calls"],
-                   snapshot["observations"], bool(snapshot["released"])]],
-        )],
-    )
+def table_stats(self):
+    snapshot = self.monitor()
+    return TableOutput(result=snapshot, tables=[
+        Table(title='状态', columns=['实例', '次数'],
+              rows=[[self.policy_config['id'], snapshot['calls']]])
+    ])
 ```
 
-在 schema 3 的 manifest 中按普通命令注册即可，无需新的命令类型：
+TableOutput 的 result 是业务数据，tables 是展示信息。命令 effect 只使用业务 result；离线命令返回经过校验和复制的 TableOutput。普通 JSON 命令结果也须有限且可序列化，不接受对象或重复编码键。
 
-```yaml
-tui_commands:
-  table-stats:
-    handler: table_stats
-    args: []
-    help: 以表格查看实例统计，业务回执保留完整 JSON
-    timeout_s: 5
-```
+主动表格日志调用 `self.services.logs.log_table(output, level='info')`，可在 initialize 就绪前或后续回调中使用。线上为有界尽力日志通道，返回值表示本地入队情况；队列满不改变策略行为。离线收集器提供 `services.logs.records`、`services.events.records` 供断言，不导入 UI。
 
-表格模型、校验和纯文本投影只使用 Python 标准库，策略无需导入 Rich 或 Textual；SDK 的依赖仍只有 NumPy 与 posix-ipc。`Table` 的 `title` 是字符串，`columns` 至少包含一个字符串，`rows` 中每行长度必须与列数相同；空行集合 `rows=[]` 合法。单元格和 `result` 必须是有限 JSON 数据，支持字符串、数字、布尔、null、数组与对象，不接受 NaN、Infinity 或任意 Python 对象。`TableOutput` 必须显式提供 `result` 且至少含一张 `Table`。构建时生成独立数据副本；既有 wire 帧大小和日志队列预算继续适用，不能靠表格绕过限制。
+## 链与验收边界
 
-传输展示文档是 `{"schema_version":1,"tables":[{"title":...,"columns":[...],"rows":[...]}]}`，与原始 `result` 分开。RC 只有在命令最终成功后才发布表格；带 `update_config`、`reinitialize_policy` 或冷重载 effect 时，仍用原始 `result` 校验和提交补丁，失败或取消不显示成功表格。operation 回执和 HTTP MCP 的业务 `result` 不增加包装层，也不包含表格文档。未包装的字典即使有 `tables` 或 `table_document` 键，也仍按普通 JSON 处理。
+原生 chain 使用 `{'schema_version': 3, 'kind': 'chain', 'policies': ['a', 'b', 'a']}`，展开为 `a-0 → b → a-1`；每个出现位置独占容器、host、执行进程和对象。来源目录与镜像可共享，运行身份、命令与退出证明不能合并。
 
-主动诊断在 `initialize`、`policy` 或 `observe` 回调中使用当前 context 的 runtime：
+SDK `PolicyChain([ClassA, ClassB])` 在同进程组合独立类／工厂，每个工厂须返回新的轻量对象。NEW 阶段构造临时对象验证全部配置；实际实例也全部验证通过后才开始初始化。READY 阶段先在全部旧子实例上验证候选，再允许释放。某环节初始化失败时逆序关闭已开始初始化的对象。
 
-```python
-# 在 initialize(config, *, runtime) 建好 context 后，可先于 ready 输出一次。
-if config["params"].get("table_logs", False):
-    runtime.log_table(table_stats(context), level="info")
+每个环节获得独立 call 副本，前一 `result.chunk` 成为下一环节输入。pause 优先；无 pause 时保留最早 finish，但后续环节仍必须成功。后续异常、非法动作、失效绑定或图像未释放使整轮失败。
 
-# 在 policy / observe 中，先更新该回调自己的计数，再按需要采样。
-if config["params"].get("table_logs", False) and count % interval == 0:
-    accepted_locally = runtime.log_table(table_stats(context), level="debug")
-```
-
-`level` 支持 trace、debug、info、warning、error、critical。返回的 bool 仅表示本地发送队列是否收下这条日志，不是 RC 已收到、已显示或已持久化的确认。调用会同步校验并复制数据，但不等待 socket 发送或 ACK。worker、host 和客户端各阶段都使用有界的尽力发送队列；压力下允许丢弃，丢失提示只汇总数量，可见日志可能出现缺口。调用方应限制表格大小和频率，不要因返回 false 重试、阻塞推理或保留图像视图。
-
-表格能力通过 `table_output_v1` 协商，不能在 manifest 中自行打开。旧端未支持时，新命令返回或 `runtime.log_table()` 会明确报需要升级 RC/SDK 的错误，不会静默转换成普通成功结果。使用前同步更新 RC 和挂载的 SDK 源码，并通过正常生命周期重建运行组；依赖未变时无需为表格单独安装 UI 库或重建模型依赖镜像。
-
-事件中的实例、来源、runtime、session、context 与配置版本由框架绑定。重复来源的 `example-0` 与 `example-1` 分别产生自己的日志与复制内容，不会按来源合并。原进程重初始化时，新的 initialize 可以在 ready/最终提交前输出合法的新 context 日志；旧绑定交接完成后，旧 runtime 的 `log_table()` 会被拒绝。普通配置提交保留 config 引用，日志携带当前提交版本；不要跨 context 保留和复用旧 runtime。
-
-TUI 在原日志区展开这些表格，多表纵向排列。只有最后一列换行；前列过宽、含换行或窗口过窄时，整表改为逐条纵向显示，保留完整字段。`0`、`false`、`null` 和空字符串各自保留，空表显示“无记录”。文字中的 Rich 标记和终端控制字符按字面处理。整条“复制”得到完整原始业务 JSON（沿用既有敏感字段脱敏），拖选复制逻辑正文，不含边框、补齐空格或软换行。headless 和日志文件保留可读纯文本投影；日志事件同时保留 `table_document` 与 `copy_json`。
-
-内置 `connector list`、`policy list`、`status`、`connector status` 和 `record status` 使用同一展示；`help` 仍保留原 `HelpDocument`、完整帮助文本与复制行为。普通配置、global、MCP 回执和 `print()` 不会自动变成表格。完整规则见[统一命令树](commands.md)。
-
-example 的 `table-stats` 展示实例、回调和已脱离图像映射的相机摘要，业务值与 `example` 命令的完整快照一致。`params.table_logs` 默认 false，旧本机 manifest 缺少该字段也按 false 处理；显式开启后初始化输出一次，policy/observe 分别按自己的计数和 `log_every_n_calls` 采样。通过 `config set params.table_logs true|false` 普通提交，不触发 reset/reinitialize；下一次初始化才会产生新的初始化表。已有私有 manifest 由用户核对并更新[模板](../policy/example/policy.yaml.example)中的 `table-stats` 注册与帮助声明，setup 不覆盖本机文件。
-
-## 链、动作与租约
-
-原生 chain：`{"schema_version":3,"kind":"chain","policies":["a","b","a"]}`。chain 自身无容器，每个环节独立实例化为 `a-0 → b → a-1`，分别初始化 context、执行进程和容器；回调收到的 `config.id` 也是实例名。只重复的策略编号，按该来源在链中的出现顺序从 0 开始；实例名最多 64 字符。`[a,a,a-0]` 产生实例名冲突，会在清理旧组前报错。链推理仍串行传递动作，pause/finish 来源、命令回执和外部 reader 都保留对应实例身份。
-
-显式切链和 `reload_all_policy` 销毁整个旧组。`reload_policy` 保留其余成员和链中位置。显式 policy switch 或重新应用链从来源默认配置创建新快照；实例命令引发的重载保留其他成员当前快照。链 YAML 始终保存来源名和顺序，不持久化每个环节的参数。SDK 的 `PolicyChain` 是另一个层次：在一个 worker 内组合模块；`runtime.globals` 继续是显式共享状态。
-
-只有控制线程发送机器人动作和修改动作缓存。完整目标成功发送才消费；迟到推理、旧实例命令与旧版本回包不能越过切换屏障。策略失败不收回 MCP 已持有的控制权。
-
-图像使用只读 POSIX fd/mmap，RPC 只传描述符。回调结束必须释放所有视图，禁止将数组或切片保存到 context、全局变量或后台线程；需要长期保留时 copy。租约占用的槽不会覆盖。共享内存尺寸与应用帧池容量都应匹配实际相机。
-
-外部模型/HTTP 服务必须登记 owner、instance 与图像 reader，按协议明确释放。SDK worker 树退出证明、容器 CID/代次退出证明、外部 owner/instance 回执用途不同；本地容器删除不能替代外部释放。断连、socket 消失、CLI 超时均不是证明。
-
-## 生命周期失败
-
-默认策略和所有重载成功后保持暂停；显式 resume 才驱动推理。policy switch 默认不复位，--reset 才运动。release 超时由监督层和容器层兜底，完整证明允许后续初始化，但强制事实保留为非零退出。无法证明时进入 BLOCKED_CLEANUP，不启动新组、不回收未知 reader。
-
-创建前保存意图，取消/超时后按本 generation 可信标签核对全部资源。所有清理均受同一绝对期限限制。容器 restart 固定 no；恢复必须通过统一生命周期入口，不自动复用旧 session 或回滚旧模型。
+用 `python3 scripts/release/check_policy.py --path <来源> --level direct --python <环境解释器>` 在仓库外隔离验证同一公开类（`--level static` 仅做静态 bundle 与 AST 检查，不导入业务代码）；`--level ipc` 单独验证 POSIX 共享内存借用，需安装 `rc-policy-sdk[host]`。普通脚本、真实模型、IPC、Docker、ROS 与硬件分开记录。默认仅运行本次改动的定向检查；完整矩阵需本轮明确授权，见 [测试指南](testing.md)。
 
 ## 静态帮助元数据（0.17）
 
@@ -261,7 +206,7 @@ help_details:
 
 单份 `help_details` 的 JSON 文本总长度最多 131072 字符。仅允许换行与制表符作为文本控制符，不接受 ANSI 转义。`<实例>` 是唯一会替换的占位符：RC 只在已加载的确切实例帮助中替换它。未加载来源保留 `<实例>` 并显示说明；重复来源按 example-0、example-1 等实例分别呈现。其他 `${...}`、花括号与尖括号文本不插值。帮助不会插入实时配置值、环境变量或密钥。
 
-参数说明从现有 `args` 和 `config_hints.settings` 生成；`help_details` 只丰富展示，不能成为业务校验，也不会改变 `configure(context, config, key, value, callback)` 接收原始文本的语义。这些声明是冷元数据，普通配置提交不能修改，正常执行组重建时才加载新的声明。
+参数说明从现有 `args` 和 `config_hints.settings` 生成；`help_details` 只丰富展示，不能成为业务校验，也不会改变 `configure(self, candidate, key, raw_value, callback)` 接收原始文本的语义。这些声明是冷元数据，普通配置提交不能修改，正常执行组重建时才加载新的声明。
 
 `help` 显示分组总览，`help config rc set` 等完整 token 路径显示详情；`policy help [来源或实例] [命令]` 查询静态 manifest，永不导入或启动未运行模型；命令位置填写 `config` 可只查看配置说明。原生 chain 也显示简介、成员顺序及各成员声明；未加载链显示计划实例身份，仍保留示例占位符。完整的三处声明见 `policy/example/policy.yaml.example`。
 
@@ -315,7 +260,7 @@ config_hints:
 
 `str/int/float/bool` 的执行转换保持不变，`enum/path/json` 作为字符串传给 handler，业务验证由策略完成。MCP 能力查询保留基础 `args` 类型列表，同时提供 `parameters` 完整声明及 `config_hints`。例如 path 参数的基础类型仍为 `str`。
 
-`config_hints.settings` 的键是 `policy <实例> config set` 的设置项候选；键不能为空或含空白，但不要求点路径语法。选中设置项后提供对应值提示。未知项和类型不符只显示提示，不阻止设置；`configure(context, config, key, value, callback)` 继续收到未经提示系统转换的 key 和原始 value。声明属于冷元数据，修改后通过正常运行组重建加载。
+`config_hints.settings` 的键是 `policy <实例> config set` 的设置项候选；键不能为空或含空白，但不要求点路径语法。选中设置项后提供对应值提示。未知项和类型不符只显示提示，不阻止设置；`configure(self, candidate, key, raw_value, callback)` 继续收到未经提示系统转换的 key 和原始 value。声明属于冷元数据，修改后通过正常运行组重建加载。
 
 policy 相对 root 以来源目录为基准，绝对 root 是容器内路径。相对候选带 root 前缀，绝对候选保持绝对路径，handler 沿用原路径解释方式。补全只列目录项名称和类型，不读取文件内容；根目录外的 `..` 与符号链接不提供候选，手动输入仍由 handler 校验。文件名含空格、中文、引号或反斜杠时，TUI 按当前位置的引用形式插入。
 

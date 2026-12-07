@@ -1,6 +1,5 @@
 from rc_policy_sdk.testing import FixedActionBackend, expect_joints
 from types import SimpleNamespace
-from unittest.mock import patch
 import json
 from pathlib import Path
 
@@ -10,6 +9,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class Gateway(FixedActionBackend):
+    service = {"model": "fixture"}
+    revision = "fixture"
+
+    def monitor(self):
+        return {}
+
     contract = SimpleNamespace(horizon=50, history=None)
 
     def check_health(self):
@@ -31,6 +36,6 @@ def build_case(tmp_path):
     path.write_text(json.dumps(profile))
     config['params']['model_config_path'] = str(path)
     backend = Gateway(50)
-    adapter = patch('rc_sage_maas.backend.SageBackend', return_value=backend)
-    return PolicyContractCase(entry, config, expect_joints(50), backend=adapter, after_release=backend.verify_closed,
+    factory = lambda: entry(backend_factory=lambda settings: backend)
+    return PolicyContractCase(factory, config, expect_joints(50), after_release=backend.verify_closed,
                               inject_timeout=backend.inject_timeout)

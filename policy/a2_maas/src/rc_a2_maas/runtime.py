@@ -6,8 +6,9 @@ import time
 
 import numpy as np
 from rc_policy_sdk.actions import ActionChunk, normalize_actions
+from rc_policy_sdk import BasePolicy, PolicyCapabilities
 
-from .configuration import DEFAULTS, gripper_rules, transition, validate_config
+from .configuration import DEFAULTS, configure_candidate, gripper_rules, transition, validate_config
 from .gripper import process_grippers
 from .protocol import CAMERAS, MAX_BYTES, remaining
 from .session import Session
@@ -87,12 +88,26 @@ EMPTY_SERVER = dict(server_inference_ms=0., subtask='', language_refresh_complet
                     language_refresh_pending=0, language_refresh_error='')
 
 
-class RemotePolicy:
-    def __init__(self, config, *, session=None):
+class RemotePolicy(BasePolicy):
+    capabilities = PolicyCapabilities(observe=True, monitor=True, configure=True, resume=True)
+
+    def __init__(self, *, session_factory=None):
+        self._session_factory = session_factory
+        self.session = self.history = None
+        self._request_lock = threading.Lock()
+        self._history_lock = threading.Lock()
+        self._metrics_lock = threading.Lock()
+        self._metrics = {}
+        self._state = 'new'
+
+    def validate_config(self, candidate, *, policy_root):
+        validate_config(candidate)
+
+    def initialize(self, config, *, services):
+        super().initialize(config, services=services)
         validate_config(config)
-        self.config = config
         p = DEFAULTS | config['params']
-        self.session = session if session is not None else Session(p)
+        self.session = (self._session_factory or Session)(p)
         self.history = HeadHistory(self.session.slot_count, self.session.slot_stride)
         self._history_lock = threading.Lock()
         # Lifecycle barriers and predictions are ordered on one connection. Observation
@@ -116,14 +131,14 @@ class RemotePolicy:
         with self._metrics_lock:
             return dict(self._metrics)
 
-    def observe(self, images, runtime):
+    def observe(self, state, images, *, call):
         with self._history_lock:
             if self._state != 'ready':
                 return
-            self._observe(images, runtime)
+            self._observe(images, call)
 
     def _observe(self, images, runtime):
-        p = self.config['params']
+        p = self.policy_config['params']
         current_head = self.history.update(images, runtime, p.get('history_enabled', True), p.get('jpeg_quality', 85))
         self._record(consumed_actions=self.history.consumed, history_tick=self.history.tick)
         return current_head
@@ -137,17 +152,17 @@ class RemotePolicy:
         self._record(context_state='failed', pending=0, last_error=f'{type(exc).__name__}: {exc}'[:512])
         self.session.close()
 
-    def step(self, state, chunk, images, runtime):
+    def step(self, state, action_chunk, images, *, call):
         with self._request_lock:
             self._check()
             try:
-                return self._step(state, chunk, images, runtime)
+                return self.make_result(self._step(state, action_chunk, images, call))
             except Exception as exc:
                 self._fail(exc)
                 raise
 
     def _step(self, state, chunk, images, runtime):
-        p = DEFAULTS | self.config['params']
+        p = DEFAULTS | self.policy_config['params']
         if p['task'] != self._task:
             # A switch-task update_config becomes visible at this callback boundary.
             self._lifecycle('reset')
@@ -163,7 +178,7 @@ class RemotePolicy:
             self._last_step = count
             if len(old) > 50 - p['replan_every_actions']:
                 self._record(cached_actions=len(old))
-                return old.copy()
+                return chunk
             selected = self.history.snapshot(count) if p['history_enabled'] else []
         qpos = np.asarray(state['qpos'], dtype=np.float32)
         if qpos.shape != (14,) or not np.isfinite(qpos).all():
@@ -197,7 +212,7 @@ class RemotePolicy:
         return result
 
     def _lifecycle(self, op):
-        params = DEFAULTS | self.config['params']
+        params = DEFAULTS | self.policy_config['params']
         self.session.lifecycle(op, time.monotonic() + params['inference_timeout_s'])
         if op == 'reset':
             with self._history_lock:
@@ -224,13 +239,24 @@ class RemotePolicy:
         self._change('reset')
 
     def close(self):
+        BasePolicy.close(self)
         with self._request_lock:
             if self._state == 'closed':
                 return
             self._state = 'closed'
             try:
-                self.session.close()
+                if self.session is not None:
+                    self.session.close()
             finally:
                 with self._history_lock:
-                    self.history.reset()
+                    if self.history is not None:
+                        self.history.reset()
                 self._record(context_state='closed', pending=0)
+
+    def configure(self, candidate, key, raw_value, callback):
+        configure_candidate(candidate, key, raw_value, callback)
+
+    def switch_task(self, task):
+        if not isinstance(task, str) or not task.strip():
+            raise ValueError('task must be nonempty')
+        return {'params.task': task}

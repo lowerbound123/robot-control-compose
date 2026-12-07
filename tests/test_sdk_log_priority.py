@@ -293,24 +293,24 @@ def test_real_host_log_flood_keeps_ready_monitor_commands_and_stop(tmp_path, str
     folder = tmp_path / "flood"
     folder.mkdir()
     marker = tmp_path / "finished"
-    (folder / "main.py").write_text('''
+    (folder / "main.py").write_text("""
 from pathlib import Path
-from rc_policy_sdk import Table, TableOutput
-def initialize(config, runtime): return {**config['params'], 'runtime':runtime}
-def policy(context, state, action_chunk, images, config): return [[0] * 14]
-def reset_context(context): pass
-def release(context): pass
-def monitor(context): return {'alive': 1}
-def flood(context):
-    for number in range(5000):
-        if context['structured']:
-            context['runtime'].log_table(TableOutput(result=number,
-                tables=[Table(columns=['value'], rows=[[str(number) + ':' + 'x' * 1024]])]))
-        else:
-            print(str(number) + ':' + 'x' * 1024, flush=True)
-    Path(context['marker']).write_text('finished')
-    return 'finished'
-''')
+from rc_policy_sdk import BasePolicy, PolicyCapabilities, Table, TableOutput
+class Policy(BasePolicy):
+    capabilities = PolicyCapabilities(monitor=True)
+    def step(self, state, action_chunk, images, *, call): return self.make_result([[0] * 14])
+    def monitor(self): return {'alive': 1}
+    def flood(self):
+        params = self.policy_config['params']
+        for number in range(5000):
+            if params['structured']:
+                self.services.logs.log_table(TableOutput(result=number,
+                    tables=[Table(columns=['value'], rows=[[str(number) + ':' + 'x' * 1024]])]))
+            else:
+                print(str(number) + ':' + 'x' * 1024, flush=True)
+        Path(params['marker']).write_text('finished')
+        return 'finished'
+""")
     host = Host(tmp_path, "flood-0", source_policy_id="flood")
     connection = socket.socket(socket.AF_UNIX)
     connection.settimeout(5)

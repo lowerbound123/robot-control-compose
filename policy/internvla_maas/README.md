@@ -66,14 +66,14 @@ resume
 
 | 字段 | 含义 |
 | --- | --- |
-| `avg_latency_ms` | 当前 context 内已结束观测请求的平均延迟，毫秒。 |
+| `avg_latency_ms` | 当前 Policy 对象与 context 绑定内已结束观测请求的平均延迟，毫秒。 |
 | `median_latency_ms` | 同一批请求的精确中位延迟，毫秒。 |
 | `last_latency_ms` | 上一次已结束观测请求的延迟，毫秒；请求在途时保留上一次值。 |
 | `failed_requests` | 没有得到有效动作的请求次数，单次请求最多计一次。 |
 
 延迟从发起 `obs` 发送尝试计时，至动作接收、解码及校验完成，或请求失败为止；不包含握手、发送前准备或断开清理。服务端 error/stop、非法动作、超时和在途断线计为失败，其耗时也计入平均值和中位数。初始化握手、发送前校验失败以及生命周期主动取消不计入统计。
 
-无已完成请求时三个延迟字段显示 `—`，失败次数为 0。普通暂停/恢复、reset 重连和执行参数热修改保留累计值；冷重载或同进程重新初始化创建新 context 时清零。monitor 仅读取有锁的标量快照，不发请求、不等待推理，也不改变故障处理方式。中位数在请求完成时增量维护，监控读取不遍历请求历史。
+无已完成请求时三个延迟字段显示 `—`，失败次数为 0。普通暂停/恢复、`reset()` 重连和执行参数热修改保留累计值；冷重载或同进程 `reinitialize` 创建新 Policy 对象与新 context 绑定时清零。monitor 仅读取有锁的标量快照，不发请求、不等待推理，也不改变故障处理方式。中位数在请求完成时增量维护，监控读取不遍历请求历史。
 
 ### 策略内分阶段计时
 
@@ -125,7 +125,7 @@ resume
 
 ## 验证
 
-安装 RC 测试依赖，以及本策略锁定的依赖后执行：
+默认只运行与本次改动相关的定向用例。明确授权完整来源验收后，安装 RC 测试依赖与本策略锁定的依赖，再执行：
 
 ```bash
 python3 scripts/test_scope.py --policy internvla_maas
@@ -133,15 +133,19 @@ python3 scripts/test_scope.py --policy internvla_maas
 
 这会运行 example 基线和 MaaS 专属测试。协议测试使用本机 WebSocket 替身，worker 测试使用真实 SDK host、子进程和共享内存；不会请求真实模型或启动硬件。
 
-新镜像的 test target 可验证 Python 3.11/Linux 协议与调度。测试参考编解码器冻结成功诊断脚本的四个函数，独立于生产实现，不依赖下载目录。`tests/internvla_maas_docker_smoke.py --evidence-dir <目录>` 使用隔离部署，验证 RC Python 3.10 到策略 Python 3.11、正式 Compose、冷切换、故障停止和手动恢复。其 `RC_TEST_RC_IMAGE` 须包含 RC 测试依赖及测试服务所需的 websockets、msgpack；这些附加依赖不进入正式 RC 镜像。还应运行 `tests/example_docker_smoke.py` 覆盖 example 自链。
+新镜像的 test target 可验证 Python 3.11/Linux 协议与调度。测试参考编解码器冻结成功诊断脚本的四个函数，独立于生产实现，不依赖下载目录。`tests/internvla_maas_docker_smoke.py --evidence-dir <目录>` 使用隔离部署，验证 RC Python 3.14t 到策略 Python 3.11、正式 Compose、冷切换、故障停止和手动恢复。其 `RC_TEST_RC_IMAGE` 须包含 RC 测试依赖及测试服务所需的 websockets、msgpack；这些附加依赖不进入正式 RC 镜像。还应运行 `tests/example_docker_smoke.py` 覆盖 example 自链。
 
 真实服务连通性、实际训练单位/机位以及真机动作单独验收；本地替身和容器通过不代表这些项目已通过。
 
-## 独立构建与离线回调
+## 独立构建与直接调用
 
-本目录构建的镜像包含策略代码和已安装的 `rc-policy-sdk==0.19.0`。运行资源及外部服务见 `bundle.json` 的 `assets` 和本目录的 Compose 声明。
+- **公开类与能力**：`from rc_internvla_maas import InternVLAPolicy`（`main.py` 导出 `Policy`，两者为同一类）；来源包 `0.2.0`，`bundle_version: 2`，声明 `PolicyCapabilities(monitor=True, configure=True)`。
+- **构造与注入**：`InternVLAPolicy(*, backend_factory=None)`；构造器只记录依赖注入，WebSocket 握手与后台线程在 `initialize(config, *, services)` 中建立，结束时调用幂等的 `close()`。默认后端仍会访问配置的远端服务；完全无网络测试须通过 `backend_factory` 注入替身。
+- **`policy_root` 与所需图片**：相对 `params.model_config_path` 从 `services.policy_root` 解析；每轮 `step()` 需要三路只读 RGB 图像键 `head`、`left_wrist`、`right_wrist`（按协议映射为 `front`、`wrist_left`、`wrist_right`，须附有限采集时间）及 14 维 `state["qpos"]`，仅支持 `execution.control_mode: qpos`。
+- **控制结果**：`step()` 返回 `PolicyResult(chunk, control=None)`，不主动发出 `PauseRequest` / `FinishRequest`；服务端 `error` / `stop`、超时或非法响应均抛异常进入故障路径。
+- **测试边界**：在已安装 `rc-policy-sdk[test]==0.20.0` 与本策略依赖的环境中，从本目录执行 `python -m pytest -q tests/test_direct_contract.py tests/test_callbacks.py`，或用 `python3 scripts/release/check_policy.py --path policy/internvla_maas --level direct --python <env_python>` 做仓库外隔离检查。定向用例使用普通 NumPy 图像与替身后端；真实远端服务、单位核对及 IPC 租约须另行验收。公共生命周期与离线 `OfflinePolicySession` 用法见 [策略作者规范](../../docs/policy-authoring.md) 与 [离线执行与 Notebook](../../docs/policy-offline.md)。
 
-在本目录运行以下命令，`RC_SDK_WHEELS` 指向发行包的 SDK wheel 目录。
+本目录构建的在线镜像包含策略包与 `rc-policy-sdk[host]==0.20.0`。运行资源及外部服务见 `bundle.json` 的 `assets` 和本目录的 Compose 声明。在本目录运行以下命令（`RC_SDK_WHEELS` 指向发行包的 SDK wheel 目录）：
 
 ```sh
 export RC_HOST_POLICY_DIR="$PWD"
@@ -149,6 +153,4 @@ export RC_SDK_WHEELS=/path/to/release/wheels
 docker compose build policy
 ```
 
-RC 按实例启动与关闭策略。开发时在 setup 加入 `--policy-dev internvla_maas` 可启用整目录覆盖。也可将覆盖文件中的 bind 改为所需的模块或子目录。单文件 bind 经宿主侧原子替换后，需重建该实例才能读取新 inode。
-
-在已安装该版本 SDK 的 test extra 与本策略测试依赖的环境中，从独立目录执行 `python -m pytest -q tests`。这些用例使用离线测试输入。
+RC 按运行实例启动与关闭策略。开发时在 setup 加入 `--policy-dev internvla_maas` 可启用整目录源码覆盖；也可将覆盖文件中的 bind 改为所需的模块或子目录。单文件 bind 经宿主侧原子替换后，需重建该运行实例才能读取新 inode。

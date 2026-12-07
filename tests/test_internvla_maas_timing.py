@@ -1,3 +1,5 @@
+from policy_v2_helpers import step_actions
+from test_internvla_maas_runtime import policy
 """Known-clock phase measurements on the production MaaS request path."""
 import importlib
 import sys
@@ -143,11 +145,11 @@ def test_runtime_reports_collection_wait_without_changing_scheduler(tmp_path, mo
     from rc_policy_sdk.monitor import normalize_snapshot
     from types import SimpleNamespace
     with model_server() as server:
-        context = module.AsyncMaasPolicy(configured(tmp_path, settings(server.address)))
+        context = policy(configured(tmp_path, settings(server.address)), tmp_path)
         gate = threading.Event()
         def step(chunk, count, frames):
-            return context.step({'qpos': np.zeros(14, np.float32)}, chunk, frames,
-                                runtime=SimpleNamespace(consumed_actions=count, control_epoch=1))
+            return step_actions(context, {'qpos': np.zeros(14, np.float32)}, chunk, frames,
+                                SimpleNamespace(consumed_actions=count, control_epoch=1))
         try:
             chunk = step([], 0, images())
             chunk = step(chunk[1:], 1, {})

@@ -34,13 +34,13 @@ robot:
 
 设备 YAML 中的 `reconnect_attempts` 控制连续掉线时的自动重连次数，默认 3 次，设为 0 会直接离线。`reconnect_interval_s` 是每次尝试前等待的秒数，默认 1 秒；单次连接仍使用 `connect_timeout_s`。
 
-反馈过期、请求的相机持续无有效帧或动作发布失败时，RC 暂停动作、清空旧目标并保留已加载的 policy。重连沿用当前连接配置，等待旧资源清理完成，再检查新反馈和三路相机。恢复后在原 policy 实例重置上下文，以新反馈建立保持位置，等待显式 `resume` 或 MCP 归还控制权。新连接收到完整发布回执后才重新计算下一次掉线的重试额度。
+反馈过期、请求的相机持续无有效帧或动作发布失败时，RC 暂停动作、清空旧目标并保留已加载的 policy。重连沿用当前连接配置，等待旧资源清理完成，再检查新反馈和三路相机。恢复后对原 policy 实例调用 `reset()` 清空任务状态，以新反馈建立保持位置，等待显式 `resume` 或 MCP 归还控制权。新连接收到完整发布回执后才重新计算下一次掉线的重试额度。
 
 `connector status` 的 `reconnect_attempt` 和 `reconnect_attempts` 显示本次掉线已尝试的次数和上限。次数用尽后停止自动尝试，终端报告一次离线结果。机器人重新上电后可执行 `connector retry`。旧读者释放或退出尚未确认时，先完成清理再建立新连接。
 
 ## 切换后的 policy
 
-`connector switch` 对当前策略或链中的每个实例调用一次 `reset_context`。实例保留原容器、进程、context、配置版本和已加载的模型。策略须在回调返回前结束旧推理、丢弃旧动作和观测历史。此回调仅清理策略状态，机器人保持新连接反馈的当前位置。
+`connector switch` 对当前策略或链中的每个运行实例调用一次 `reset()`。运行实例保留原容器、执行进程、Policy 对象、context 绑定、配置版本和已加载的模型。策略须在回调返回前结束旧推理、丢弃旧动作和观测历史。此回调仅清理策略任务状态，机器人保持新连接反馈的当前位置（生命周期合同见 [策略作者规范](policy-authoring.md#生命周期与能力)）。
 
 从 ACOne 切换到 LIFT2 也遵循同一规则。切换完成后保持暂停。要更换模型对应的策略，显式执行 `policy switch <策略名>`，例如 `policy switch qwen35_history_lift2`。继续使用当前策略时可直接执行 `resume`。
 
@@ -63,7 +63,7 @@ MCP使用只读 `connector_profiles` 查询。先 `take`，再调用 `switch_con
 
 `status.connector` 与 `props.connector` 显示当前/目标profile、连接代次、阶段、错误和逐实例结果。状态观测与图像使用 `connector_generation` 标记连接代次。MCP操作保留控制权；所有成功路径都保持暂停，不自动复位或恢复运动。
 
-- 预检查失败：原连接、context、录制会话不变。
+- 预检查失败：原连接、Policy 对象、context 绑定与录制会话不变。
 - 旧读者/连接退出未确认：阻断新连接，保留清理对象与证据，断连不能替代退出证明。
 - 新连接失败：无动作输出，policy保留并暂停。修正文件后执行 `connector retry`，先完成未确认清理，再重新读取目标。
 - policy局部失败：继续其他实例，新机器人只保持当前位置，整链不恢复。`retry_reload_instances`列出失败实例；用 `policy <实例> retry`／MCP `retry_reload`逐个冷重试，健康实例不重复处理。

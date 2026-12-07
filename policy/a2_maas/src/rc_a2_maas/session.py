@@ -14,8 +14,8 @@ class Session:
         self._socket = None
         self._loop = asyncio.new_event_loop()
         self._thread = threading.Thread(target=self._loop.run_forever, name='a2-maas-socket', daemon=True)
-        self._thread.start()
         try:
+            self._thread.start()
             timeout = params['connect_timeout_s']
             deadline = time.monotonic() + timeout
             reply = self._run(self._open(params['service_url'], params['robot_type'], timeout), deadline)
@@ -89,6 +89,9 @@ class Session:
 
     def close(self):
         if self._loop.is_closed():
+            return
+        if self._thread.ident is None:
+            self._loop.close()
             return
         try:
             asyncio.run_coroutine_threadsafe(self._shutdown(), self._loop).result()

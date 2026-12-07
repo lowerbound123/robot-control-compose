@@ -35,22 +35,23 @@ def test_optional_runtime_and_observe_during_blocked_policy(tmp_path):
     directory = tmp_path / 'policy'
     directory.mkdir()
     proof = tmp_path / 'seen'
-    (directory / 'main.py').write_text('''
+    (directory / 'main.py').write_text("""
 import time, numpy as np
 from pathlib import Path
-def initialize(config, *, runtime):
-    return config['params']['proof']
-def policy(context,state,action_chunk,images,config,*,runtime):
-    time.sleep(.3)
-    assert Path(context).read_text() == 'obs-2'
-    row=np.zeros(14); row[0]=runtime.consumed_actions
-    assert images.descriptors['head']['timestamp']==1.
-    return row[None]
-def observe(context,state,images,config,*,runtime):
-    Path(context).write_text(runtime.observation_id)
-def reset_context(context): pass
-def release(context): pass
-''')
+from rc_policy_sdk import BasePolicy, PolicyCapabilities
+class Policy(BasePolicy):
+    capabilities = PolicyCapabilities(observe=True)
+    def initialize(self, config, *, services):
+        super().initialize(config, services=services)
+        self.proof = Path(config['params']['proof'])
+    def step(self, state, action_chunk, images, *, call):
+        time.sleep(.3)
+        assert self.proof.read_text() == 'obs-2'
+        row = np.zeros(14); row[0] = call.consumed_actions
+        assert images.metadata['head'].timestamp == 1.
+        return self.make_result(row[None])
+    def observe(self, state, images, *, call): self.proof.write_text(call.observation_id)
+""")
     (directory / 'main.py').with_name("compose.yaml").write_text("services:\n  policy:\n    image: fixture:local\n")
     config = {'schema_version': 3, 'id': 'runtime',
               'params': {'proof': str(proof)}, 'hot_reloadable': []}
@@ -81,12 +82,12 @@ def release(context): pass
 
 def test_release_exception_is_reported_as_unclean_exit(tmp_path):
     directory=tmp_path/'policy'; directory.mkdir()
-    (directory/'main.py').write_text('''
-def initialize(config): return None
-def policy(*args): return [[0]*14]
-def reset_context(context): pass
-def release(context): raise RuntimeError('release cleanup failed')
-''')
+    (directory/'main.py').write_text("""
+from rc_policy_sdk import BasePolicy
+class Policy(BasePolicy):
+    def step(self, state, action_chunk, images, *, call): return self.make_result([[0]*14])
+    def close(self): raise RuntimeError('release cleanup failed')
+""")
     (directory/'main.py').with_name("compose.yaml").write_text("services:\n  policy:\n    image: fixture:local\n")
     worker=PolicyProcess(directory,{'params':{},'hot_reloadable':[]},
                          python_command=[sys.executable],init_timeout_s=2,release_timeout_s=1)

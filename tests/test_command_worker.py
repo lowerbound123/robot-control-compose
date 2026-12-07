@@ -13,46 +13,52 @@ import threading
 import time
 from pathlib import Path
 
-def configure(context, candidate, key, value, callback):
-    parts = key.split('.')
-    node = candidate
-    for part in parts[:-1]: node = node[part]
-    if parts[-1] not in node: raise ValueError("unknown config field")
-    node[parts[-1]] = json.loads(value)
+from rc_policy_sdk import BasePolicy, PolicyCapabilities
 
-def initialize(config):
-    return {"barrier": threading.Barrier(3), "root": Path(config["params"]["root"])}
-def policy(context, state, action_chunk, images, config):
-    context["barrier"].wait(3)
-    return [[0] * 14]
-def meet(context, value):
-    context["barrier"].wait(3)
-    return value
+class Policy(BasePolicy):
+    capabilities = PolicyCapabilities(configure=True)
+    def configure(self, candidate, key, value, callback):
+        parts = key.split('.')
+        node = candidate
+        for part in parts[:-1]: node = node[part]
+        if parts[-1] not in node: raise ValueError("unknown config field")
+        node[parts[-1]] = json.loads(value)
 
-def delay(context, label, seconds):
-    (context["root"] / (label + ".start")).touch()
-    time.sleep(seconds)
-    (context["root"] / (label + ".end")).touch()
-    return label
+    def initialize(self, config, *, services):
+        super().initialize(config, services=services)
+        self.barrier = threading.Barrier(3)
+        self.root = Path(config["params"]["root"])
+    def step(self, state, action_chunk, images, *, call):
+        self.barrier.wait(3)
+        return self.make_result([[0] * 14])
+    def meet(self, value):
+        self.barrier.wait(3)
+        return value
 
-def ping(context): return "pong"
-def duplicate(context): return {1: "integer", "1": "string"}
-def huge_error(context): raise ValueError("x" * (4 * 1024 * 1024 + 100))
-def surrogate_error(context): raise ValueError(chr(0xd800))
-def broken_error(context):
-    class Broken(Exception):
-        def __str__(self): raise RuntimeError("broken __str__")
-    raise Broken()
-def die(context):
-    import os
-    os._exit(17)
-def bad(context): raise ValueError("intentional failure")
-def invalid(context): return float("nan")
-def reset_context(context):
-    assert not (context["root"] / "active.start").exists() or (context["root"] / "active.end").exists()
-    (context["root"] / "reset").touch()
-def release(context):
-    (context["root"] / "release").touch()
+    def delay(self, label, seconds):
+        (self.root / (label + ".start")).touch()
+        time.sleep(seconds)
+        (self.root / (label + ".end")).touch()
+        return label
+
+    def ping(self): return "pong"
+    def duplicate(self): return {1: "integer", "1": "string"}
+    def huge_error(self): raise ValueError("x" * (4 * 1024 * 1024 + 100))
+    def surrogate_error(self): raise ValueError(chr(0xd800))
+    def broken_error(self):
+        class Broken(Exception):
+            def __str__(self): raise RuntimeError("broken __str__")
+        raise Broken()
+    def die(self):
+        import os
+        os._exit(17)
+    def bad(self): raise ValueError("intentional failure")
+    def invalid(self): return float("nan")
+    def reset(self):
+        assert not (self.root / "active.start").exists() or (self.root / "active.end").exists()
+        (self.root / "reset").touch()
+    def close(self):
+        if hasattr(self, "root"): (self.root / "release").touch()
 '''
 
 

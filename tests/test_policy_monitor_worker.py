@@ -9,29 +9,36 @@ from rc_policy_sdk.images import ImagePool
 
 from host_helpers import LocalPolicyProcess as PolicyProcess
 
-SOURCE = '''
+SOURCE = """
 import time
 from pathlib import Path
-def initialize(config): return {"root":Path(config["params"]["root"]), "calls":0, "config":config}
-def policy(context, state, action_chunk, images, config):
-    (context["root"] / "infer").touch()
-    time.sleep(.4)
-    return [[0] * 14]
-def monitor(context):
-    root = context["root"]
-    context["calls"] += 1
-    (root / "reading").touch()
-    while (root / "hang").exists(): time.sleep(.01)
-    (root / "reading").unlink()
-    if (root / "invalid").exists(): return {"bad": True}
-    return {"count":context["calls"], "text":"中文", "version":context["config"]["params"].get("value",0)}
-def reset_context(context):
-    assert not (context["root"] / "reading").exists()
-    context["calls"] = 0
-def release(context):
-    assert not (context["root"] / "reading").exists()
-    (context["root"] / "released").touch()
-'''
+from rc_policy_sdk import BasePolicy, PolicyCapabilities
+class Policy(BasePolicy):
+    capabilities = PolicyCapabilities(monitor=True)
+    def initialize(self, config, *, services):
+        super().initialize(config, services=services)
+        self.root, self.calls = Path(config['params']['root']), 0
+    def step(self, state, action_chunk, images, *, call):
+        (self.root / 'infer').touch()
+        time.sleep(.4)
+        return self.make_result([[0] * 14])
+    def monitor(self):
+        root = self.root
+        self.calls += 1
+        (root / 'reading').touch()
+        while (root / 'hang').exists(): time.sleep(.01)
+        (root / 'reading').unlink()
+        if (root / 'invalid').exists(): return {'bad': True}
+        return {'count': self.calls, 'text': '中文', 'version': self.policy_config['params'].get('value', 0)}
+    def reset(self):
+        assert not (self.root / 'reading').exists()
+        self.calls = 0
+    def close(self):
+        if hasattr(self, 'root'):
+            assert not (self.root / 'reading').exists()
+            (self.root / 'released').touch()
+"""
+
 
 
 def wait_until(callback, timeout=3):
@@ -134,8 +141,8 @@ def test_hanging_monitor_does_not_fault_until_bounded_release(worker):
     assert not (root / "released").exists()
 
 
-def test_missing_callback_is_backward_compatible(tmp_path):
-    (tmp_path / "main.py").write_text(SOURCE.replace("def monitor(context):", "def unused(context):"))
+def test_undeclared_monitor_remains_unsupported(tmp_path):
+    (tmp_path / "main.py").write_text(SOURCE.replace("monitor=True", "monitor=False").replace("def monitor(self):", "def unused(self):"))
     (tmp_path / "main.py").with_name("compose.yaml").write_text("services:\n  policy:\n    image: fixture:local\n")
     cfg = {"id":"legacy",  "params":{"root":str(tmp_path)}}
     process = PolicyProcess(tmp_path, cfg, python_command=[sys.executable], release_timeout_s=.25)
@@ -148,19 +155,17 @@ def test_missing_callback_is_backward_compatible(tmp_path):
 
 
 def test_ready_contains_all_callback_capabilities_before_followup_messages(tmp_path):
-    source = SOURCE + '''
-def initialize(config, *, runtime):
-    send = runtime.channel.send
-    def delay_capabilities(message):
-        if message.get("type") != "capabilities": send(message)
-    runtime.channel.send = delay_capabilities
-    return {"root":Path(config["params"]["root"]), "calls":0, "config":config}
-def observe(context, state, images, config): pass
-'''
+    source = SOURCE + """
+class Policy(Policy):
+    capabilities = PolicyCapabilities(monitor=True, observe=True)
+    def observe(self, state, images, *, call): pass
+"""
     (tmp_path / "main.py").write_text(source)
     (tmp_path / "main.py").with_name("compose.yaml").write_text("services:\n  policy:\n    image: fixture:local\n")
     cfg = {"id":"ready-caps",  "params":{"root":str(tmp_path)}}
     process = PolicyProcess(tmp_path, cfg, python_command=[sys.executable], release_timeout_s=.25)
+    receive = process._receive
+    process._receive = lambda packet: receive(packet) if packet['event'].get('type') != 'capabilities' else None
     try:
         process.start()
         assert process.supports_monitor

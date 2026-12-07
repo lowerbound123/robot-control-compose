@@ -10,31 +10,27 @@ import pytest
 from fixtures_history import model_file
 from rc_policy_sdk.configuration import apply_candidate
 from fixtures_history import Backend, config, step
+from rc_a2_optimized import A2OptimizedPolicy
+from rc_a2_optimized.a2.runtime import OptimizedPolicy
+from rc_policy_sdk.offline import LocalPolicyServices
 
 SOURCE = Path(__file__).resolve().parents[1]
-
-
-def entrypoint():
-    # The real worker imports main as a member of a per-instance package.
-    from rc_policy_sdk.worker import _load_policy
-    return _load_policy(SOURCE, "_a2_test")
 
 
 @pytest.fixture
 def configured_a2(tmp_path, monkeypatch):
     from rc_policy_sdk.testing import example_config
-    module = entrypoint()
     backend = Backend()
     manifest = example_config(SOURCE)
     path = model_file(tmp_path)
-    monkeypatch.setattr(module, 'POLICY_ROOT', tmp_path)
-    implementation = module.OptimizedPolicy
-    monkeypatch.setattr(module, 'OptimizedPolicy', lambda settings, **kw: implementation(settings, backend=backend, **kw))
-    context = module.initialize(manifest, runtime=None)
+    services = LocalPolicyServices(source_id=SOURCE.name, instance_id='configured', policy_root=tmp_path)
+    context = A2OptimizedPolicy(backend=backend)
+    context.initialize(manifest, services=services)
     try:
-        yield module, context, manifest, backend, path
+        yield A2OptimizedPolicy, context, manifest, backend, path
     finally:
         context.close()
+        services.close()
 
 def test_pipeline_mode_and_enable_are_hot_and_select_distinct_fusions(configured_a2):
     module, context, manifest, backend, _ = configured_a2
@@ -44,16 +40,16 @@ def test_pipeline_mode_and_enable_are_hot_and_select_distinct_fusions(configured
     backend.output[:3, 0] = [0, 3.2, 7.1]
     for key, value in [('execution.pipelined', 'true'), ('transition.trunk_mode', 'close')]:
         candidate, effects = copy.deepcopy(manifest), []
-        module.configure(context, candidate, 'model_config.' + key, value, effects.append)
+        context.configure(candidate, 'model_config.' + key, value, effects.append)
         assert effects == []
         apply_candidate(manifest, candidate)
     np.testing.assert_array_equal(step(context, old, 0), backend.output)
     assert context.monitor()['trunk_mode'] == 'close'
 
     candidate, effects = copy.deepcopy(manifest), []
-    module.configure(context, candidate, 'model_config.transition.trunk_mode', '"tail"', effects.append)
+    context.configure(candidate, 'model_config.transition.trunk_mode', '"tail"', effects.append)
     assert effects == []
-    assert module.export_config(context, candidate)['files'][0]['data']['transition']['trunk_mode'] == 'tail'
+    assert context.export_config(candidate)['files'][0]['data']['transition']['trunk_mode'] == 'tail'
     assert context.monitor()['trunk_mode'] == 'close'
     apply_candidate(manifest, candidate)
     result = step(context, old, 2)
@@ -68,15 +64,15 @@ def test_a2_rejects_legacy_pipeline_mode_in_set_and_model_file(configured_a2):
     module, context, manifest, _, path = configured_a2
     candidate, effects = copy.deepcopy(manifest), []
     with pytest.raises(ValueError, match='close or tail'):
-        module.configure(context, candidate, 'model_config.transition.trunk_mode', 'now', effects.append)
+        context.configure(candidate, 'model_config.transition.trunk_mode', 'now', effects.append)
     assert candidate == manifest and effects == []
     raw = json.loads(path.read_text())
     raw['transition'] = {'trunk_mode': 'now'}
     path.write_text(json.dumps(raw))
     with pytest.raises(ValueError, match='close or tail'):
-        module.switch_model(context, 'model.json')
+        context.switch_model('model.json')
     with pytest.raises(ValueError, match='close or tail'):
-        module.initialize(manifest, runtime=None)
+        context.validate_config(manifest, policy_root=path.parent)
 
 def test_action_monitor_exposes_phase_names_without_changing_action_metrics(configured_a2):
     _, context, _, _, _ = configured_a2
@@ -117,11 +113,10 @@ class RecordingBackend(Backend):
         self.language = self.initial_language
 
 def test_fourth_action_returns_before_language_and_reset_restarts_cadence():
-    module = entrypoint()
     backend = RecordingBackend()
     settings = config()
     settings['inference'] = {'generate_language': ['Subtask']}
-    policy = module.OptimizedPolicy(settings, backend=backend)
+    policy = OptimizedPolicy(settings, backend=backend)
     try:
         for i in range(3):
             step(policy, [], i)
@@ -159,7 +154,7 @@ def test_pending_action_overtakes_unfinished_decode():
             assert len(self.actions) == 5
             self.language = 4
     backend = Sliced()
-    policy = entrypoint().OptimizedPolicy({**config(), 'inference': {'generate_language': ['Subtask']}},
+    policy = OptimizedPolicy({**config(), 'inference': {'generate_language': ['Subtask']}},
                                           backend=backend)
     from concurrent.futures import ThreadPoolExecutor
     submitted = threading.Event()
@@ -191,7 +186,7 @@ def test_disabled_language_and_refresh_failure():
                 raise RuntimeError('cannot decode this snapshot')
                 yield
         backend = Failed(initial_language='initial' if fields else None)
-        policy = entrypoint().OptimizedPolicy({**config(), 'inference': {'generate_language': fields}}, backend=backend)
+        policy = OptimizedPolicy({**config(), 'inference': {'generate_language': fields}}, backend=backend)
         try:
             for i in range(5):
                 step(policy, [], i)
@@ -210,7 +205,7 @@ def test_reset_discards_in_progress_language_and_queued_snapshot():
             self.language = self.chunks
 
     backend = LongRefresh()
-    policy = entrypoint().OptimizedPolicy({**config(), 'inference': {'generate_language': ['Subtask']}}, backend=backend)
+    policy = OptimizedPolicy({**config(), 'inference': {'generate_language': ['Subtask']}}, backend=backend)
     try:
         for i in range(8):
             step(policy, [], i)

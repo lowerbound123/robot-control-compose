@@ -116,7 +116,7 @@ def create_server(controller):
         "Agents should not use tui_command or cancel_tui_command; use the structured tools and take instead. "
         "take pauses new policy inference and retains its model. "
         "return cancels manual motions, resets policy context from fresh feedback and resumes policy. "
-        "return_and_wait resumes policy and awaits runtime.finish; its timeout or disconnection does not cancel the episode. "
+        "return_and_wait resumes policy and waits for a FinishRequest from a successful policy step. Its timeout or disconnection does not cancel the episode. "
         "Use get_policy_result to query it later. Completed and terminated outcomes are both valid policy reports. "
         "All clients share control ownership. Read props for units, speeds, topics and command grammar. "
         "Use policy_commands/help to discover manifest commands without loading models. "

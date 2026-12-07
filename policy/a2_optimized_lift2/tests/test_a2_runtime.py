@@ -3,51 +3,54 @@ import json
 from pathlib import Path
 import numpy as np
 import pytest
-from rc_policy_sdk.testing import example_config, load_entry
+from rc_policy_sdk.testing import example_config
 from fixtures_history import model_file, Backend, config, step
+from rc_a2_optimized_lift2 import A2OptimizedLift2Policy
+from rc_policy_sdk.offline import LocalPolicyServices
 
 SOURCE = Path(__file__).resolve().parents[1]
 
 
-def entry():
-    return load_entry(SOURCE, sources=('src',))
-
-
 def test_lift2_preflight_and_model_changes_require_lift2_statistics(tmp_path, monkeypatch):
-    module = entry()
     path = model_file(tmp_path)
     stats = path.parent / 'weights/stats.json'
     acone_only = stats.read_text()
     manifest = example_config(SOURCE)
-    monkeypatch.setattr(module, 'POLICY_ROOT', tmp_path)
-    policy = module.OptimizedPolicy
-    monkeypatch.setattr(module, 'OptimizedPolicy', lambda model, **kwargs: policy(model, backend=Backend(), **kwargs))
+    services = LocalPolicyServices(source_id=SOURCE.name, instance_id='configured', policy_root=tmp_path)
+    policy = A2OptimizedLift2Policy(backend=Backend())
     with pytest.raises(ValueError, match='arx_lift2'):
-        module.initialize(manifest, runtime=None)
+        policy.validate_config(manifest, policy_root=tmp_path)
     stats.write_text(json.dumps({'arx_lift2': json.loads(acone_only)['arx_acone']}))
-    context = module.initialize(manifest, runtime=None)
+    context = policy
+    context.initialize(manifest, services=services)
     try:
         assert context.robot_type == context.monitor()['robot_type'] == 'arx_lift2'
         candidate, effects = copy.deepcopy(manifest), []
-        module.configure(context, candidate, 'params.model_config_path', str(path), effects.append)
+        context.configure(candidate, 'params.model_config_path', str(path), effects.append)
         assert effects == ['reinitialize']
-        assert module.switch_model(context, str(path)) == {'params.model_config_path': path.name}
+        assert context.switch_model(str(path)) == {'params.model_config_path': path.name}
         effects.clear()
-        module.configure(context, candidate, 'model_config.transition.trunk_mode', 'close', effects.append)
-        assert not effects and module.export_config(context, candidate)['files'][0]['data']['transition']['trunk_mode'] == 'close'
+        context.configure(candidate, 'model_config.transition.trunk_mode', 'close', effects.append)
+        assert not effects and context.export_config(candidate)['files'][0]['data']['transition']['trunk_mode'] == 'close'
         with pytest.raises(ValueError, match='close or tail'):
-            module.configure(context, candidate, 'model_config.transition.trunk_mode', 'now', effects.append)
+            context.configure(candidate, 'model_config.transition.trunk_mode', 'now', effects.append)
         stats.write_text(acone_only)
         with pytest.raises(ValueError, match='arx_lift2'):
-            module.switch_model(context, str(path))
+            context.switch_model(str(path))
         with pytest.raises(ValueError, match='arx_lift2'):
-            module.configure(context, candidate, 'params.model_config_path', str(path), effects.append)
+            context.configure(candidate, 'params.model_config_path', str(path), effects.append)
     finally:
         context.close()
+        services.close()
 
 def test_lift2_uses_gripper_defaults_without_explicit_params():
     backend = Backend()
-    policy = entry().OptimizedPolicy({**config(), 'inference': {'generate_language': []}}, backend=backend)
+    from rc_a2_optimized_lift2.a2.runtime import OptimizedPolicy
+    from rc_a2_optimized_lift2.gripper import process_grippers
+    class Lift2Engine(OptimizedPolicy):
+        robot_type = 'arx_lift2'
+        _process = staticmethod(A2OptimizedLift2Policy._process)
+    policy = Lift2Engine({**config(), 'inference': {'generate_language': []}}, backend=backend)
     try:
         backend.output[:, 6] = 2.49
         backend.output[:, 13] = 2.5

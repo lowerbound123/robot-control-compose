@@ -1,31 +1,17 @@
-"""Generate absolute targets at the measured pose."""
-
 import numpy as np
+from rc_policy_sdk import BasePolicy
 
+class Hold(BasePolicy):
+    def validate_config(self, candidate, *, policy_root):
+        size = candidate['params']['chunk_size']
+        if type(size) is not int or size <= 0:
+            raise ValueError('chunk_size must be a positive integer')
 
-def validate_config(config):
-    size = config["params"]["chunk_size"]
-    if type(size) is not int or size <= 0:
-        raise ValueError("chunk_size must be a positive integer")
-
-
-def initialize(config):
-    return config
-
-
-def policy(context, state, action_chunk, images, config):
-    size = context["params"]["chunk_size"]
-    mode = config["execution"]["control_mode"]
-    if mode == "mixed":
-        modes = ["qpos" if index % 2 == 0 else "epos" for index in range(size)]
-        return {"actions": [state["qpos" if item == "qpos" else "eef"] for item in modes], "modes": modes}
-    pose = np.asarray(state["qpos" if mode == "qpos" else "eef"], dtype=np.float64).reshape(14)
-    return np.repeat(pose[None, :], size, axis=0)
-
-
-def reset_context(context):
-    pass  # This stage has no temporal state.
-
-
-def release(context):
-    pass  # This stage owns no external resources.
+    def step(self, state, action_chunk, images, *, call):
+        size = self.policy_config['params']['chunk_size']
+        mode = self.policy_config['execution']['control_mode']
+        if mode == 'mixed':
+            modes = ['qpos' if i % 2 == 0 else 'epos' for i in range(size)]
+            return self.make_result({'actions': [state['qpos' if m == 'qpos' else 'eef'] for m in modes], 'modes': modes})
+        pose = np.asarray(state['qpos' if mode == 'qpos' else 'eef']).reshape(14)
+        return self.make_result(np.repeat(pose[None, :], size, axis=0))

@@ -12,6 +12,10 @@ BUILTIN_COMMANDS = ROOT_COMMANDS
 RELOAD_EFFECTS = ("reload_policy", "reload_all_policy", "reinitialize_policy")
 COMMAND_EFFECTS = (*RELOAD_EFFECTS, "update_config")
 _TYPES = {"str": "", "int": 0, "float": 0., "bool": False}
+_CORE_METHODS = frozenset({
+    "initialize", "step", "reset", "resume", "close", "validate_config",
+    "wants_observations", "observe", "monitor", "configure", "export_config", "make_result",
+})
 
 
 def check_command_effects(specs, peer):
@@ -36,8 +40,9 @@ def command_specs(config):
         if not isinstance(entry, dict) or set(entry) - {"handler", "args", "help", "help_details", "timeout_s", "effect"}:
             raise ValueError(f"invalid command declaration: {name}")
         handler, args = entry.get("handler"), entry.get("args")
-        if not isinstance(handler, str) or not handler.isidentifier():
-            raise ValueError(f"{name}: handler must name a callable in main.py")
+        if (not isinstance(handler, str) or not handler.isidentifier()
+                or handler.startswith('_') or handler in _CORE_METHODS):
+            raise ValueError(f"{name}: handler must name a public policy command method")
         if not isinstance(args, list) or len(args) > 64:
             raise ValueError(f"{name}: args must be a bounded list")
         parameters = [normalize_parameter(arg) for arg in args]
@@ -103,16 +108,23 @@ def parse_command(line, specs):
         raise ValueError(f"{exc}; usage: {command_usage(name, spec)}") from exc
 
 
-def resolve_handlers(module, specs):
+def resolve_handlers(policy, specs):
+    from .policy import BasePolicy
+    if not isinstance(policy, BasePolicy):
+        raise TypeError("command handlers require a BasePolicy instance")
     result = {}
     for name, spec in specs.items():
-        function = getattr(module, spec["handler"], None)
-        if (not callable(function) or inspect.iscoroutinefunction(function)
+        handler = spec['handler']
+        if handler.startswith('_') or handler in _CORE_METHODS:
+            raise ValueError(f"{name}: lifecycle/private methods cannot be commands")
+        function = getattr(policy, handler, None)
+        if (not inspect.ismethod(function) or function.__self__ is not policy
+                or inspect.iscoroutinefunction(function)
                 or inspect.isasyncgenfunction(function) or inspect.isgeneratorfunction(function)):
             raise ValueError(f"{name}: missing synchronous handler {spec['handler']}")
         try:
-            inspect.signature(function).bind(None, *(_TYPES[kind] for kind in spec["args"]))
+            inspect.signature(function).bind(*(_TYPES[kind] for kind in spec["args"]))
         except (TypeError, ValueError) as exc:
-            raise ValueError(f"{name}: handler must accept context and declared arguments: {exc}") from exc
+            raise ValueError(f"{name}: handler must accept declared arguments: {exc}") from exc
         result[name] = function
     return result
