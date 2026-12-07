@@ -102,4 +102,4 @@ help
 
 ## 镜像更新与验证
 
-运行 `./setup.sh --policies <id>` 准备对应镜像，再通过 policy switch 创建新容器。monitor 只读活动实例快照，切换时会失效旧代次，不执行 Docker/socket I/O。动态生命周期验证见 [testing.md](testing.md)。
+运行 `./setup.sh --policies <id>` 准备对应镜像，再通过 policy switch 创建新容器。monitor 只读活动实例快照，切换时会失效旧代次，不执行 Docker/socket I/O。动态生命周期的测试方法见 [测试与验收](testing.md)。

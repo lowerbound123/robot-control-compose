@@ -54,12 +54,11 @@ jobs:
         run: |
           python ../scripts/release/render_verification.py --manifest "$RUNNER_TEMP/candidate/manifest.json" --directory "$RUNNER_TEMP/evidence" run \
             --gate webui -- sh -ec 'npm ci --no-audit --no-fund && npm run build && npm test -- tests/mcp-gateway.test.ts'
-      - name: Summarize this candidate and unexecuted profiles
+      - name: Render candidate evidence in runner storage
         if: always()
         run: |
           if test -f "$RUNNER_TEMP/candidate/manifest.json"; then
             python scripts/release/render_verification.py --manifest "$RUNNER_TEMP/candidate/manifest.json" --directory "$RUNNER_TEMP/evidence" render
-            cat "$RUNNER_TEMP/evidence/REPORT.md" >> "$GITHUB_STEP_SUMMARY"
           else
             echo 'Core candidate build failed before a manifest was produced.' >> "$GITHUB_STEP_SUMMARY"
           fi

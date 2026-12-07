@@ -92,7 +92,7 @@ def assemble(output, work):
                      'release/render_verification.py', 'release/check_policy.py')
     for name in runtime_tools:
         copy_file(ROOT / 'scripts' / name, deploy / 'scripts' / name)
-    for name in ('release.md', 'upgrade.md', 'compatibility.md', 'release-scope.md', 'policy-sources.md', 'releases/0.19.0.md'):
+    for name in ('release.md', 'upgrade.md', 'compatibility.md', 'testing.md', 'release-scope.md', 'policy-sources.md', 'releases/0.19.0.md'):
         copy_file(ROOT / 'docs' / name, deploy / 'docs' / name)
     wheels = build_wheels(output / 'wheels', projects=('robot-control', 'policy-sdk', 'connector-sdk'))
     components = []

@@ -10,6 +10,6 @@
 
 框架配置仍为 schema 3。wire 和图像协议均为 1。策略配置集版本在 bundle 中声明，实例 config_version 随实例事务变化。新录制会话使用 recording_format_version 1，旧会话保留原始身份字段。llm_failure 的实时诊断使用通用事件流，离线兼容导出见策略目录内的 recording_export 模块。
 
-每份制品报告只对应其 SHA、镜像和环境。完整范围见 [支持矩阵](../release/support-matrix.yaml) 和 [测试方法](testing.md)。
+每份制品报告只对应其 SHA、镜像和环境。完整范围见 [支持矩阵](../release/support-matrix.yaml) 和 [候选发布的验证方法](testing.md#候选发布的验证)。
 
 可选 ACOne 和 LIFT2 connector 的完整镜像可用 `python3 scripts/release/build_connector.py acone --tag rc-acone:r1` 构建。LIFT2 将来源改为 lift2。构建只带入已选 ROS 消息包和 connector 代码。镜像构建、假 ROS 验证及真机认证各自记录结果。

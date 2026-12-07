@@ -33,4 +33,4 @@ anchor 被重建时存活 RC 仍在旧 IPC namespace；必须一起重建 RC 与
 
 初次 detached 启动可能只有 0×0 PTY，图像初始化使用缓存的默认 10×20 cell size；连接真实终端后应验证 Kitty/Sixel 显示效果。终端画面、相机帧、ROS 仿真与真机验收分别记录。
 
-测试命令和证据范围参见 [testing.md](testing.md)。模型输出和真实机器人动作必须由现场验收确认。
+测试命令和证据范围参见 [测试与验收](testing.md)。模型输出和真实机器人动作必须由现场验收确认。

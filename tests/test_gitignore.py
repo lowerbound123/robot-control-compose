@@ -85,3 +85,17 @@ def test_configuration_templates_are_shipped_but_generated_files_are_ignored(ign
 def test_existing_tracked_sources_remain_visible_on_a_fresh_checkout(ignored_paths):
     tracked = subprocess.check_output(['git', 'ls-files', '-z'], cwd=ROOT, text=True).split('\0')
     assert ignored_paths([p for p in tracked if p]) == set()
+
+
+def test_acceptance_outputs_stay_local_while_test_tools_and_fixtures_remain_source(ignored_paths):
+    outputs = {
+        'docs/verification.md', 'docs/policy-monitor-verification.md',
+        'policy/new/docs/verification.md', 'release/verification/current.md',
+        'dist/verification/run-1/check.json', 'evidence/run-1/image.png',
+        'reports/benchmark.csv', 'release/run/REPORT.md', 'test-results/results.json',
+        'manual/latency-report.json', 'manual/report.html', 'manual/junit-core.xml',
+        'manual/control.log', 'policy/new/docs/验收记录.md',
+    }
+    source = {'docs/testing.md', 'scripts/release/render_verification.py',
+              'tests/manual/recording_acceptance.py', 'tests/fixtures/async_add_golden.json'}
+    assert ignored_paths(outputs | source) == outputs

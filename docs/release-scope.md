@@ -4,4 +4,4 @@
 
 核心候选使用 Linux、同一 Docker daemon 和 IPC anchor。认证需注明架构、镜像内容 ID、CPython ABI 和实际命令。GPU、provider、ROS 和真机分别认证。完整清单见 [支持矩阵](../release/support-matrix.yaml)。开发机 pip 安装 RC 仅供开发，发布 RC 使用带 Textual 8.2.8 补丁的镜像。
 
-本次公开提交覆盖源码。各 policy 的项目原创贡献按 CC BY-NC-SA 4.0 授权；A2、Qwen 及 Pi05 LIFT2 随附固定公开上游的来源与署名。SDK 轨迹拼接采用本项目独立实现。ARX 消息使用 BSD-3-Clause，完整厂商备份保存在操作方机器。完整候选镜像和制品按内部范围交付。[源码与第三方许可](../licenses/policy-sources.md) · [机器可读清单](../licenses/manifest.json) · [验证记录](testing.md)
+本次公开提交覆盖源码。各 policy 的项目原创贡献按 CC BY-NC-SA 4.0 授权；A2、Qwen 及 Pi05 LIFT2 随附固定公开上游的来源与署名。SDK 轨迹拼接采用本项目独立实现。ARX 消息使用 BSD-3-Clause，完整厂商备份保存在操作方机器。完整候选镜像和制品按内部范围交付。[源码与第三方许可](../licenses/policy-sources.md) · [机器可读清单](../licenses/manifest.json)

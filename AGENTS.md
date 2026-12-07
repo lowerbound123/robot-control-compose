@@ -27,4 +27,4 @@
 - 更新策略自己的实现、配置、镜像或依赖：`python3 scripts/test_scope.py --policy <来源名> ...`，共享实现改动选所有受影响的来源。
 - 更新 RC↔policy/SDK 公共契约（含动作/观测、协议、配置、租约、生命周期和结果语义）：同步补 example 用例，`python3 scripts/test_scope.py --interface` 运行完整回归。Docker、ROS、真实模型及硬件按各自环境验收，跳过不计通过。见 `docs/testing.md`。
 
-不提交 .codex 或运行产物。
+验收记录和报告保存在本机 `dist/verification/`，不提交 .codex 或运行产物。
