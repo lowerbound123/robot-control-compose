@@ -1,0 +1,152 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Robot Control release manifest v1",
+  "type": "object",
+  "properties": {
+    "manifest_version": {
+      "const": 1
+    },
+    "release_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+    },
+    "git_sha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "built_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "source_dirty": {
+      "type": "boolean"
+    },
+    "distribution": {
+      "enum": [
+        "internal",
+        "public"
+      ]
+    },
+    "artifacts": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      }
+    },
+    "components": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "version",
+          "python",
+          "abi",
+          "os",
+          "arch"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "python": {
+            "type": "string"
+          },
+          "abi": {
+            "type": "string"
+          },
+          "os": {
+            "type": "string"
+          },
+          "arch": {
+            "type": "string"
+          },
+          "image_digest": {
+            "type": "string"
+          },
+          "artifact": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "config_schema": {
+      "const": 3
+    },
+    "bundle_version": {
+      "const": 1
+    },
+    "wire_version": {
+      "const": 1
+    },
+    "image_protocol_version": {
+      "const": 1
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "inputs": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+      }
+    },
+    "provenance": {
+      "type": "string"
+    },
+    "verification": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "status",
+          "gate"
+        ],
+        "properties": {
+          "status": {
+            "enum": [
+              "pass",
+              "fail",
+              "skip",
+              "not-run"
+            ]
+          },
+          "gate": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "manifest_version",
+    "release_id",
+    "git_sha",
+    "built_at",
+    "source_dirty",
+    "distribution",
+    "artifacts",
+    "components",
+    "config_schema",
+    "bundle_version",
+    "wire_version",
+    "image_protocol_version",
+    "capabilities",
+    "inputs",
+    "provenance",
+    "verification"
+  ]
+}

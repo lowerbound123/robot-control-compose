@@ -4,6 +4,9 @@ import inspect
 import queue
 import threading
 import time
+from uuid import uuid4
+
+from .events import PolicyEvent
 from concurrent.futures import ThreadPoolExecutor
 
 from .wire import receive_message
@@ -27,6 +30,7 @@ class WorkerChannel:
         self.context_id = None
         self.config_version = None
         self.table_output_v1 = False
+        self.policy_events_v1 = False
         self.observations_gated = False
         self.reinitialize_enabled = False
         self.configure_fenced = False
@@ -205,6 +209,20 @@ class PolicyRuntime:
         self._inference_thread = None
         self._control_requests = []
         self._log_identity = {key: message[key] for key in ('request_id', 'generation') if key in message}
+
+    def emit_event(self, event: PolicyEvent) -> str:
+        """Publish one immutable event on the bounded worker channel."""
+        self._check_context()
+        if not getattr(self.channel, 'policy_events_v1', False):
+            raise RuntimeError('runtime.emit_event() requires policy_events_v1')
+        if not isinstance(event, PolicyEvent):
+            raise TypeError('emit_event expects a PolicyEvent')
+        identity = uuid4().hex
+        version = getattr(self.channel, 'config_version', None)
+        self.channel.send({'type': 'structured_event', 'document': event.document(),
+                           'event_id': identity, 'context_id': self.context_id,
+                           'config_version': self.config_version if version is None else version})
+        return identity
 
     def log_table(self, output, level='info') -> bool:
         """Best-effort local enqueue; never wait for socket delivery or an ACK."""

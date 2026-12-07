@@ -10,21 +10,23 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sqlite3
 import time
 
+from rc_policy_sdk.events import PolicyEvent
+from .recording_schema import recording_identity, FORMAT_VERSION
 from rc_policy_sdk.tables import normalize_table_document, table_document_text
 from .secret_config import public_value
 from .table_output import _SecretMatcher, _hide_strings
 from .recording_media import VideoStore, SessionLock, STORAGE
 
 CAMERAS = ('head', 'left_wrist', 'right_wrist')
-STREAMS = ('state', 'control', 'events', 'policy', 'llm_failure', 'session')
+STREAMS = ('state', 'control', 'events', 'policy', 'policy_events', 'session')
 COLUMNS = ['sample_id', 'timestamp_ns', 'monotonic_ns'] + [f'{arm}_{i}' for arm in ('left','right') for i in range(7)]
 MAX_TOKEN_INTERVALS = 8192
 MAX_BARRIER_TOKENS = 8192
 MAX_STOP_REQUESTS = 64
 MAX_OPEN_REQUESTS = 4096
-MAX_RECENT_LLM_EVENTS = 8192
 _SECRET_WORDS = ('apikey', 'authorization', 'password', 'secret', 'accesstoken')
 _CREDENTIAL_TEXT = re.compile(
     r'''(?i)(\b(?:api[_-]?key|(?:proxy[_-]?)?authorization|password|secret|access[_-]?token)\b["']?\s*[:=]\s*)'''
@@ -342,13 +344,19 @@ class SessionFiles:
         self.files, self.csv, self.previous = {}, {}, {}
         self.stats = dict(samples_written=0, repeated_frames=0, missing_frames=0, missed_samples=0)
         self.open_requests = OrderedDict()
-        self._recent_llm = OrderedDict()
+        self._event_index = None
+        self._event_sequence = 0
         self._closed = False
         self.videos = self.session_lock = None
         try:
             self.session_lock = SessionLock(self.root)
             self.videos = VideoStore(self.root)
-            metadata = {**metadata, 'image_storage': STORAGE}
+            metadata = {**metadata, 'image_storage': STORAGE, 'recording_format_version': FORMAT_VERSION,
+                        'build_identity': recording_identity(metadata)}
+            # A temporary on-disk index keeps exact deduplication for the whole session
+            # without retaining every payload or an unbounded Python set.
+            self._event_index = sqlite3.connect('')
+            self._event_index.execute('CREATE TABLE seen (identity TEXT PRIMARY KEY, digest BLOB) WITHOUT ROWID')
             for name in STREAMS + ('samples',):
                 self.files[name] = (self.root/(name+'.jsonl')).open('a', encoding='utf-8')
             for name in ('epos','qpos','control_epos','control_qpos'):
@@ -357,7 +365,7 @@ class SessionFiles:
                 self.csv[name] = csv.writer(stream)
                 self.csv[name].writerow(COLUMNS)
             self.config('initial', metadata)
-            self.event('session', dict(event='record.started', session_id=identity, timestamp_ns=time.time_ns(), hz=30, image_storage=STORAGE))
+            self.event('session', dict(event='record.started', session_id=identity, timestamp_ns=time.time_ns(), hz=30, image_storage=STORAGE, recording_format_version=FORMAT_VERSION))
             self.flush()
             sync_directory(self.root)
             sync_directory(self.root.parent)
@@ -377,9 +385,8 @@ class SessionFiles:
             old_key, old = self.open_requests.popitem(last=False)
             self._write('session', {'event': 'record.request_tracking_gap', 'count': 1,
                                    'reason': 'capacity', 'request': list(old_key)})
-            if old.get('kind') == 'llm_failure':
-                self._write('llm_failure', {**old, 'event': 'llm_failure.recording_incomplete',
-                                           'reason': 'tracking_capacity', 'end_outside_recording': True})
+            if old.get('event') == 'policy.event_incomplete':
+                self._write('policy_events', {**old, 'reason': 'tracking_capacity'})
         self.open_requests[key] = value
 
     def config(self, identity, data):
@@ -403,6 +410,9 @@ class SessionFiles:
             sync_directory(self.root)
 
     def event(self, stream, data):
+        if stream == 'policy_events':
+            self._structured_event(data)
+            return
         if stream == 'configs':
             self.config(str(data['identity']), data)
             return
@@ -416,62 +426,45 @@ class SessionFiles:
                     data = {**data, 'start_outside_recording': True}
                 self.open_requests.pop(key, None)
         self._write(stream, data)
-        if stream == 'events' and isinstance(data.get('message'), str):
-            text = data['message']
-            # RC prefixes policy stdout with its authoritative instance ID.
-            instance = data.get('instance_id')
-            if text.startswith('[') and '] ' in text:
-                printed_instance, text = text[1:].split('] ', 1)
-                instance = instance or printed_instance
-            if text.startswith('{'):
-                try:
-                    event = json.loads(text)
-                except (ValueError, TypeError):
-                    return
-                if isinstance(event, dict) and str(event.get('event', '')).startswith('llm_failure.'):
-                    self._llm_event(event, instance or event.get('instance_id'), data)
 
-    def _llm_event(self, event, instance, source):
-        query = event.get('query_id')
-        phase = event.get('event')
-        identity = (str(self.run_id), str(instance), str(query))
-        duplicate = (*identity, str(phase))
-        if query is not None and duplicate in self._recent_llm:
+    def _structured_event(self, data):
+        document = PolicyEvent(**data['document']).document()
+        event_id, instance, context = (data[key] for key in ('event_id', 'instance_id', 'context_id'))
+        if not all(isinstance(value, str) and 0 < len(value) <= 256 for value in (event_id, instance, context)):
+            raise ValueError('invalid structured event binding')
+        binding = {key: data[key] for key in ('instance_id', 'source_id', 'context_id', 'generation',
+                   'config_version', 'deployment_id', 'runtime_id', 'session_id', 'host_instance_id') if key in data}
+        identity = json.dumps([self.run_id, instance, context, event_id], separators=(',', ':'))
+        digest = hashlib.sha256(json.dumps([binding, document], sort_keys=True, allow_nan=False,
+                                           separators=(',', ':')).encode()).digest()
+        inserted = self._event_index.execute('INSERT OR IGNORE INTO seen VALUES (?, ?)', (identity, digest))
+        if not inserted.rowcount:
+            previous, = self._event_index.execute('SELECT digest FROM seen WHERE identity=?', (identity,)).fetchone()
+            if previous != digest:
+                raise ValueError('same policy event identity received with different content')
             return
+        self._event_sequence += 1
+        row = {**data, **binding, 'event': 'policy.event', 'document': document,
+               'received_sequence': self._event_sequence}
+        query, phase = document['request_id'], document['phase']
         if query is not None:
-            if len(self._recent_llm) >= MAX_RECENT_LLM_EVENTS:
-                self._recent_llm.popitem(last=False)
-            self._recent_llm[duplicate] = None
-        data = {**event, 'policy_instance_id': instance, 'received_at': source.get('time'),
-                'received_timestamp_ns': source.get('timestamp_ns'),
-                'received_monotonic_ns': source.get('monotonic_ns')}
-        for name in ('runtime_id', 'session_id', 'host_instance_id', 'deployment_id', 'generation', 'config_version'):
-            if name in source:
-                data['policy_' + name] = source[name]
-        if query is None:
-            data['request_identity_missing'] = True
-            self._write('llm_failure', data)
-            return
-        key = ('llm_failure', *identity)
-        tracked = self.open_requests.get(key)
-        if phase == 'llm_failure.request.started':
-            tracked = {'kind': 'llm_failure', 'query_id': query, 'policy_instance_id': instance,
-                       'start_outside_recording': False, 'request_terminal_seen': False,
-                       **{k: v for k, v in data.items() if k.startswith('policy_')}}
-        elif tracked is None:
-            tracked = {'kind': 'llm_failure', 'query_id': query, 'policy_instance_id': instance,
-                       'start_outside_recording': True, 'request_terminal_seen': False,
-                       **{k: v for k, v in data.items() if k.startswith('policy_')}}
-        data['start_outside_recording'] = tracked['start_outside_recording']
-        if phase in ('llm_failure.request.completed', 'llm_failure.request.error'):
-            tracked['request_terminal_seen'] = True
-        tracked['last_event'] = phase
-        if phase in ('llm_failure.collection.accepted', 'llm_failure.collection.discarded'):
-            data['terminal_outside_recording'] = not tracked['request_terminal_seen']
-            self.open_requests.pop(key, None)
-        else:
-            self._track(key, tracked)
-        self._write('llm_failure', data)
+            key = ('policy.event', instance, context, document['namespace'], query)
+            tracked = self.open_requests.get(key)
+            if tracked is None:
+                tracked = {**binding, 'event': 'policy.event_incomplete', 'namespace': document['namespace'],
+                           'request_id': query, 'start_outside_recording': phase != 'begin',
+                           'end_outside_recording': True, 'result_seen': False}
+            if phase == 'begin':
+                tracked['start_outside_recording'] = False
+            row['start_outside_recording'] = tracked['start_outside_recording']
+            if phase == 'end':
+                row['result_outside_recording'] = not tracked['result_seen']
+                self.open_requests.pop(key, None)
+            elif phase != 'info' or key in self.open_requests:
+                tracked['result_seen'] |= phase == 'result'
+                tracked['last_event'] = document['event']
+                self._track(key, tracked)
+        self._write('policy_events', row)
 
     def frames(self, frames, sample_id=None):
         return (self.videos.observation(frames) if sample_id is None
@@ -554,10 +547,8 @@ class SessionFiles:
                 failure = exc
                 error = error or str(exc)
             for value in self.open_requests.values():
-                if value.get('kind') == 'llm_failure':
-                    self._write('llm_failure', {**value, 'event': 'llm_failure.recording_incomplete',
-                                              'reason': 'recording_error' if error else 'recording_stopped',
-                                              'end_outside_recording': True})
+                if value.get('event') == 'policy.event_incomplete':
+                    self._write('policy_events', {**value, 'reason': 'recording_error' if error else 'recording_stopped'})
             self.event('session', dict(event='record.error' if error else 'record.stopped', error=error,
                 timestamp_ns=time.time_ns(), unfinished_requests=[list(k) for k in self.open_requests], **self.stats_snapshot()))
             self.flush()
@@ -567,7 +558,6 @@ class SessionFiles:
             self._closed = True
             cleanup = self._close_handles()
             self.open_requests.clear()
-            self._recent_llm.clear()
         if failure is not None:
             raise failure
         if cleanup is not None:
@@ -575,6 +565,8 @@ class SessionFiles:
 
     def _close_handles(self):
         failure = None
+        if self._event_index is not None:
+            self._event_index.close()
         if self.videos is not None:
             try: self.videos.cancel()
             except BaseException as exc: failure = exc

@@ -1,0 +1,308 @@
+{
+  "version": 2,
+  "source_repository": "https://github.com/Sage-PhysicalAI/SageVLA-A-series",
+  "source_commit": "3a6b7a46aa479dd0b6a3af6a59ada366b3e34dd8",
+  "files": [
+    {
+      "file": "LICENSE",
+      "source": "LICENSE",
+      "source_sha256": "cc7133bff763ebfb8dd845200e5dd0309ee2ece5574732ff73dbacc9e3c9aa52",
+      "sha256": "cc7133bff763ebfb8dd845200e5dd0309ee2ece5574732ff73dbacc9e3c9aa52",
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "file": "lerobot/configs/policies.py",
+      "source": "src/lerobot/configs/policies.py",
+      "source_sha256": "af4b59a572e403e301f65860f2509b5d95ef336104a041d94f1932d271deb71a",
+      "sha256": "9bf1780fd796f1b730946f829788817dfc170aebac612dcb95532dc6724d43a2",
+      "license": "Apache-2.0",
+      "changes": "Postpone training-only optimizer annotations."
+    },
+    {
+      "file": "lerobot/configs/types.py",
+      "source": "src/lerobot/configs/types.py",
+      "source_sha256": "1354e7d24b19d5d4970064104f76d8c85570c204bf2d09e2b4402f93a994ad99",
+      "sha256": "1354e7d24b19d5d4970064104f76d8c85570c204bf2d09e2b4402f93a994ad99",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "lerobot/dataset_schemas/__init__.py",
+      "source": "src/lerobot/dataset_schemas/__init__.py",
+      "source_sha256": "75d8f8bb05900b1c421d2114966446b047f2d35fa7e868c27c55aec0d8a65548",
+      "sha256": "75d8f8bb05900b1c421d2114966446b047f2d35fa7e868c27c55aec0d8a65548",
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "file": "lerobot/dataset_schemas/configs/arx_acone.yaml",
+      "source": "src/lerobot/dataset_schemas/configs/arx_acone.yaml",
+      "source_sha256": "d69bdf125cff4be0e25b7b5a04c021a3690e2b0f8d9558a02f7f981fef69fa84",
+      "sha256": "d69bdf125cff4be0e25b7b5a04c021a3690e2b0f8d9558a02f7f981fef69fa84",
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "file": "lerobot/dataset_schemas/configs/arx_lift2.yaml",
+      "source": "src/lerobot/dataset_schemas/configs/arx_lift2.yaml",
+      "source_sha256": "bd555284f07ddee7488615d5c0f4f0dde80709cd71115190514ac2e227f4f40f",
+      "sha256": "bd555284f07ddee7488615d5c0f4f0dde80709cd71115190514ac2e227f4f40f",
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "file": "lerobot/dataset_schemas/presets.py",
+      "source": "src/lerobot/dataset_schemas/presets.py",
+      "source_sha256": "e5ad4baa5816a2e17a27b614de9ac38114473309a027efa1fa267560ae2c7a79",
+      "sha256": "e5ad4baa5816a2e17a27b614de9ac38114473309a027efa1fa267560ae2c7a79",
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "file": "lerobot/dataset_schemas/registry.py",
+      "source": "src/lerobot/dataset_schemas/registry.py",
+      "source_sha256": "34ce93d687d8ceb6532ecd3279cc01cfd8d8c6ec0968f272524d2d32fb7acbbc",
+      "sha256": "34ce93d687d8ceb6532ecd3279cc01cfd8d8c6ec0968f272524d2d32fb7acbbc",
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "file": "lerobot/dataset_schemas/schema.py",
+      "source": "src/lerobot/dataset_schemas/schema.py",
+      "source_sha256": "a60e5258833a1b64da4a69da2d92490a0399823220f63ca96e902496e46b0ce2",
+      "sha256": "a60e5258833a1b64da4a69da2d92490a0399823220f63ca96e902496e46b0ce2",
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "file": "lerobot/policies/pretrained.py",
+      "source": "src/lerobot/policies/pretrained.py",
+      "source_sha256": "4d5a42bd475c7beca2ec899b7fcf7a0d890edc4234d143e4397c9999edafc39e",
+      "sha256": "9dd947de4de814a3013cb6fb798cb45c9fe22a340d239f0f2f6624576103e527",
+      "license": "Apache-2.0",
+      "changes": "Postpone training annotations and explicitly import packaging.version."
+    },
+    {
+      "file": "lerobot/policies/qwen3_5vla/transformers_replace/models/qwen3_5/modeling_qwen3_5.py",
+      "source": "src/lerobot/policies/sagevla_a2/transformers_replace/models/qwen3_5/modeling_qwen3_5.py",
+      "source_sha256": "5a2d258ced29c875e0ed66bd499c41a67d3b455881160a52ea0f96feb10d3660",
+      "sha256": "d1ffa9b2eb11aabe5af291792ee60a732ee1367ab8bf7f457e78c0966ab0c8a2",
+      "license": "Apache-2.0",
+      "changes": "Apply project device-local zero allocation, A2 equal-length visual attention batches and static decoding/snapshots (1e6cde3, 02e2e71, 4678f42)."
+    },
+    {
+      "file": "lerobot/policies/sagevla_a2/configuration_sagevla_a2.py",
+      "source": "src/lerobot/policies/sagevla_a2/configuration_sagevla_a2.py",
+      "source_sha256": "bd60eb25ff50ce3b1cf410190ad67213f443908350ad64123e40305a2600cc4d",
+      "sha256": "341a1239d837960ee99d99805c4e09470f81cc16718526b601173efd0bf5281e",
+      "license": "Apache-2.0",
+      "changes": "Omit training data and optimizer construction."
+    },
+    {
+      "file": "lerobot/policies/sagevla_a2/ibq_codec.py",
+      "source": "src/lerobot/policies/sagevla_a2/ibq_codec.py",
+      "source_sha256": "e8c54b85d2a18a82baf64905269173d857dfee465195ad2e9f768faf2e9a757a",
+      "sha256": "e8c54b85d2a18a82baf64905269173d857dfee465195ad2e9f768faf2e9a757a",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "lerobot/policies/sagevla_a2/modeling_sagevla_a2.py",
+      "source": "src/lerobot/policies/sagevla_a2/modeling_sagevla_a2.py",
+      "source_sha256": "4b61fdc13d72a3ab82a35b21271bc708e26da1d3c9fb910ce4c3a8e747824e9d",
+      "sha256": "b9a8967bed57b4d6acfc01953a8de5faf4febf13ad3268373a1d4425dc13933f",
+      "license": "Apache-2.0",
+      "changes": "Keep legacy prefix return topology and optional unconstrained decode, and support injected inference models."
+    },
+    {
+      "file": "lerobot/policies/sagevla_a2/tokenization_sagevla_a2.py",
+      "source": "src/lerobot/policies/sagevla_a2/tokenization_sagevla_a2.py",
+      "source_sha256": "092e6ad64d3204eebb10180d0341961fe159f933aa461f291cde9e3d46454620",
+      "sha256": "092e6ad64d3204eebb10180d0341961fe159f933aa461f291cde9e3d46454620",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "lerobot/policies/sagevla_a2/transform_sagevla_a2.py",
+      "source": "src/lerobot/policies/sagevla_a2/transform_sagevla_a2.py",
+      "source_sha256": "f203fe5369fbb7803dbe67343289c8e4c3733052cd87e3adab2a640622458f78",
+      "sha256": "31a719b1337f48a32b583b6b32f9c8e9edeed1bc903ee77f9574689bca1004b1",
+      "license": "Apache-2.0",
+      "changes": "Remove training dataset dependencies; preserve configured prompt ordering and contiguous uint8 history batching."
+    },
+    {
+      "file": "lerobot/policies/utils.py",
+      "source": "src/lerobot/policies/utils.py",
+      "source_sha256": "f408fe51eaa835c51968ae70300d79a6d5941d8c86dc609de144288e544e655e",
+      "sha256": "f408fe51eaa835c51968ae70300d79a6d5941d8c86dc609de144288e544e655e",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "lerobot/transforms/constants.py",
+      "source": "src/lerobot/transforms/constants.py",
+      "source_sha256": "d57b18704eb071445c31e43c706e11226c47f0a0d5830c872f5a82e6f407b990",
+      "sha256": "d57b18704eb071445c31e43c706e11226c47f0a0d5830c872f5a82e6f407b990",
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "file": "lerobot/transforms/core.py",
+      "source": "src/lerobot/transforms/core.py",
+      "source_sha256": "4f0871a3e4e0cf8cbee99f8e6f789955b5ce03b5b726036a81bb3df72a274f8c",
+      "sha256": "f0f5141700b5cc68fd03d07a72a1ee52b724e54a67193067a4f32227b71f6bd6",
+      "license": "CC-BY-NC-SA-4.0",
+      "changes": "Select the public transforms used by the two devices; omit training/dataset imports."
+    },
+    {
+      "file": "lerobot/transforms/utils.py",
+      "source": "src/lerobot/transforms/utils.py",
+      "source_sha256": "c628a81d1f4bb9f08b1cb4946bf77e8aa9cda00d49ead1036c52e2639fd942e4",
+      "sha256": "c628a81d1f4bb9f08b1cb4946bf77e8aa9cda00d49ead1036c52e2639fd942e4",
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "file": "lerobot/utils/constants.py",
+      "source": "src/lerobot/utils/constants.py",
+      "source_sha256": "237bfdef02bd7b82f078c53098640db54f1bafb81727a8fb9afd2b02ddc92fb0",
+      "sha256": "237bfdef02bd7b82f078c53098640db54f1bafb81727a8fb9afd2b02ddc92fb0",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "lerobot/utils/hub.py",
+      "source": "src/lerobot/utils/hub.py",
+      "source_sha256": "1981583e520bc73e221491459694d58ad1c1370537bf280968493b31c8e2c51f",
+      "sha256": "1981583e520bc73e221491459694d58ad1c1370537bf280968493b31c8e2c51f",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "lerobot/utils/utils.py",
+      "source": "src/lerobot/utils/utils.py",
+      "source_sha256": "9f66510cb1e5ea5635d9562c74cfee12876de642321ec307d1a73958c16dc9fc",
+      "sha256": "ade2b2edeaabfe022fa545bee2f7437e7a79d69a12c2e47af60490232930de3d",
+      "license": "Apache-2.0",
+      "changes": "Keep device and parameter-display utilities."
+    },
+    {
+      "file": "lerobot/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "empty package initializer",
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "file": "lerobot/configs/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "empty package initializer",
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "file": "lerobot/policies/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "empty package initializer",
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "file": "lerobot/policies/qwen3_5_context_video/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "empty package initializer",
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "file": "lerobot/policies/qwen3_5_context_video/tokenization_qwen3_5_context_video.py",
+      "sha256": "b17f12d42895ab6f6a3511f8c4e4de7cf2bd52a06d12bfa0df8c8e734d42a375",
+      "origin": "RC legacy checkpoint interface",
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "file": "lerobot/policies/qwen3_5_context_video/transform_qwen3_5_context_video.py",
+      "sha256": "b87528e1cb26d1630b14f7d5b32446396543ef4e7b76df4061fb9769eed3da84",
+      "origin": "RC legacy checkpoint interface",
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "file": "lerobot/policies/qwen3_5_context_video_ki/__init__.py",
+      "sha256": "c2bbe4193e12efc144d9fe6dad5c7dfcf9a741f1439464888509699d4ef0d251",
+      "origin": "RC legacy checkpoint interface",
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "file": "lerobot/policies/qwen3_5_context_video_ki/configuration_qwen3_5_context_video_ki.py",
+      "sha256": "228f5703ab51259def58d8a58d1e4d91d41790b969301c8afcabeabafb15206f",
+      "origin": "RC legacy checkpoint interface",
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "file": "lerobot/policies/qwen3_5_context_video_ki/modeling_qwen3_5_context_video_ki.py",
+      "sha256": "1b6111c6b626086eabd18f7c4236157653104da588b5ef7219e21d051f3cc0e6",
+      "origin": "RC legacy checkpoint interface",
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "file": "lerobot/policies/qwen3_5_context_video_ki/transform_qwen3_5_context_video_ki.py",
+      "sha256": "faf845408ced3cb47be7035d1276fd7c9244653f9f8506f93b9a034666fef36d",
+      "origin": "RC legacy checkpoint interface",
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "file": "lerobot/policies/qwen3_5_unified_cond/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "empty package initializer",
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "file": "lerobot/policies/qwen3_5_unified_cond/tokenization_qwen3_5_unified_cond.py",
+      "sha256": "91c4726814533fdc8445386ef70b45a590670ecff7e7469ba851e981b46d4dfa",
+      "origin": "RC legacy checkpoint interface",
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "file": "lerobot/policies/qwen3_5vla/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "empty package initializer",
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "file": "lerobot/policies/qwen3_5vla/transformers_replace/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "empty package initializer",
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "file": "lerobot/policies/qwen3_5vla/transformers_replace/models/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "empty package initializer",
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "file": "lerobot/policies/qwen3_5vla/transformers_replace/models/qwen3_5/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "empty package initializer",
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "file": "lerobot/policies/sagevla_a2/__init__.py",
+      "sha256": "cbbe3f83566504dfbaa603b7cd86d2c7760d5c1216e90cb04b67b7765c8081c4",
+      "origin": "RC legacy checkpoint interface",
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "file": "lerobot/transforms/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "empty package initializer",
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "file": "lerobot/utils/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "empty package initializer",
+      "license": "CC-BY-NC-SA-4.0"
+    }
+  ],
+  "derived_files": [
+    {
+      "file": "policy/a2_optimized_lift2/src/rc_a2_optimized_lift2/graphs.py",
+      "source": "deploy/infer_sagevla_a2.py",
+      "source_sha256": "9d74d1c6c17ad43dfea05dca06e8ec2cf364215be3f69d1ca58ce61d462cf20b",
+      "sha256": "b8484ab75fa76ce2ae993fba9f72d912de3612b69c5668727bda6c9cbb6bc83a",
+      "license": "CC-BY-NC-SA-4.0",
+      "changes": "Extract published graph implementations; use cached vision dispatch and reject nonfinite calibration errors."
+    },
+    {
+      "file": "policy/a2_optimized_lift2/src/rc_a2_optimized_lift2/prefix.py",
+      "source": "deploy/infer_sagevla_a2.py",
+      "source_sha256": "9d74d1c6c17ad43dfea05dca06e8ec2cf364215be3f69d1ca58ce61d462cf20b",
+      "sha256": "15ce0f18ae1301a2c6131a9ca7f510e2227cdd47cd9ee81a1401ee180e98c11d",
+      "license": "CC-BY-NC-SA-4.0",
+      "changes": "Independent CPU geometry facade and visual graph adapter for the published deployment layout."
+    }
+  ]
+}

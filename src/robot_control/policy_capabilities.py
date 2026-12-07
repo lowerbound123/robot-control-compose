@@ -135,7 +135,7 @@ class PolicyCapabilities:
                         runnable=m.instance_id in workers and workers[m.instance_id].runnable, chain=True) for m in members]
                 elif selected_chain is not None:
                     from .chain_config import chain_instance_ids
-                    rows = [{**self._describe_commands(source, None, read_descriptor(self.registry.directory / source)['config']),
+                    rows = [{**self._describe_commands(source, None, read_descriptor(self.registry.source(source).client_directory)['config']),
                              'planned_instance_id': instance}
                             for source, instance in zip(selected_chain['policies'], chain_instance_ids(selected_chain['policies']))]
                 chains = [selected_chain] if selected_chain is not None else []

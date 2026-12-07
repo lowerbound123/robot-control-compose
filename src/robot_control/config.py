@@ -46,6 +46,7 @@ def dotted_set(config: dict, path: str, value: Any) -> None:
 
 from rc_policy_sdk.catalog import validate_policy
 from .policy_catalog import read_descriptor, discover, load_policy_config
+from .policy_sources import PolicySource, checked_directory, configured_paths, resolve_policy_sources
 from .config_paths import rc_config_path, policy_config_path
 from .yaml_config import load_yaml_config, save_yaml_config
 
@@ -101,6 +102,7 @@ def _validate_rc(config):
     for key in ("policy_directory", "outputs_directory"):
         if not isinstance(config.get(key), str) or not config[key]:
             raise ValueError(f"RC 必须指定 {key}")
+    configured_paths(config.get("policy_sources", {}))
     return config
 
 
@@ -139,17 +141,42 @@ class PolicyRecord:
 
 def validate_entry(directory: Path) -> None:
     # Source belongs to the host interpreter, which may be newer than RC.
-    if not (directory / 'main.py').is_file():
-        raise ValueError('policy main.py 不存在')
+    from .image_catalog import validate_source_entry
+    validate_source_entry(directory, 'policy')
 
 
 class PolicyRegistry:
-    def __init__(self, directory: Path):
+    def __init__(self, directory: Path, *, sources=None):
         self.directory = directory.resolve()
+        self._sources = dict(sources or {})
+        self.external_sources = {name: source for name, source in (sources or {}).items()
+                                 if source.client_directory.parent != self.directory}
         self._records: dict[str, PolicyRecord] = {}
+        self._directory_identities = {}
+
+    def source(self, identity):
+        from rc_policy_sdk.catalog import policy_id
+        policy_id(identity)
+        if identity in self.external_sources:
+            if (self.directory / identity).exists():
+                raise ValueError(f'{identity}: duplicate built-in and registered policy source')
+            source = self.external_sources[identity]
+            checked_directory(source.client_directory)
+        else:
+            folder = self.directory / identity
+            checked_directory(folder)
+            source = self._sources.get(identity, PolicySource(identity, folder, folder))
+        status = source.client_directory.stat()
+        key = (status.st_dev, status.st_ino)
+        if key != self._directory_identities.setdefault(identity, key):
+            raise ValueError(f'{identity}: policy source directory was replaced; restart to register it again')
+        return source
 
     def list(self) -> list[dict]:
-        return discover(self.directory)
+        sources = resolve_policy_sources(self.directory, {}, {})
+        for name in self.external_sources:
+            sources[name] = self.source(name)
+        return discover(self.directory, sources=sources)
 
     def get(self, identity: str, *, refresh=False) -> PolicyRecord:
         if refresh:
@@ -163,13 +190,13 @@ class PolicyRegistry:
     def snapshot(self, identity):
         from rc_policy_sdk.catalog import policy_id
         policy_id(identity)
-        descriptor = read_descriptor(self.directory / identity)
+        descriptor = read_descriptor(self.source(identity).client_directory)
         old = self._records.get(identity)
         record = PolicyRecord(Path(descriptor['directory']), descriptor['config'], old.version + 1 if old else 1)
         if record.is_chain:
             children = {}
             for name in dict.fromkeys(record.config['policies']):
-                item = read_descriptor(self.directory / name)
+                item = read_descriptor(self.source(name).client_directory)
                 previous = self._records.get(name)
                 children[name] = PolicyRecord(Path(item['directory']), item['config'], previous.version+1 if previous else 1)
             if any(child.is_chain for child in children.values()):
@@ -226,7 +253,7 @@ class PolicyRegistry:
 
     def save_record(self, record):
         source = record.source_id
-        if record.directory != self.directory / source:
+        if record.directory != self.source(source).client_directory:
             raise ValueError('policy source directory differs')
         config = copy.deepcopy(record.config)
         validate_policy(config, source)
@@ -277,7 +304,4 @@ class PolicyRegistry:
         return record
 
     def save(self, identity: str) -> Path:
-        record = self.get(identity)
-        path = policy_config_path(record.directory)
-        save_yaml_config(path, record.config)
-        return path
+        return self.save_record(self.get(identity))

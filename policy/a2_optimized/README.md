@@ -36,7 +36,7 @@ policy a2_optimized config set execution.mode async
 resume
 ```
 
-模板继承 history 的 sync 调度默认值。模型权重、图像处理、去噪 CUDA Graph、动作融合和夹爪规则沿用 [qwen35_history](../qwen35_history/README.md)。本策略与 history 共用依赖镜像和只读模型源码，配置和执行容器各自独立。修改 `model_config.inference.generate_language` 可以选择语言字段，空列表会关闭刷新，并允许使用原有前缀 CUDA Graph。
+模板继承 history 的 sync 调度默认值。模型权重、图像处理、去噪 CUDA Graph、动作融合和夹爪规则沿用 [qwen35_history](../qwen35_history/README.md)。模型适配、vendor 与锁文件均位于本策略目录。镜像从本目录构建，每个实例独立运行。修改 `model_config.inference.generate_language` 可以选择语言字段，空列表会关闭刷新，并允许使用原有前缀 CUDA Graph。
 
 A2 从基础 Qwen 目录读取配置和 tokenizer，并直接从 A2 checkpoint 将权重装入目标设备。Monitor 的 `checkpoint_load_path=single_checkpoint` 表示启用了这条路径。`legacy` 表示使用兼容加载，例如旧 checkpoint 同时保存了输入和输出词表的独立权重。
 
@@ -77,3 +77,23 @@ policy a2_optimized config save
 动作耗时继续提供原字段。语言指标覆盖配置启用的整段 Memory、Scene、Subtask。CUDA 上的预填充和解码按各执行切片计时，`subtask_ms` 还包含切片之间让给动作推理的等待。
 
 最近一次成功刷新的 `subtask_prefix_shared` 为 1 时，后台 `subtask_prefill_ms` 为 0。分叉状态提取耗时计入该轮 `action_lm_prefill_ms`。`subtask_decode_batches` 和 `subtask_decode_graph_replays` 分别记录回读批数和实际图回放次数，包含批末提前遇到结束标记后丢弃的步骤。`subtask_decode_graph_error` 记录最近回退原因。
+
+## 模型实现与许可
+
+本策略使用固定版本的公开 SageVLA-A2 实现，保留 qwen3_5_context_video_ki checkpoint 和原模型配置入口。文件级来源与改动见 [清单](vendor/SOURCE_MANIFEST.json)，使用和分发条件见 [LICENSE.md](LICENSE.md)。
+
+## 独立构建与离线回调
+
+本目录构建的镜像包含策略代码和已安装的 `rc-policy-sdk==0.19.0`。运行资源及外部服务见 `bundle.json` 的 `assets` 和本目录的 Compose 声明。
+
+在本目录运行以下命令，`RC_SDK_WHEELS` 指向发行包的 SDK wheel 目录。先按模板设置 `deployment.env`。
+
+```sh
+export RC_HOST_POLICY_DIR="$PWD"
+export RC_SDK_WHEELS=/path/to/release/wheels
+docker compose --env-file deployment.env build policy
+```
+
+RC 按实例启动与关闭策略。开发时在 setup 加入 `--policy-dev a2_optimized` 可启用整目录覆盖。也可将覆盖文件中的 bind 改为所需的模块或子目录。单文件 bind 经宿主侧原子替换后，需重建该实例才能读取新 inode。
+
+在已安装该版本 SDK 的 test extra 与本策略测试依赖的环境中，从独立目录执行 `python -m pytest -q tests`。这些用例使用离线测试输入。

@@ -13,4 +13,11 @@ COPY --from=policy-deps /requirements.lock /opt/openwam-maas/requirements.lock
 RUN --mount=type=bind,from=wheels,source=/wheels,target=/wheels \
     python -m pip install --no-cache-dir --no-index --no-deps /wheels/*.whl && python -m pip check
 WORKDIR /workspace
-ENTRYPOINT ["python", "/workspace/packages/policy-sdk/src/rc_policy_sdk/source.py", "--module", "rc_policy_sdk.host"]
+
+RUN --mount=type=bind,from=sdk-wheels,target=/sdk-wheels,ro \
+    python -m pip install --no-index --find-links=/sdk-wheels rc-policy-sdk==0.19.0 && python -m pip check
+WORKDIR /workspace/policy/openwam_maas_acone
+COPY . ./
+ENV PYTHONPATH=/workspace/policy/openwam_maas_acone/src
+ENTRYPOINT ["python", "-m", "rc_policy_sdk.host"]
+CMD ["--host-id", "openwam_maas_acone", "--socket", "/run/robot-control/openwam_maas_acone.sock", "--policy-directory", "/workspace/policy/openwam_maas_acone"]

@@ -24,4 +24,24 @@ monitor a2_optimized_lift2
 resume
 ```
 
-该来源独立配置、保存和运行，与 ACOne A2 共用只读模型源码和依赖镜像。两者使用相同的单次 checkpoint 加载、FLA、去噪 CUDA Graph、等长视觉注意力合批、历史帧批量转换和 eager 前缀缓存。异步融合支持 `close` 或 `tail`，RC 在回包安装时从首个可替换目标重新匹配。Monitor 显示最近一次成功刷新的 `memory`、`scene` 和 `subtask`，以及动作与语言刷新的分段耗时，见 [A2 Monitor](../a2_optimized/README.md#monitor)。
+该来源独立配置、保存和运行，其镜像直接包含 LIFT2 的模型适配与锁定依赖。两者使用相同的单次 checkpoint 加载、FLA、去噪 CUDA Graph、等长视觉注意力合批、历史帧批量转换和 eager 前缀缓存。异步融合支持 `close` 或 `tail`，RC 在回包安装时从首个可替换目标重新匹配。Monitor 显示最近一次成功刷新的 `memory`、`scene` 和 `subtask`，以及动作与语言刷新的分段耗时，见 [A2 Monitor](../a2_optimized/README.md#monitor)。
+
+## 模型实现与许可
+
+本策略使用固定版本的公开 SageVLA-A2 实现，保留 qwen3_5_context_video_ki checkpoint 和原模型配置入口。文件级来源与改动见 [清单](vendor/SOURCE_MANIFEST.json)，使用和分发条件见 [LICENSE.md](LICENSE.md)。
+
+## 独立构建与离线回调
+
+本目录构建的镜像包含策略代码和已安装的 `rc-policy-sdk==0.19.0`。运行资源及外部服务见 `bundle.json` 的 `assets` 和本目录的 Compose 声明。
+
+在本目录运行以下命令，`RC_SDK_WHEELS` 指向发行包的 SDK wheel 目录。先按模板设置 `deployment.env`。
+
+```sh
+export RC_HOST_POLICY_DIR="$PWD"
+export RC_SDK_WHEELS=/path/to/release/wheels
+docker compose --env-file deployment.env build policy
+```
+
+RC 按实例启动与关闭策略。开发时在 setup 加入 `--policy-dev a2_optimized_lift2` 可启用整目录覆盖。也可将覆盖文件中的 bind 改为所需的模块或子目录。单文件 bind 经宿主侧原子替换后，需重建该实例才能读取新 inode。
+
+在已安装该版本 SDK 的 test extra 与本策略测试依赖的环境中，从独立目录执行 `python -m pytest -q tests`。这些用例使用离线测试输入。

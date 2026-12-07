@@ -7,13 +7,12 @@ import sys
 
 
 POLICY_ROOT = Path(__file__).resolve().parents[1]
-ROOT = POLICY_ROOT.parents[1]
-sys.path[:0] = [str(POLICY_ROOT / 'src'), str(ROOT / 'src'), str(ROOT / 'scripts')]
+sys.path.insert(0, str(POLICY_ROOT / 'src'))
 
-import config_files
+from rc_llm_failure import migration_files as config_files
 from rc_llm_failure.decisions import DECISION_FIELDS
 from rc_llm_failure.prompts import validate_prompt_fields
-from robot_control.yaml_config import load_yaml_config, render_yaml_config
+from rc_llm_failure.migration_files import load_yaml_config, render_yaml_config
 
 
 FACTORY = {'deepseek': 'provider.yaml', **{kind: f'providers/{kind}.yaml' for kind in DECISION_FIELDS}}
@@ -94,12 +93,12 @@ def _prompt_fields(profile, template, legacy):
     return result
 
 
-def migrate(root, extra_profiles=()):
+def migrate(root, extra_profiles=(), *, standalone=False):
     root = Path(root)
     if root.is_symlink():
         raise MigrationError('项目根目录是符号链接。')
     root = root.resolve()
-    folder = _local(root, root / 'policy/llm_failure')
+    folder = root if standalone else _local(root, root / 'policy/llm_failure')
     _local(root, root / '.setup/backups')
     manifest = _local(root, folder / 'policy.yaml')
     snapshots = {}
@@ -189,11 +188,16 @@ def migrate(root, extra_profiles=()):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--root', type=Path, default=ROOT, help='项目根目录（默认本项目）')
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('--root', type=Path, help='旧部署的项目根目录')
+    group.add_argument('--policy-dir', type=Path, default=POLICY_ROOT, help='独立策略目录')
     parser.add_argument('--profile', action='append', default=[], help='额外迁移的策略目录内 YAML 路径，可重复')
     args = parser.parse_args()
     try:
-        count = migrate(args.root, args.profile)
+        if args.root is None:
+            count = migrate(args.policy_dir, args.profile, standalone=True)
+        else:
+            count = migrate(args.root, args.profile)
     except MigrationError as exc:
         parser.exit(1, f'迁移未完成。{exc} {MANUAL}\n')
     except ImportError:

@@ -171,47 +171,6 @@ def test_history_sampling_gaps_and_late_requests():
     assert [f.item(0) for f in history.window(9.0, frame(9))] == [9, 9, 9, 9]
 
 
-@pytest.mark.parametrize('source,embodiment,opened', MACHINES)
-@pytest.mark.parametrize('split', [False, True])
-def test_gateway_round_trip(tmp_path, source, embodiment, opened, split):
-    with gateway(split=split) as remote:
-        entry, config = entry_config(tmp_path, source, remote.url)
-        ctx = entry.initialize(config, runtime=tick())
-        try:
-            state, images = observation(opened)
-            out = entry.policy(ctx, state, [], images, config, runtime=tick())
-            snapshot = normalize_snapshot(entry.monitor(ctx))
-            assert snapshot['pipelined'] == 0
-            assert snapshot['request_count'] == snapshot['inference_count'] == snapshot['resize_samples'] == 1
-            assert snapshot['last_source_image_bytes'] == sum(frame.nbytes for frame in images.values())
-            assert snapshot['last_image_bytes'] == sum(h * w * 3 for h, w in ROLES.values())
-            assert snapshot['last_server_ms'] == '—' and snapshot['failed_requests'] == 0
-            np.testing.assert_allclose(out, np.tile(state['qpos'], (6, 1)))
-            hello, = remote.hellos
-            assert hello['protocol'] == 'maas-robot/1'
-            assert hello.get('action_fields', []) == (['gripper'] if split else [])
-            assert hello.get('field_dims', {}) == ({'gripper': 2} if split else {})
-            assert hello['embodiment'] == embodiment and hello['dof'] == (12 if split else 14)
-            assert hello['robot_id'] == f'unit-{source}'
-            assert remote.paths[0].startswith('/gateway/v1/robot/route-fixture/act?')
-            obs, = remote.requests
-            assert not entry.wants_observations(ctx)
-            assert 'image_history' not in obs
-            assert obs['instruction'] == config['params']['task']
-            assert {k: list(v.shape[:2]) for k, v in obs['images'].items()} == ROLES
-            for i, role in enumerate(ROLES, 1):
-                assert obs['images'][role].max() == i
-            if split:
-                np.testing.assert_allclose(obs['state']['gripper'], [.5, 1])
-                np.testing.assert_equal(obs['state']['joint_pos'], np.delete(state['qpos'], [6, 13]))
-            entry.policy(ctx, state, out, images, config, runtime=tick())
-            entry.reset_context(ctx)
-            assert normalize_snapshot(entry.monitor(ctx))['request_count'] == 1
-            assert [req['type'] for req in remote.requests] == ['obs', 'reset']
-        finally:
-            entry.release(ctx)
-
-
 @pytest.mark.parametrize('defer', [False, True])
 @pytest.mark.parametrize('mode', ['tail', 'close'])
 def test_threshold_and_a2_fusion(tmp_path, defer, mode):

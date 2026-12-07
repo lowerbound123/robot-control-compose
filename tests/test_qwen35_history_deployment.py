@@ -31,7 +31,9 @@ def test_independent_policy_is_discovered_and_container_binds_its_own_sources(tm
 def test_vendor_hashes_and_dependency_locks_are_complete():
     vendor = ROOT / 'policy/qwen35_history/vendor'
     manifest = json.loads((vendor / 'SOURCE_MANIFEST.json').read_text())
-    assert manifest['source_commit'].startswith('314c3fc')
+    assert manifest['source_commit'] == '3a6b7a46aa479dd0b6a3af6a59ada366b3e34dd8'
+    assert manifest['source_repository'] == 'https://github.com/Sage-PhysicalAI/SageVLA-A-series'
+    assert any(row['source'] == 'deploy/infer_sagevla_a2.py' for row in manifest['derived_files'])
     for record in manifest['files']:
         assert hashlib.sha256((vendor / record['file']).read_bytes()).hexdigest() == record['sha256']
     for record in manifest['derived_files']:

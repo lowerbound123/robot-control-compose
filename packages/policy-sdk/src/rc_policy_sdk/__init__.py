@@ -1,7 +1,7 @@
 """Lightweight SDK; importing identity/configuration validation never loads array libraries."""
 from importlib import import_module
 
-_EXPORTS = {'ImageLease':'images', 'ImagePool':'images', 'map_images':'images',
+_EXPORTS = {'PolicyEvent':'events', 'ImageLease':'images', 'ImagePool':'images', 'map_images':'images',
             'ActionChunk':'actions', 'normalize_actions':'actions', 'PolicyChain':'chain',
             'GlobalStateConflict':'global_state', 'Table':'tables', 'TableOutput':'tables'}
 __all__ = list(_EXPORTS)

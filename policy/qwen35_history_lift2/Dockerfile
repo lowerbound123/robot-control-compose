@@ -14,14 +14,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 gcc li
 COPY --from=policy-deps /requirements.lock /opt/qwen35-history/requirements.lock
 # Bind the wheelhouse only for installation; it must not double the final image size.
 RUN --mount=type=bind,from=wheels,source=/wheels,target=/wheels \
-    python -m pip install --no-cache-dir --no-index --no-deps /wheels/*.whl && python -m pip check
+    python -m pip install --no-cache-dir --no-index --no-deps /wheels/*.whl && python -m pip check && \
+    mkdir -p /opt/rc-policy-base && echo sagevla-public-dependencies-v1 > /opt/rc-policy-base/public-deps-v1
 ENV PYTHONPYCACHEPREFIX=/tmp/rc-pycache TRITON_CACHE_DIR=/tmp/rc-triton-cache
 WORKDIR /workspace
-ENTRYPOINT ["python", "/workspace/packages/policy-sdk/src/rc_policy_sdk/source.py", "--module", "rc_policy_sdk.host"]
 
 FROM ${QWEN_RUNTIME_BASE} AS runtime
-# A previously built runtime may supply the base when its exact dependency lock matches.
+# Reuse only the dependency stage. Complete policy images can contain retired source layers.
 RUN --mount=type=bind,from=policy-deps,source=/requirements.lock,target=/tmp/expected.lock \
+    test ! -e /workspace/policy && \
+    grep -Fxq sagevla-public-dependencies-v1 /opt/rc-policy-base/public-deps-v1 && \
     cmp /tmp/expected.lock /opt/qwen35-history/requirements.lock
 COPY --from=kernel-deps /kernels.lock /opt/qwen35-kernels.lock
 RUN --mount=type=cache,target=/root/.cache/pip \
@@ -29,9 +31,18 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     python -m pip check && \
     python -c "import torch; from causal_conv1d import causal_conv1d_fn, causal_conv1d_update"
 
+RUN --mount=type=bind,from=sdk-wheels,target=/sdk-wheels,ro \
+    python -m pip install --force-reinstall --no-deps --no-index --find-links=/sdk-wheels rc-policy-sdk==0.19.0 && python -m pip check
+WORKDIR /workspace/policy/qwen35_history_lift2
+COPY . ./
+ENV PYTHONPATH=/workspace/policy/qwen35_history_lift2/src:/workspace/policy/qwen35_history_lift2/vendor
+COPY vendor/lerobot/policies/qwen3_5vla/transformers_replace/models/qwen3_5/modeling_qwen3_5.py /usr/local/lib/python3.11/site-packages/transformers/models/qwen3_5/modeling_qwen3_5.py
+RUN python -c "from rc_qwen35_history_lift2.patches import check; check()"
+ENTRYPOINT ["python", "-m", "rc_policy_sdk.host"]
+CMD ["--host-id", "qwen35_history_lift2", "--socket", "/run/robot-control/qwen35_history_lift2.sock", "--policy-directory", "/workspace/policy/qwen35_history_lift2"]
+
 FROM runtime AS test
 COPY --from=policy-deps /test-requirements.lock /tmp/test.lock
 RUN python -m pip install --no-cache-dir -r /tmp/test.lock && python -m pip check
-WORKDIR /workspace
 ENTRYPOINT ["python", "-m", "pytest"]
-CMD ["-q", "tests/test_qwen35_history_backend.py", "tests/test_qwen35_history_configuration.py", "tests/test_qwen35_history_runtime.py", "tests/test_qwen35_history_graphs.py"]
+CMD ["-q", "tests"]

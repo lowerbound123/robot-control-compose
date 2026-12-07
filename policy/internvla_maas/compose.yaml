@@ -2,10 +2,11 @@ services:
   policy:
     image: robot-control-compose-internvla-maas:local
     build:
-      context: ../..
-      dockerfile: policy/internvla_maas/Dockerfile
+      context: .
+      dockerfile: Dockerfile
       target: runtime
       additional_contexts:
+        sdk-wheels: ${RC_SDK_WHEELS:?Run setup.sh first}
         policy-deps: ./dependencies
     restart: "no"
     extra_hosts: ["host.docker.internal:host-gateway"]
@@ -14,7 +15,7 @@ services:
       RC_SOURCE_MODULES: '{"rc_internvla_maas":"/workspace/policy/internvla_maas/src"}'
     volumes:
       - type: bind
-        source: ${RC_HOST_PROJECT_ROOT:?Run setup.sh first}/policy/internvla_maas/src
-        target: /workspace/policy/internvla_maas/src
+        source: ${RC_HOST_POLICY_DIR:?Run setup.sh first}/model.json
+        target: /workspace/policy/internvla_maas/model.json
         read_only: true
         bind: {create_host_path: false}

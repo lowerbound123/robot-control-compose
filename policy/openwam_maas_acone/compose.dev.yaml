@@ -1,0 +1,8 @@
+services:
+  policy:
+    volumes:
+      - type: bind
+        source: ${RC_HOST_POLICY_DIR:?Run setup.sh first}
+        target: /workspace/policy/openwam_maas_acone
+        read_only: true
+        bind: {create_host_path: false}

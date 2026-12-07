@@ -24,7 +24,9 @@ class ConnectorRuntime:
         service = model['services']['connector']
         if service.get('depends_on') or service.get('privileged') or service.get('pid'):
             raise ValueError('connector cannot use sidecars, privileged mode or shared PID namespaces')
-        image_id = json.loads(self._run(['image', 'inspect', service['image']], deadline, cancel=cancel))[0]['Id']
+        from .deployment_profile import release_image
+        image = release_image(directory.name, service['image'], kind='connector')
+        image_id = json.loads(self._run(['image', 'inspect', image], deadline, cancel=cancel))[0]['Id']
         launch = uuid.uuid4().hex
         working = self.state_dir / ('connector-' + launch)
         working.mkdir(parents=True, mode=0o700)
@@ -41,10 +43,17 @@ class ConnectorRuntime:
             {'type': 'bind', 'source': str(Path(self.context['host_root']) / 'packages/connector-sdk/src'), 'target': sdk, 'read_only': True},
             {'type': 'bind', 'source': map_host_path(working, directory, self.context), 'target': '/runtime'},
         ]
+        image_mode = bool(os.environ.get('RC_RELEASE_MANIFEST'))
+        if image_mode:
+            service['volumes'] = [mount for mount in service['volumes'] if mount['target'] not in (source, sdk)]
+            service['entrypoint'] = []
         for mount in service['volumes']:
             if mount['type'] == 'bind': mount['bind'] = {'create_host_path': False}
         service['environment'] = dict(service.get('environment', {}), PYTHONPATH=sdk,
                                       HOME='/tmp', PYTHONPYCACHEPREFIX='/tmp/connector-pycache')
+        if image_mode:
+            service['environment'].pop('PYTHONPATH', None)
+            service['environment'].pop('RC_SOURCE_MODULES', None)
         service['command'] = ['python3', '-m', 'rc_connector_sdk', '--source', source + '/main.py',
             '--socket', endpoint, '--instance-id', identity, '--config-file', '/runtime/config.json', '--journal', '/runtime/pool.json']
         if debug_timing:

@@ -9,6 +9,7 @@ RUN . /opt/ros/noetic/setup.sh && cd /opt/lift2_msgs && \
       cp -a /opt/ros/noetic/lib/python3/dist-packages/$package /opt/ros1-python/; \
     done && \
     cp -a devel/lib/python3/dist-packages/arm_control /opt/ros1-python/ && \
+    cp src/arm_control/LICENSE /opt/ros1-python/arm_control/LICENSE && \
     cp /opt/ros/noetic/etc/ros/python_logging.conf /opt/ros1-python/python_logging.conf && \
     find /opt/ros1-python -type d -name __pycache__ -exec rm -rf '{}' +
 

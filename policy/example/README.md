@@ -122,6 +122,22 @@ mcp get_policy_result
 python3 tests/example_docker_smoke.py --evidence-dir /tmp/example-evidence
 ```
 
-脚本使用独立临时部署和 mock 机器人，只准备 RC、IPC anchor 和 example，不读取本机策略配置。它检查容器身份、热改不换容器、局部与整组两种冷重载的进程及容器身份、实例保存、退出释放，以及 RC Python 3.10 与 example Python 3.14 间的表格命令、HTTP MCP 原始回执和两个实例的主动日志，并留下 result.json、container.log、cleanup.json。日常测试范围及公共接口变更的升级规则见[验证文档](../../docs/testing.md#按改动选择测试)。
+脚本使用独立临时部署和 mock 机器人，只准备 RC、IPC anchor 和 example，不读取本机策略配置。它检查容器身份、热改不换容器、局部与整组两种冷重载的进程及容器身份、实例保存、退出释放，以及 RC Python 3.14t 与 example Python 3.14 间的表格命令、HTTP MCP 原始回执和两个实例的主动日志，并留下 result.json、container.log、cleanup.json。日常测试范围及公共接口变更的升级规则见[验证文档](../../docs/testing.md#按改动选择测试)。
 
 手动部署使用完后在 RC 输入 `exit`，再运行 `./scripts/compose.sh down`。mock、容器和 ROS 仿真验收均不代替真机或真实模型验收。
+
+## 独立构建与离线回调
+
+本目录构建的镜像包含策略代码和已安装的 `rc-policy-sdk==0.19.0`。本策略无需模型权重。
+
+在本目录运行以下命令，`RC_SDK_WHEELS` 指向发行包的 SDK wheel 目录。
+
+```sh
+export RC_HOST_POLICY_DIR="$PWD"
+export RC_SDK_WHEELS=/path/to/release/wheels
+docker compose build policy
+```
+
+RC 按实例启动与关闭策略。开发时在 setup 加入 `--policy-dev example` 可启用整目录覆盖。也可将覆盖文件中的 bind 改为所需的模块或子目录。单文件 bind 经宿主侧原子替换后，需重建该实例才能读取新 inode。
+
+在已安装该版本 SDK 的 test extra 与本策略测试依赖的环境中，从独立目录执行 `python -m pytest -q tests`。这些用例使用离线测试输入。

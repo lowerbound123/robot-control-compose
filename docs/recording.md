@@ -55,7 +55,7 @@ auto 开启后新发起的 `reset`、`pose restore`、策略切换（含 `--rese
 | `control.jsonl` | 每次动作尝试及逐 arm 成功发布，包含模式、7 维值、动作尝试关联和实际时间 |
 | `policy.jsonl` | 观察输入、每实例请求与结果、错误／超时／取消、原生链各环节及整体事件 |
 | `events.jsonl` | 录制期间的 RC/policy 日志 |
-| `llm_failure.jsonl` | 从策略结构化日志中提取的失败检测请求与结果收取事件 |
+| `policy_events.jsonl` | 策略通过 SDK 上报的结构事件、权威实例身份及跨录制边界标记 |
 | `session.jsonl` | 开始、停止、错误、诊断缺口及停止时未完成请求 |
 | `configs/` | 开始录制时和后续记录的配置快照，敏感字段脱敏 |
 | `video_raw/samples/<camera>/<segment>.mkv` | 30 FPS、FFV1 level 3 / bgr0 可逆 RGB；完整片段 150 帧、五秒，尾段按实际样本数封口 |
@@ -89,6 +89,12 @@ RC 按相机保留最近成功发布帧的只读数组引用，用 `pool_id/fram
 每个可执行实例分别产生 `policy.start/result/error/cancel/timeout`。原生链的子请求携带 `chain_id`、`chain_request_id`、`cell`，同时保留实例自己的 `request_id`、来源目录身份、代次及配置版本；`a-0` 与 `a-1` 的输出不会合并。整体链事件还记录 `policy.stage_start/stage_result/stage_error`。迟到或过期响应分别记录为 `policy.late/stale`，记录行为不会使它们重新进入控制。
 
 录制可能在推理中途开始或结束。只有结果、没有本段开始事件的请求带 `start_outside_recording`；停止时仍未结束的请求出现在 `session.jsonl` 的 `unfinished_requests`。这些标记表示录制边界，不等同于 policy 故障。
+
+新会话在 `session.jsonl` 的 `record.started` 和 `configs/initial.json` 写入 `recording_format_version: 1`。初始配置包含发行或源码身份、已安装包版本和策略实例绑定。缺少原始证据的版本或摘要记为 `null`。未标版本的旧录制按 legacy 读取。对停止的会话执行 `python scripts/verify_recording.py <会话目录>` 检查已提交的文本前缀、实例绑定及视频索引引用。输出的未封口引用需结合 writer 错误和停止边界解释。
+
+`runtime.emit_event(PolicyEvent(...))` 使用 `policy_events_v1` 能力，支持任意业务 namespace。每次调用生成独立事件 ID。相同实例与 context 内重复传送同一事件只写一次。业务字段均位于 `document.payload`，外层身份由 host 与 RC 填写。`begin/result/end` 标明区间开始、得到中间结果和区间结束，`info` 留下诊断；录制停止时，开放区间写出 `policy.event_incomplete`。
+
+实时读取方从 `policy_events.jsonl` 消费事件。需要旧 `llm_failure.jsonl` 时，在 llm_failure 策略环境中执行 `python -m rc_llm_failure.recording_export <会话目录>`。旧录制文件可继续读取。
 
 `llm_failure` 使用 `query_id` 关联请求执行和结果收取。日志包括提交／开始／结束／收取时间、HTTP 耗时、使用量、finish reason、解析后的 `failed`、原始响应和采纳／丢弃原因。请求完成与结果被控制逻辑收取是两个不同的时刻。单条结构化诊断有 8000 字节上限；截断时保留原始大小和截断字段标记。密钥与凭据经过脱敏，图片数据不进入诊断行。
 

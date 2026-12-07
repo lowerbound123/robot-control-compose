@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rc-qwen35-vendor"
-version = "0.1.0"
+version = "0.1.1"
 description = "Self-contained Qwen3.5 KI/Wan action inference runtime for robot-control"
 requires-python = ">=3.11"
 license = {file = "LICENSE"}

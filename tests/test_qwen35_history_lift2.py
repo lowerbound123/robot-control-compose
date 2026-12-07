@@ -86,8 +86,8 @@ def test_independent_configuration_and_shared_dependency_image_are_discoverable(
     assert records[1].config['execution']['control_mode'] == 'qpos'
     assert (SOURCE / 'model.json.example').read_bytes() == (ROOT / 'policy/qwen35_history/model.json.example').read_bytes()
     service = load_yaml_config(SOURCE / 'compose.yaml')['services']['policy']
-    assert service['image'] == 'robot-control-compose-qwen35-history:local'
-    assert service['build']['dockerfile'] == 'policy/qwen35_history_lift2/Dockerfile'
+    assert service['image'] == 'robot-control-compose-qwen35-history-lift2:local'
+    assert service['build']['dockerfile'] == 'Dockerfile'
     assert (SOURCE / service['build']['additional_contexts']['policy-deps']).resolve() == SOURCE / 'dependencies'
     assert service['restart'] == 'no'
     assert json.loads(service['environment']['RC_SOURCE_MODULES'])['rc_qwen35_history_lift2'] == '/workspace/policy/qwen35_history_lift2/src'

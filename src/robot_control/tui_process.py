@@ -85,7 +85,9 @@ class TerminalSession:
         rc = self.rc
         tools = self.router.service.tools if self.router.service is not None else ()
         self.display.send(dict(config_path=str(Path(rc.config_path).resolve()), outputs=str(rc.outputs.resolve()),
-                               policy_directory=str(rc.registry.directory.resolve()), tui=rc.config.get('tui'),
+                               policy_directory=str(rc.registry.directory.resolve()),
+                               policy_sources={k: str(v.client_directory) for k, v in rc.registry.external_sources.items()},
+                               tui=rc.config.get('tui'),
                                tools=[tool['name'] for tool in tools], headless=self.headless))
         closed_router = False
         while not self.stop.is_set():

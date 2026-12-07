@@ -5,6 +5,7 @@ import time
 
 from .config import PolicyRecord, validate_entry
 from .operations import ControlRequest
+from .lifecycle_types import ReadyGroup
 from .process import CandidateRejected
 from .runtime_manager import BlockedCleanup, remaining
 
@@ -212,21 +213,7 @@ class MemberReloadSupport:
                 self._owned.add(worker)
             self._runtime_groups[worker] = [handle] if handle else []
             worker.start(cancel_event=cancel)
-            # No lifecycle I/O inside this commit. The control thread serializes
-            # cancellation/ownership changes on the same lock.
-            with self._lock:
-                self._check_member_job(job)
-                if not getattr(worker, 'runnable', worker.alive):
-                    raise RuntimeError('replacement worker is no longer ready')
-                if chain:
-                    chain.install_member(identity, worker, record)
-                    self._runtime_groups[chain].extend(self._runtime_groups.pop(worker))
-                    with self._owned_lock:
-                        self._owned.discard(worker)
-                self._worker = chain or worker
-                self._identity = record.config['id']
-                self.registry.install(record)
-                self._retry_candidate = self._reload_owner = None
+            self._deployment_stage(job, ReadyGroup(worker, record))
             return dict(worker=chain or worker, identity=record.config['id'], record=record)
         except Exception:
             # start() journals intent before Compose create, even if it cannot
@@ -237,6 +224,23 @@ class MemberReloadSupport:
                 self._pending_reload_cleanup = worker, handle
                 self._finish_reload_cleanup()
             raise
+
+    def _commit_replacement(self, job, worker):
+        record = job['record']
+        identity = job['member'].instance_id
+        chain = job['old_worker'] if record.is_chain else None
+        self._check_member_job(job)
+        if not getattr(worker, 'runnable', worker.alive):
+            raise RuntimeError('replacement worker is no longer ready')
+        if chain:
+            chain.install_member(identity, worker, record)
+            self._runtime_groups[chain].extend(self._runtime_groups.pop(worker))
+            with self._owned_lock:
+                self._owned.discard(worker)
+        self._worker = chain or worker
+        self._identity = record.config['id']
+        self.registry.install(record)
+        self._retry_candidate = self._reload_owner = None
 
     def _finish_reload_cleanup(self):
         """Retry proof for an incomplete candidate before any later deployment."""

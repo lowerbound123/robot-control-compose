@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rc-a2-optimized-policy"
+version = "0.1.1"
+description = "a2_optimized robot policy"
+license = {file = "LICENSE.md"}
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.26,<2.3", "rc-policy-sdk==0.19.0"]
+
+[tool.setuptools]
+license-files = ["LICENSE.md", "vendor/LICENSE", "vendor/LICENSE-APACHE-2.0", "vendor/PROVENANCE.md", "vendor/SOURCE_MANIFEST.json"]
+
+[tool.setuptools.packages.find]
+where = ["src"]

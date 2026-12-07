@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 import numpy as np
 
-from rc_internvla_maas.configuration import resolve_config_path
+from .transport.configuration import resolve_config_path
 from rc_policy_sdk.transitions import TrajectoryAddTransition
 
 

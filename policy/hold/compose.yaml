@@ -1,8 +1,10 @@
 services:
   policy:
-    image: robot-control-compose-policy:local
+    image: robot-control-compose-hold:local
     build:
-      context: ../..
-      dockerfile: policy/hold/Dockerfile
+      context: .
+      dockerfile: Dockerfile
       target: runtime
+      additional_contexts:
+        sdk-wheels: ${RC_SDK_WHEELS:?Run setup.sh first}
     restart: "no"

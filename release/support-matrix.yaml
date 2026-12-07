@@ -1,0 +1,18 @@
+version: 1
+distribution: internal
+release_candidate: 0.19.0
+certification: not-run
+core:
+  robot-control: {python: 3.14.10t, os: linux, target: stable-candidate}
+  rc-policy-sdk: {python: ">=3.10", target: stable-candidate}
+  rc-connector-sdk: {python: ">=3.10", target: stable-candidate}
+  ipc-anchor: {python: "3.14", os: linux, target: stable-candidate}
+  connector/mock: {python: "3.10", os: linux, target: stable-candidate}
+  policy/hold: {python: "3.14", os: linux, target: stable-candidate}
+  policy/example: {python: "3.14", os: linux, target: stable-candidate}
+  policy/example_chain: {type: native-chain, target: stable-candidate}
+experimental:
+  webui: [webui]
+  provider: [a2_maas, internvla_maas, openwam_maas_acone, openwam_maas_lift2, sage_maas, sage_maas_lift2, llm_direction, llm_failure]
+  gpu: [a2_optimized, a2_optimized_lift2, pi05, pi05_lift2, qwen35_history, qwen35_history_lift2, qwen35_single, qwen35_twostage]
+  hardware: [connector/acone, connector/lift2]

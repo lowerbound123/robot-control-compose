@@ -118,7 +118,7 @@ HTTP 耗时或 total token 没有样本时显示 `—`；缺失样本不按 0 �
 
 ## 请求与采集诊断
 
-策略独立输出单行 JSON 事件，`event` 始终以 `llm_failure.` 开头。启用 RC 录制时，这些策略日志会另存到该次录制的 `llm_failure.jsonl`。直接使用 `ProviderClient(load_provider(...))` 时，调用 `decide(snapshots)` 即可得到布尔判断。构造时可传入 `diagnostics` 回调收集脱敏元信息。
+策略独立输出单行 JSON 事件，`event` 始终以 `llm_failure.` 开头。新 bundle 需要 `policy_events_v1`。启用 RC 录制时，可以从 `policy_events.jsonl` 的 `llm_failure` 命名空间读取同一诊断的结构事件。在策略环境中执行 `python -m rc_llm_failure.recording_export <会话目录>` 可生成旧格式 `llm_failure.jsonl`，使用 `--output` 可选择其他文件。旧录制可直接读取。直接使用 `ProviderClient(load_provider(...))` 时，调用 `decide(snapshots)` 即可得到布尔判断。构造时可传入 `diagnostics` 回调收集脱敏元信息。
 
 每次实际发起检查生成唯一的 `query_id`，由请求、采集和清理事件共同引用。`instance_id` 来自运行配置的 `id`，因此重复出现的策略实例仍能独立关联。供应商返回的请求标识单独存放在 `provider_request_id`，不与本地查询 ID 混用。
 
@@ -178,3 +178,19 @@ mcp get_policy_result
 这些测试证明调用与控制协议，不证明真实供应商的失败判断准确率或真机表现。部署后需以实际 task 和相机画面评估误判与漏判。
 
 接口参考：[OpenAI Decisions](https://developers.openai.com/api/reference/resources/decisions/methods/create)、[OpenAI Python Decisions 类型](https://github.com/openai/openai-python/blob/main/src/openai/types/decision_create_params.py)、[DeepSeek Vision](https://api-docs.deepseek.com/guides/vision/)、[JSON Output](https://api-docs.deepseek.com/guides/json_mode/)、[Thinking Mode](https://api-docs.deepseek.com/guides/thinking_mode/)。
+
+## 独立构建与离线回调
+
+本目录构建的镜像包含策略代码和已安装的 `rc-policy-sdk==0.19.0`。运行资源及外部服务见 `bundle.json` 的 `assets` 和本目录的 Compose 声明。
+
+在本目录运行以下命令，`RC_SDK_WHEELS` 指向发行包的 SDK wheel 目录。
+
+```sh
+export RC_HOST_POLICY_DIR="$PWD"
+export RC_SDK_WHEELS=/path/to/release/wheels
+docker compose build policy
+```
+
+RC 按实例启动与关闭策略。开发时在 setup 加入 `--policy-dev llm_failure` 可启用整目录覆盖。也可将覆盖文件中的 bind 改为所需的模块或子目录。单文件 bind 经宿主侧原子替换后，需重建该实例才能读取新 inode。
+
+在已安装该版本 SDK 的 test extra 与本策略测试依赖的环境中，从独立目录执行 `python -m pytest -q tests`。这些用例使用离线测试输入。

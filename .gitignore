@@ -40,6 +40,8 @@
 !/policy/*/compose.*.yaml
 !/policy/*/compose.*.yml
 !/policy/*/pyproject.toml
+!/policy/*/bundle.json
+!/policy/*/SOURCE_MANIFEST.json
 !/policy/*/src/**
 !/policy/*/vendor/**
 !/policy/*/dependencies/**
@@ -91,6 +93,18 @@ ros_ws/log/
 # Templates are source, including .env.example and *.local.yaml.example.
 # This does not reinclude files beneath ignored artifact directories.
 !**/*.example
+
+# Bundle contracts and versioned migration inputs are source.
+!/policy/*/bundle.json
+!/policy/*/SOURCE_MANIFEST.json
+!/policy/*/tests/fixtures/**
+
+# Deployment-local release state and recovery material.
+/state/
+/releases/
+
+# The operator-supplied hardware archive stays on its original machine.
+/vendor/arx_x5_ws/
 
 # Acceptance records and generated reports stay local.
 # Place new run output under dist/verification/<run>/.

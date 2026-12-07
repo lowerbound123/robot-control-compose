@@ -20,6 +20,9 @@ from pathlib import Path
 
 from rc_policy_sdk.images import ImagePool
 
+from .lifecycle_service import StagePort
+from .lifecycle_types import (ControlFence, MemberBinding, DeploymentRequest, DeploymentResult, PrepareGroup,
+                              ReadyGroup, Stage, ConnectorPrepare)
 from .external import ExternalResources
 from .log_format import LEVELS, LogSource, format_log_time
 from .performance import PerformanceLogger
@@ -70,7 +73,7 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
         self.config_path = Path(config_path).resolve()
         self.config = load_rc(self.config_path)
         self.root = self.config_path.parent
-        self.registry = PolicyRegistry(self.root / self.config["policy_directory"])
+        policy_directory = (self.root / self.config["policy_directory"]).resolve()
         self._init_connector(robot)
         self.process_factory = process_factory
         self.events = queue.Queue(maxsize=10000)
@@ -83,11 +86,14 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
         self._reset_qpos = None
         self._lock = threading.RLock()
         self._stop = threading.Event()
+        from .release_state import startup_gate
+        self._release_gate = startup_gate(self._stop)
         self._wake = threading.Event()
         self._commands = queue.Queue()
         self._urgent = queue.Queue()
         self._jobs = queue.Queue()
         self._results = queue.Queue()
+        self._stages = StagePort(self._results, self._wake)
         self._owned = set()
         self._confirmed_closed = set()
         self._owned_lock = threading.RLock()
@@ -136,9 +142,17 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
         if self.runtime is None and process_factory is PolicyProcess:
             from functools import partial
             from .runtime_manager import ComposeRuntimeManager, docker_command
-            context_path = os.environ.get('RC_RUNTIME_CONTEXT', str(self.registry.directory.parent / '.setup/runtime.json'))
+            context_path = os.environ.get('RC_RUNTIME_CONTEXT', str(policy_directory.parent / '.setup/runtime.json'))
             self.runtime = ComposeRuntimeManager.from_file(context_path, run_id=self.run_id,
                 runner=partial(docker_command, compose_stderr=self._emit_compose_stderr))
+        from .policy_sources import resolve_policy_sources
+        if self.runtime:
+            default = self.runtime.context.get('policy_directory', {})
+            if str(policy_directory) == default.get('host_directory'):
+                policy_directory = Path(default['client_directory'])
+        sources = resolve_policy_sources(policy_directory, self.config.get("policy_sources", {}),
+                                         self.runtime.context if self.runtime else {})
+        self.registry = PolicyRegistry(policy_directory, sources=sources)
         self._runtime_groups = {}
         self._bind_connector_runtime(self.robot.raw)
         self._recovery = (self.runtime.state_dir.parent if self.runtime else self.outputs) / 'recovery'
@@ -405,6 +419,9 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
                 raise ValueError('unknown or ambiguous policy command; use policy <instance_id> <command>')
             local_help = parsed is None and origin == "tui" and words and words[0] == "help" and len(words) in (1, 2)
             readonly = parsed.readonly if parsed is not None else self._is_read_command(command) or local_help
+            if not readonly and command not in ('pause', 'exit', 'quit'):
+                from .release_state import assert_writable
+                assert_writable()
             recording = bool(words and words[0] == 'record')
             recording_toggle = recording and words[1:2] != ['reduce']
             if command == "return" and self._return_operation is not None:
@@ -537,6 +554,9 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
         if not self._tui_batches.claim_child(identity):
             return
         try:
+            if request.line.split(maxsplit=1)[0] not in ('pause', 'exit', 'quit', 'status', 'help'):
+                from .release_state import assert_writable
+                assert_writable()
             if self.operations.get(identity)['status'] in ('succeeded', 'failed', 'cancelled'):
                 return
         except ValueError:
@@ -728,6 +748,12 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
         job = {"id": self._job_serial, "kind": kind, "cancel": threading.Event(),
                "public_id": self._dispatch_id, 'origin': self._dispatch_origin or 'tui',
                'epoch': self._control_epoch, 'source_generation': self.buffer.generation, **payload}
+        if kind in ('switch', 'reload_member', 'connector_switch', 'connector_member_retry'):
+            members = self._deployment_bindings(job.get('old_worker'))
+            timeouts = self.config.get('timeouts', {})
+            deadline = time.monotonic() + timeouts.get('initialize_s', 600) + timeouts.get('shutdown_s', 115) + 20
+            job['deployment_request'] = DeploymentRequest(job['id'], job.get('public_id'), job['origin'], kind,
+                ControlFence(self.run_id, job['epoch'], job['source_generation']), deadline, members)
         reasons = {'switch': 'policy.chain.apply' if payload.get('chain_ids') is not None else
                    'policy.reload_all' if payload.get('commit') else 'policy.switch',
                    'reload_member': 'policy.reinitialize' if payload.get('in_place') else 'policy.reload',
@@ -839,11 +865,19 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
                         self.runtime.phase = 'FAULT_EMPTY'
                     if job['kind'] != 'connector_switch' or isinstance(exc, (BlockedInfrastructure, BlockedCleanup)):
                         self.runtime.error = str(exc)
+            request = job.get('deployment_request')
+            if request is not None:
+                error = result.get('error')
+                outcome = 'cancelled' if error and job['cancel'].is_set() else 'failed' if error else 'ready'
+                result = DeploymentResult(request, job.get('ack_fence'), outcome, error)
             self._results.put(result)
             self._wake.set()
 
     def _prepare_switch(self, job, *, invalid_infrastructure=False):
         cancel = job['cancel']
+        if 'deployment_request' in job and not invalid_infrastructure:
+            self._deployment_stage(job, PrepareGroup())
+            return
         prepared = threading.Event()
         self._results.put({'type':'switch_prepare', 'id':job['id'], 'complete':prepared,
                            'invalid_infrastructure': invalid_infrastructure})
@@ -884,7 +918,7 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
                 from .config_export import save_export
                 from .config import policy_config_path, validate_policy
                 from .policy_catalog import load_policy_config
-                if target.record.directory != self.registry.directory / target.record.source_id:
+                if target.record.directory != self.registry.source(target.record.source_id).client_directory:
                     raise ValueError('policy source directory differs')
                 exported = copy.deepcopy(target.config_export)
                 exported['policy']['id'] = target.record.source_id
@@ -1052,14 +1086,7 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
             worker.start(cancel_event=cancel)
             if cancel.is_set():
                 raise RuntimeError('policy initialization cancelled')
-            if job.get('origin') == 'mcp':
-                # Commit under the same lock as ownership/generation changes.
-                # The control-thread acknowledgement must not install a late worker.
-                with self._lock:
-                    self._check_mcp_job(job, after_retire=True)
-                    self._worker, self._identity = worker, record.config['id']
-                    self.registry.install(record)
-                    job['committed'] = True
+            self._deployment_stage(job, ReadyGroup(worker, record))
         except Exception as start_error:
             cleanup_deadline = self._cleanup_deadline()
             cleanup_error = None
@@ -1070,7 +1097,13 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
                     cleanup_error = exc
             if self.runtime:
                 try:
-                    self.runtime.cleanup_owned(cleanup_deadline, include_connectors=False)
+                    # start() journals intent even when create times out. Only
+                    # retire the exact handles from this switch attempt.
+                    for spec in specs:
+                        handle = self.runtime.attempt_handle(spec.policy_id, job['id'])
+                        if handle is not None:
+                            if self.runtime.stop_and_remove(handle, cleanup_deadline).forced:
+                                self.exit_code = 1
                 except Exception as exc:
                     cleanup_error = exc
             if cleanup_error:
@@ -1118,6 +1151,59 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
             self._inflight["lease"].release()
             self._inflight = None
 
+    def _deployment_bindings(self, group):
+        workers = (group.member_workers() if group and hasattr(group, 'member_workers')
+                   else {self._identity: group} if group and self._identity else {})
+        return tuple(MemberBinding(key, getattr(w, 'context_id', None), getattr(w, 'config_version', None))
+                     for key, w in sorted(workers.items()))
+
+    def _deployment_stage(self, job, intent):
+        request = job['deployment_request']
+        expected = job.get('ack_fence', request.source)
+        job['ack_fence'] = self._stages.exchange(request, expected, intent, job['cancel'],
+                                                 deadline=job.get('deadline'))
+
+    def _accept_stage(self, stage, job):
+        if not stage.claim():
+            return
+        try:
+            now = ControlFence(self.run_id, self._control_epoch, self.buffer.generation)
+            if (not job or job.get('deployment_request') is not stage.request or now != stage.expected
+                    or self._stop.is_set() or job['cancel'].is_set()
+                    or time.monotonic() >= min(stage.request.deadline, job.get('deadline', float('inf')))):
+                raise RuntimeError('lifecycle stage cancelled: control or generation changed')
+            intent = stage.intent
+            if isinstance(intent, (PrepareGroup, ConnectorPrepare)):
+                if (self._worker is not job.get('old_worker') or
+                        self._deployment_bindings(self._worker) != stage.request.members):
+                    raise RuntimeError('lifecycle source binding changed')
+            if isinstance(intent, PrepareGroup):
+                self._check_mcp_job(job)
+                if job['kind'] == 'reload_member':
+                    self._prepare_member_reload(job)
+                else:
+                    self._retry_candidate = self._reload_owner = None
+                if job['origin'] == 'mcp':
+                    self._cancel_direct('cancelled by policy lifecycle change')
+                self._pause('reloading' if job.get('commit') else 'switching')
+                job['prepared'] = True
+                job['prepared_generation'] = self.buffer.generation
+            elif isinstance(intent, ReadyGroup):
+                if job['kind'] == 'reload_member':
+                    self._commit_replacement(job, intent.worker)
+                elif job['kind'] == 'connector_member_retry':
+                    self._commit_connector_retry(job, intent.worker, intent.record)
+                else:
+                    self._check_mcp_job(job, after_retire=True)
+                    self.registry.install(intent.record)
+                    self._worker, self._identity = intent.worker, intent.record.config['id']
+                job['committed'] = True
+            else:
+                self._apply_connector_stage(job, intent)
+            stage.accept(ControlFence(self.run_id, self._control_epoch, self.buffer.generation))
+        except Exception as exc:
+            stage.reject(str(exc))
+
     def _handle_internal(self):
         while True:
             try:
@@ -1125,12 +1211,18 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
             except queue.Empty:
                 return
             job = self._operation
+            if isinstance(result, Stage):
+                self._accept_stage(result, job)
+                continue
+            if isinstance(result, DeploymentResult):
+                if job is None or job.get('deployment_request') is not result.request:
+                    continue
+                # The ready stage already transferred exact resource ownership.
+                # Terminal receipts share the established legacy display/cleanup paths.
+                result = {'type': 'job_done', 'id': result.request.request_id, 'error': result.error}
             if job is None or result["id"] != job["id"]:
                 continue
             emit = self._emit_command if job.get('public_id') else self._emit
-            if result['type'] == 'connector_step':
-                self._handle_connector_step(result, job)
-                continue
             if result['type'] == 'switch_empty':
                 self._connector_failures.clear()
                 self._connector_members.clear()
@@ -1260,10 +1352,6 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
                     self._state = "initializing"
                     self._operation_start("switch", record=None, target_id=identity, reset=False, old_worker=None)
             elif job["kind"] in ("switch", "reload_member"):
-                if job['kind'] == 'switch' and not job.get('committed'):
-                    self._worker = result["worker"]
-                    self._identity = result["identity"]
-                    self.registry.install(result['record'])
                 self._pending_config = None
                 self._state = "paused"
                 self._retry_candidate = None
@@ -1651,6 +1739,8 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
             self._submit_prediction(self._observe_tick())
 
     def _tick(self):
+        if self._release_gate is not None and not self._release_gate.is_set():
+            return
         self._collect_observation()
         if (self._operation is not None and self._operation['kind'] == 'connector_switch'
                 and self._operation.get('prepared')):

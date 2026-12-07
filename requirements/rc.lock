@@ -55,6 +55,8 @@ numpy==2.5.5
     #   scipy
 opentelemetry-api==1.45.2
     # via mcp
+packaging==26.3
+    # via -r requirements/rc.in
 pillow==13.0.0
     # via
     #   -r requirements/rc.in

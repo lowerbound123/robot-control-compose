@@ -8,6 +8,7 @@ global_state:
 frequency_hz: 30
 robot_profiles_directory: configs/robots
 policy_directory: policy
+policy_sources: {} # 可登记来源名到宿主机绝对目录，运行 setup 后冷启动生效。
 startup_policy: hold
 robot:
   connector: body

@@ -106,7 +106,7 @@ def test_offline_migration_dry_run_backup_and_conflict_do_not_overwrite_values(t
 
 @pytest.mark.parametrize('source', SOURCES)
 def test_setup_migrates_values_before_merging_new_template_defaults(tmp_path, source):
-    from config_files import configuration_updates
+    from policy_migration_helpers import migration_updates as configuration_updates
     target = tmp_path/'policy'/source/'policy.yaml'
     target.parent.mkdir(parents=True)
     template = read_config(ROOT/'policy'/source/'policy.yaml.example')
@@ -128,7 +128,8 @@ def test_setup_migrates_values_before_merging_new_template_defaults(tmp_path, so
 
 @pytest.mark.parametrize('source', SOURCES)
 def test_setup_and_legacy_name_migration_preserve_delta_strings(tmp_path, source):
-    from config_files import configuration_updates, write_updates
+    from policy_migration_helpers import migration_updates as configuration_updates
+    from config_files import write_updates
     target = tmp_path/'policy'/source/'policy.yaml'
     target.parent.mkdir(parents=True)
     example = target.with_name('policy.yaml.example')
@@ -151,7 +152,7 @@ def test_setup_and_legacy_name_migration_preserve_delta_strings(tmp_path, source
 @pytest.mark.parametrize('source,field', [('qwen35_history','gripper_upper_threshold'),
     ('hold','gripper_upper_value'), ('example','gripper_lower_value')])
 def test_setup_delta_union_does_not_weaken_other_field_or_source_types(tmp_path, source, field):
-    from config_files import configuration_updates
+    from policy_migration_helpers import migration_updates as configuration_updates
     target = tmp_path/'policy'/source/'policy.yaml'
     target.parent.mkdir(parents=True)
     template = {'params': {field:0.5}}
@@ -165,7 +166,7 @@ def test_setup_delta_union_does_not_weaken_other_field_or_source_types(tmp_path,
 @pytest.mark.parametrize('source', SOURCES)
 @pytest.mark.parametrize('value',['+NaN','-Infinity','+1e100','1.5','+1+2'])
 def test_setup_rejects_invalid_delta_before_preparing_any_writes(tmp_path, source, value):
-    from config_files import configuration_updates
+    from policy_migration_helpers import migration_updates as configuration_updates
     target=tmp_path/'policy'/source/'policy.yaml'
     target.parent.mkdir(parents=True)
     example=target.with_name('policy.yaml.example')
@@ -182,7 +183,8 @@ def test_setup_rejects_invalid_delta_before_preparing_any_writes(tmp_path, sourc
 @pytest.mark.parametrize('source', SOURCES)
 @pytest.mark.parametrize('value',[1.25,'+0.5'])
 def test_setup_refreshes_legacy_float_hints_without_changing_y_values(tmp_path, source, value):
-    from config_files import configuration_updates, write_updates
+    from policy_migration_helpers import migration_updates as configuration_updates
+    from config_files import write_updates
     target=tmp_path/'policy'/source/'policy.yaml'
     target.parent.mkdir(parents=True)
     example=target.with_name('policy.yaml.example')

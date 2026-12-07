@@ -1,18 +1,19 @@
 services:
   policy:
-    image: robot-control-compose-qwen35-history:local
+    image: robot-control-compose-a2-optimized-lift2:local
     build:
-      context: ../..
-      dockerfile: policy/qwen35_history/Dockerfile
+      context: .
+      dockerfile: Dockerfile
       target: runtime
       additional_contexts:
-        policy-deps: ../qwen35_history/dependencies
-        kernel-deps: ../qwen35_history/kernels
+        sdk-wheels: ${RC_SDK_WHEELS:?Run setup.sh first}
+        policy-deps: ./dependencies
+        kernel-deps: ./kernels
     restart: "no"
     platform: linux/amd64
     environment:
-      PYTHONPATH: /workspace/policy/qwen35_history/src:/workspace/policy/qwen35_history/vendor
-      RC_SOURCE_MODULES: '{"rc_qwen35_history":"/workspace/policy/qwen35_history/src","lerobot":"/workspace/policy/qwen35_history/vendor"}'
+      PYTHONPATH: /workspace/policy/a2_optimized_lift2/src:/workspace/policy/a2_optimized_lift2/vendor
+      RC_SOURCE_MODULES: '{"rc_a2_optimized_lift2":"/workspace/policy/a2_optimized_lift2/src","lerobot":"/workspace/policy/a2_optimized_lift2/vendor"}'
       USER: robot-control
       LOGNAME: robot-control
       HF_HOME: /data/huggingface
@@ -20,18 +21,8 @@ services:
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
     volumes:
       - type: bind
-        source: ${RC_HOST_PROJECT_ROOT:?Run setup.sh first}/policy/qwen35_history/src
-        target: /workspace/policy/qwen35_history/src
-        read_only: true
-        bind: {create_host_path: false}
-      - type: bind
-        source: ${RC_HOST_PROJECT_ROOT:?Run setup.sh first}/policy/qwen35_history/vendor
-        target: /workspace/policy/qwen35_history/vendor
-        read_only: true
-        bind: {create_host_path: false}
-      - type: bind
-        source: ${RC_HOST_PROJECT_ROOT:?Run setup.sh first}/policy/qwen35_history/vendor/lerobot/policies/qwen3_5vla/transformers_replace/models/qwen3_5/modeling_qwen3_5.py
-        target: /usr/local/lib/python3.11/site-packages/transformers/models/qwen3_5/modeling_qwen3_5.py
+        source: ${RC_HOST_POLICY_DIR:?Run setup.sh first}/model.json
+        target: /workspace/policy/a2_optimized_lift2/model.json
         read_only: true
         bind: {create_host_path: false}
       - type: bind

@@ -15,11 +15,17 @@ RUN --mount=type=bind,from=wheels,source=/wheels,target=/wheels \
     python -m pip install --no-cache-dir --no-index --no-deps /wheels/*.whl && python -m pip check
 ENV PYTHONPYCACHEPREFIX=/tmp/rc-pycache
 WORKDIR /workspace
-ENTRYPOINT ["python", "/workspace/packages/policy-sdk/src/rc_policy_sdk/source.py", "--module", "rc_policy_sdk.host"]
+
+RUN --mount=type=bind,from=sdk-wheels,target=/sdk-wheels,ro \
+    python -m pip install --no-index --find-links=/sdk-wheels rc-policy-sdk==0.19.0 && python -m pip check
+WORKDIR /workspace/policy/pi05
+COPY . ./
+ENV PYTHONPATH=/workspace/policy/pi05/src
+ENTRYPOINT ["python", "-m", "rc_policy_sdk.host"]
+CMD ["--host-id", "pi05", "--socket", "/run/robot-control/pi05.sock", "--policy-directory", "/workspace/policy/pi05"]
 
 FROM runtime AS test
 COPY --from=policy-deps /test-requirements.lock /tmp/test.lock
 RUN python -m pip install --no-cache-dir --require-hashes -r /tmp/test.lock && python -m pip check
-WORKDIR /workspace
 ENTRYPOINT ["python", "-m", "pytest"]
-CMD ["-q", "-p", "no:cacheprovider", "tests"]
+CMD ["-q", "tests"]

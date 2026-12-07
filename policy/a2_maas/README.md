@@ -40,3 +40,19 @@ resume
 `history_tick` 为当前上下文记录的历史消费步数，`context_slots` 是最近一次提交的历史槽数。`generation`、`seq` 显示已确认的代次和会话序列。`pending`、`inference_count` 和 `cached_actions` 表示在途预测、已完成预测数及最近输出的剩余动作数。
 
 `predict_ms` 为最近一次预测的客户端总耗时。`jpeg_ms` 为提交前准备 JPEG 和历史数据的耗时。`request_roundtrip_ms` 从客户端开始发出二进制请求计至收到并校验完整动作响应。`server_inference_ms`、`subtask`、`language_refresh_pending`、`language_refresh_completed`、`language_refresh_error` 来自最近的动作响应。读取 monitor 使用本地快照。超时、响应代次或序列不符、非有限动作、握手不匹配会关闭会话，`last_error` 给出故障原因；客户端不会重发已提交请求。
+
+## 独立构建与离线回调
+
+本目录构建的镜像包含策略代码和已安装的 `rc-policy-sdk==0.19.0`。运行资源及外部服务见 `bundle.json` 的 `assets` 和本目录的 Compose 声明。
+
+在本目录运行以下命令，`RC_SDK_WHEELS` 指向发行包的 SDK wheel 目录。
+
+```sh
+export RC_HOST_POLICY_DIR="$PWD"
+export RC_SDK_WHEELS=/path/to/release/wheels
+docker compose build policy
+```
+
+RC 按实例启动与关闭策略。开发时在 setup 加入 `--policy-dev a2_maas` 可启用整目录覆盖。也可将覆盖文件中的 bind 改为所需的模块或子目录。单文件 bind 经宿主侧原子替换后，需重建该实例才能读取新 inode。
+
+在已安装该版本 SDK 的 test extra 与本策略测试依赖的环境中，从独立目录执行 `python -m pytest -q tests`。这些用例使用离线测试输入。

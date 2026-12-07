@@ -1,4 +1,3 @@
-# Adapted for inference-only robot-control deployment; see PROVENANCE.md.
 from __future__ import annotations
 import abc
 import logging
@@ -6,11 +5,12 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Optional
 import draccus
 import torch
-import numpy as np
+from lerobot.dataset_schemas import get_schema
 from lerobot.transforms.utils import resize_with_pad
 from lerobot.utils.constants import OBS_IMAGE, OBS_IMAGES, OBS_STATE, ACTION
-from lerobot.dataset_schemas import get_schema
+
 DataDict = dict[str, Any]
+
 
 class DataTransformFn(draccus.ChoiceRegistry, abc.ABC):
     @abc.abstractmethod
@@ -47,7 +47,7 @@ class ResizeImagesWithPadFn(DataTransformFn):
     mode: str = "bilinear"
     mapping: dict[str, str] = field(default_factory=dict)
 
-    def hydrate(self, dataset: LeRobotDataset | StreamingLeRobotDataset) -> ResizeImagesWithPadFn:
+    def hydrate(self, dataset) -> ResizeImagesWithPadFn:
         robot_type = dataset.meta.robot_type
         schema = get_schema(robot_type)
         mapping = schema.image_mapping
@@ -66,30 +66,28 @@ class RemapImageKeyTransformFn(DataTransformFn):
     Remap image keys to new key names.
     Example:
         mapping = {
-            "images.rgb.head": f"{OBS_IMAGES}.image0", 
-            "images.rgb.hand_left": f"{OBS_IMAGES}.image1", 
-            "images.rgb.hand_right": f"{OBS_IMAGES}.image2", 
+            "images.rgb.head": f"{OBS_IMAGES}.image0",
+            "images.rgb.hand_left": f"{OBS_IMAGES}.image1",
+            "images.rgb.hand_right": f"{OBS_IMAGES}.image2",
         }
     """
     mapping: dict[str, str] = field(default_factory=dict)
 
-    def hydrate(self, dataset: LeRobotDataset | StreamingLeRobotDataset) -> RemapImageKeyTransformFn:
+    def hydrate(self, dataset) -> RemapImageKeyTransformFn:
         robot_type = dataset.meta.robot_type
         schema = get_schema(robot_type)
         mapping = schema.image_mapping
         return replace(self, mapping=mapping)
 
-    def __call__(self, data: DataDict) -> DataDict: 
+    def __call__(self, data: DataDict) -> DataDict:
         for old_key, new_key in self.mapping.items():
             data[new_key] = data.pop(old_key)
             data[f"{new_key}_mask"] = torch.tensor(True)
-        # create missing keys if necessary
-        if len(self.mapping) < 3:
-            data[f"{OBS_IMAGES}.image2"] = torch.ones_like(data[f"{OBS_IMAGES}.image0"])
-            data[f"{OBS_IMAGES}.image2_mask"] = torch.tensor(False)
-        if len(self.mapping) < 2:
-            data[f"{OBS_IMAGES}.image1"] = torch.ones_like(data[f"{OBS_IMAGES}.image0"])
-            data[f"{OBS_IMAGES}.image1_mask"] = torch.tensor(False)
+        # create missing keys if necessary (a schema may skip a slot, e.g. head->image0, right wrist->image2)
+        for index in (2, 1):
+            if f"{OBS_IMAGES}.image{index}" not in data:
+                data[f"{OBS_IMAGES}.image{index}"] = torch.ones_like(data[f"{OBS_IMAGES}.image0"])
+                data[f"{OBS_IMAGES}.image{index}_mask"] = torch.tensor(False)
         return data
 
 
@@ -116,7 +114,7 @@ class NormalizeTransformFn(DataTransformFn):
     mode: str = "mean_std"  # "mean_std" or "min_max"
     norm_stats: dict[str, dict[str, Any]] = field(default_factory=dict)
 
-    def hydrate(self, dataset: LeRobotDataset | StreamingLeRobotDataset) -> NormalizeTransformFn:
+    def hydrate(self, dataset) -> NormalizeTransformFn:
         schema = get_schema(dataset.meta.robot_type)
         selected_keys = schema.get_state_keys() + schema.get_action_keys()
         return replace(self, norm_stats=dataset.meta.stats, selected_keys=selected_keys)
@@ -185,7 +183,7 @@ class UnNormalizeTransformFn(DataTransformFn):
     mode: str = "mean_std"  # "mean_std" or "min_max"
     norm_stats: dict[str, dict[str, Any]] = field(default_factory=dict)
 
-    def hydrate(self, dataset: LeRobotDataset | StreamingLeRobotDataset) -> UnNormalizeTransformFn:
+    def hydrate(self, dataset) -> UnNormalizeTransformFn:
         schema = get_schema(dataset.meta.robot_type)
         selected_keys = schema.get_state_keys() + schema.get_action_keys()
         return replace(self, norm_stats=dataset.meta.stats, selected_keys=selected_keys)
@@ -230,4 +228,3 @@ class UnNormalizeTransformFn(DataTransformFn):
             data[key] = x
 
         return data
-

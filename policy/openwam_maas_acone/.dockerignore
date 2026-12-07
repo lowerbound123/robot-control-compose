@@ -1,0 +1,23 @@
+# Distribution inputs only. Private runtime configuration is mounted explicitly.
+**
+!*.py
+!bundle.json
+!SOURCE_MANIFEST.json
+!pyproject.toml
+!README.md
+!LICENSE.md
+!*.lock
+!*.in
+!*.example
+!compose.yaml
+!compose.dev.yaml
+!src/**/*.py
+!scripts/*.py
+!tests/**/*.py
+!providers/*.example
+!dependencies/build-requirements.in
+!dependencies/build-requirements.lock
+!dependencies/requirements.in
+!dependencies/requirements.lock
+**/__pycache__/
+**/*.local.*

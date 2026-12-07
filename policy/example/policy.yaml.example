@@ -26,6 +26,7 @@ params:
   message: example
   reset_token: 0     # config set 修改此标记后清空统计和待发结果，保留 context
   log_every_n_calls: 100
+  emit_events: false  # 按日志间隔向 policy_events.jsonl 发出 sampled_call
   table_logs: false   # 显式开启后，初始化输出一次；推理/观测分别按日志间隔采样
   chunk_size: 1       # 仅空输入时生成；config set 会在原进程重新初始化
   inference_delay_s: 0.0  # 显式模拟慢推理，便于观察 sync / async 的缓存消费
@@ -180,6 +181,9 @@ config_hints:
     params.log_every_n_calls:
       type: int
       help: 日志输出间隔；推理与观测按各自调用次数采样
+    params.emit_events:
+      type: bool
+      help: 按推理日志间隔发送 example.sampled_call 结构事件
     params.table_logs:
       type: bool
       help: 采样表格日志开关，默认 false；普通提交，不重置或重新初始化

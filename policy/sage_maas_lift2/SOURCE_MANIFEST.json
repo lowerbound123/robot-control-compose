@@ -1,0 +1,96 @@
+{
+  "source_commit": "b8fda18357471da86aa05ea6f46472ab291206ed",
+  "distribution": "CC BY-NC-SA 4.0 for project contributions; see LICENSE.md for scope",
+  "files": {
+    "src/rc_sage_maas_lift2/__init__.py": {
+      "source": "policy/sage_maas/src/rc_sage_maas/__init__.py",
+      "source_sha256": "802015933162ecdc32e931a8fcd7d8cfb93ea16abea1f673a9d4a03bedb95b12",
+      "sha256": "802015933162ecdc32e931a8fcd7d8cfb93ea16abea1f673a9d4a03bedb95b12"
+    },
+    "src/rc_sage_maas_lift2/backend.py": {
+      "source": "policy/sage_maas/src/rc_sage_maas/backend.py",
+      "source_sha256": "70498bd22671075385a6d28c63da6992fb1ea434eb9482c5940da9f56773467e",
+      "sha256": "0e94ddbda62ca9223d7c8e984dcff2057396c934d3d82103a2d2cc7d9bce1b07"
+    },
+    "src/rc_sage_maas_lift2/configuration.py": {
+      "source": "policy/sage_maas/src/rc_sage_maas/configuration.py",
+      "source_sha256": "0ead25e9bfb7be44d7ddeaed8594d5b4b78b3aace3700c36d92b53855557daf3",
+      "sha256": "74beffe0b392b02d4533e638a6bbdde68b97c5fc37f6f4b6af815d226994d83b"
+    },
+    "src/rc_sage_maas_lift2/contract.py": {
+      "source": "policy/sage_maas/src/rc_sage_maas/contract.py",
+      "source_sha256": "2de0a14f16f24ede73fa3cb35c16369ac982d146d34870cfeca70bf2bb355fc5",
+      "sha256": "be49c75eb98fc0b8ab98af1b6ade58d423ad2722f63c22e9bcf59356cd6e2916"
+    },
+    "src/rc_sage_maas_lift2/entry.py": {
+      "source": "policy/sage_maas/src/rc_sage_maas/entry.py",
+      "source_sha256": "53c4ba5d812718a2e471a3f3dd948f45591be33eb55cda05fc32e2026f844950",
+      "sha256": "f2fa1211b8d3f7a826c97ee925e2072d95a06214a9451736f338f1ba40e37246"
+    },
+    "src/rc_sage_maas_lift2/history.py": {
+      "source": "policy/sage_maas/src/rc_sage_maas/history.py",
+      "source_sha256": "232471388b61fac03361273530ae79621fcf0cf3b0270210822c4ddbf0dc1548",
+      "sha256": "ee5048131cef87921e220acd31e1af35d6fa8e69af034b450d3af995256baa07"
+    },
+    "src/rc_sage_maas_lift2/transport/__init__.py": {
+      "source": "policy/internvla_maas/src/rc_internvla_maas/__init__.py",
+      "source_sha256": "4d9b272ea2a4f38753c24225e7efe7cd95852fabbc724401f0c76ed9f5547c2d",
+      "sha256": "4d9b272ea2a4f38753c24225e7efe7cd95852fabbc724401f0c76ed9f5547c2d"
+    },
+    "src/rc_sage_maas_lift2/transport/backend.py": {
+      "source": "policy/internvla_maas/src/rc_internvla_maas/backend.py",
+      "source_sha256": "90bff20c5d959bd25c98519e7b82b900eb73e9a80da81a88c436f63499102a28",
+      "sha256": "90bff20c5d959bd25c98519e7b82b900eb73e9a80da81a88c436f63499102a28"
+    },
+    "src/rc_sage_maas_lift2/transport/codec.py": {
+      "source": "policy/internvla_maas/src/rc_internvla_maas/codec.py",
+      "source_sha256": "f67d2661da3a5fb73e4cc40d8efe10614df1bbc4fc44212d0d68ad05f270a251",
+      "sha256": "f67d2661da3a5fb73e4cc40d8efe10614df1bbc4fc44212d0d68ad05f270a251"
+    },
+    "src/rc_sage_maas_lift2/transport/images.py": {
+      "source": "policy/internvla_maas/src/rc_internvla_maas/images.py",
+      "source_sha256": "af51773f055fe5b153301bbe2bf87aad115648d8cb5f7c3297295741143e90c0",
+      "sha256": "af51773f055fe5b153301bbe2bf87aad115648d8cb5f7c3297295741143e90c0"
+    },
+    "src/rc_sage_maas_lift2/transport/metrics.py": {
+      "source": "policy/internvla_maas/src/rc_internvla_maas/metrics.py",
+      "source_sha256": "95ac33aa16e0d3835cc5f373869cbdff63af626f2b90a22d4052f1db377daa17",
+      "sha256": "95ac33aa16e0d3835cc5f373869cbdff63af626f2b90a22d4052f1db377daa17"
+    },
+    "src/rc_sage_maas_lift2/transport/configuration.py": {
+      "source": "policy/internvla_maas/src/rc_internvla_maas/configuration.py",
+      "source_sha256": "3aafce0dc05f79ffd51378f41e7bae905ce99f7940be46e16ae74d15676b674c",
+      "sha256": "1ead8784d56f402f7d6f0b563e3f262ea37d7d0125ce4cd3340cffa7e5534366"
+    },
+    "dependencies/build-requirements.in": {
+      "source": "policy/internvla_maas/dependencies/build-requirements.in",
+      "source_sha256": "fc21cc632907d812c8d73f65ca59d36566767993ada0b168bc780398a66d6c3f",
+      "sha256": "fc21cc632907d812c8d73f65ca59d36566767993ada0b168bc780398a66d6c3f"
+    },
+    "dependencies/build-requirements.lock": {
+      "source": "policy/internvla_maas/dependencies/build-requirements.lock",
+      "source_sha256": "8c95eb2dfd46761bda324ff9aac1a6c6d2d738c565582ae6d38d28b5e76c1998",
+      "sha256": "8c95eb2dfd46761bda324ff9aac1a6c6d2d738c565582ae6d38d28b5e76c1998"
+    },
+    "dependencies/requirements.in": {
+      "source": "policy/internvla_maas/dependencies/requirements.in",
+      "source_sha256": "21da451e1c7d92beb4f58e219551d585351211679b9394f11c89358f38c463f1",
+      "sha256": "21da451e1c7d92beb4f58e219551d585351211679b9394f11c89358f38c463f1"
+    },
+    "dependencies/requirements.lock": {
+      "source": "policy/internvla_maas/dependencies/requirements.lock",
+      "source_sha256": "ae1dc1d303324ea1f788f24d0fc56fb6cb9e52876f4e4ee9714db4ddb6bcc28a",
+      "sha256": "ae1dc1d303324ea1f788f24d0fc56fb6cb9e52876f4e4ee9714db4ddb6bcc28a"
+    },
+    "dependencies/test-requirements.in": {
+      "source": "policy/internvla_maas/dependencies/test-requirements.in",
+      "source_sha256": "f4d7c1976aca7c589fd9982892b364ce1d98d51418354c64e23faf03ffffa2f3",
+      "sha256": "f4d7c1976aca7c589fd9982892b364ce1d98d51418354c64e23faf03ffffa2f3"
+    },
+    "dependencies/test-requirements.lock": {
+      "source": "policy/internvla_maas/dependencies/test-requirements.lock",
+      "source_sha256": "2467301e874f46bb45f295d2b945c5699160a3957aa3278a7a12bbeaed1cef35",
+      "sha256": "2467301e874f46bb45f295d2b945c5699160a3957aa3278a7a12bbeaed1cef35"
+    }
+  }
+}

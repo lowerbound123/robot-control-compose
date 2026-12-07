@@ -48,7 +48,7 @@ def is_main_json(root, path):
              (path.parent.parent == root/'policy' and name == 'policy.json')))
 
 
-def main_config_targets(root):
+def main_config_targets(root, *, include_policies=True):
     """Return (destination, optional template); never recurse into checkpoints."""
     root = Path(root)
     result = []
@@ -69,7 +69,7 @@ def main_config_targets(root):
                 raise ValueError(f'{directory/stem}: conflicting YAML templates')
             result.append((target, templates[0] if templates else None))
     policy_root = root/'policy'
-    if policy_root.is_dir():
+    if include_policies and policy_root.is_dir():
         for folder in sorted(policy_root.iterdir()):
             if not folder.is_dir() or not any(_present(folder/name) for name in (
                     'policy.yaml','policy.yaml.example','policy.yml','policy.yml.example','policy.json','policy.json.example')):

@@ -91,6 +91,7 @@ def run_session(connection, policy_dir, namespace):
         validate_connector_switch_settings(config)
         channel.context_id = message.get("context_id")
         channel.table_output_v1 = message.get('table_output_v1') is True
+        channel.policy_events_v1 = message.get('policy_events_v1') is True
         if message.get('global_state') is not None:
             if channel.context_id is not None and message['global_state'].get('binding', {}).get('context_id') != channel.context_id:
                 raise ValueError('global state context binding mismatch')
@@ -160,7 +161,7 @@ def run_session(connection, policy_dir, namespace):
                       "config_export": export_config(module, context, config),
                       "configure": configure_enabled, "context_id": channel.context_id,
                       "resume_context_v1": resume_enabled,
-                      "table_output_v1": channel.table_output_v1,
+                      "table_output_v1": channel.table_output_v1, "policy_events_v1": channel.policy_events_v1,
                       "connector_switch_v1": message.get("connector_switch_v1") is True,
                       "tui_command_effects_v2": list(COMMAND_EFFECTS), "runtime_tools": list(RUNTIME_TOOLS),
                       "global_state_version": 1 if channel.global_memory is not None else None})

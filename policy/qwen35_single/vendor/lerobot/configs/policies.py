@@ -111,11 +111,11 @@ class PreTrainedConfig(draccus.ChoiceRegistry, HubMixin, abc.ABC):  # type: igno
         raise NotImplementedError
 
     @abc.abstractmethod
-    def get_optimizer_preset(self) -> OptimizerConfig:
+    def get_optimizer_preset(self):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def get_scheduler_preset(self) -> LRSchedulerConfig | None:
+    def get_scheduler_preset(self):
         raise NotImplementedError
 
     @abc.abstractmethod

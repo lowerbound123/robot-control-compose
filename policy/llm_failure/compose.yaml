@@ -2,9 +2,11 @@ services:
   policy:
     image: robot-control-compose-llm-failure:local
     build:
-      context: ../..
-      dockerfile: policy/llm_failure/Dockerfile
+      context: .
+      dockerfile: Dockerfile
       target: runtime
+      additional_contexts:
+        sdk-wheels: ${RC_SDK_WHEELS:?Run setup.sh first}
     restart: "no"
     extra_hosts: ["host.docker.internal:host-gateway"]
     environment:
@@ -12,7 +14,12 @@ services:
       RC_SOURCE_MODULES: '{"rc_llm_failure":"/workspace/policy/llm_failure/src"}'
     volumes:
       - type: bind
-        source: ${RC_HOST_PROJECT_ROOT:?Run setup.sh first}/policy/llm_failure/src
-        target: /workspace/policy/llm_failure/src
+        source: ${RC_HOST_POLICY_DIR:?Run setup.sh first}/provider.yaml
+        target: /workspace/policy/llm_failure/provider.yaml
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${RC_HOST_POLICY_DIR:?Run setup.sh first}/providers
+        target: /workspace/policy/llm_failure/providers
         read_only: true
         bind: {create_host_path: false}

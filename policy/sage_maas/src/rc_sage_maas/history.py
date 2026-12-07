@@ -3,7 +3,7 @@ from collections import deque
 from math import floor
 from threading import Lock
 
-from rc_internvla_maas.images import resize_rgb
+from .transport.images import resize_rgb
 
 
 class CameraHistory:

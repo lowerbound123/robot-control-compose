@@ -41,4 +41,10 @@ def test_qwen_runtime_installs_locked_kernels_after_torch(identity):
     late_layer = runtime.split('FROM runtime AS test', 1)[0]
     assert '/wheels/*.whl' in base and 'kernels.lock' not in base
     assert 'ARG QWEN_RUNTIME_BASE=qwen-runtime-base' in base
+    marker = '/opt/rc-policy-base/public-deps-v1'
+    assert marker in base and marker in late_layer
+    assert 'sagevla-public-dependencies-v1' in base and 'sagevla-public-dependencies-v1' in late_layer
+    assert '/workspace/policy' in late_layer
+    sdk_install = next(line for line in late_layer.splitlines() if 'pip install' in line and 'rc-policy-sdk' in line)
+    assert '--force-reinstall' in sdk_install and '--no-deps' in sdk_install
     assert '--require-hashes' in late_layer and '-r /opt/qwen35-kernels.lock' in late_layer

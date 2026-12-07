@@ -90,8 +90,48 @@ def read_compose(path, *overlays):
     import os,subprocess
     if not shutil.which('docker'):
         pytest.skip('Docker CLI required for Compose config validation')
-    env=dict(os.environ,RC_HOST_PROJECT_ROOT=str(ROOT),RC_BASE_PROJECT='fixture',RC_UID='1000',RC_GID='1000',RC_DOCKER_GID='0',
+    env=dict(os.environ,RC_HOST_PROJECT_ROOT=str(ROOT),RC_HOST_POLICY_DIR=str(path.parent),
+             RC_SDK_WHEELS=str(ROOT/'.setup/sdk-wheels'),RC_BASE_PROJECT='fixture',RC_UID='1000',RC_GID='1000',RC_DOCKER_GID='0',
              RC_DOCKER_SOCKET='/var/run/docker.sock',RC_RPC_VOLUME='fixture-rpc',RC_CONNECTOR_RPC_VOLUME='fixture-connectors',MODELS_DIR='/models',HF_CACHE_DIR='/cache')
     files = [arg for file in (path, *overlays) for arg in ('-f', str(file))]
     return json.loads(subprocess.check_output(['docker','compose','--env-file','/dev/null', *files,
         'config','--format','json','--no-path-resolution'],env=env))
+
+
+def test_setup_external_registration_build_and_dev_mount(tmp_path, monkeypatch):
+    from subprocess import CompletedProcess
+    import setup_project
+    from compose_project import compose_command
+    from test_policy_catalog_v3 import plugin
+
+    root = tmp_path / 'app'
+    root.mkdir()
+    (root / '.env.example').touch()
+    external = plugin(tmp_path / 'external policies', 'custom')
+    (external / 'Dockerfile').touch()
+    (external / 'compose.dev.yaml').touch()
+    monkeypatch.setattr(setup_project, 'docker_endpoint', lambda root: ('/test/engine.sock', 1000))
+    monkeypatch.setattr(setup_project.os, 'getuid', lambda: 1000)
+    calls = []
+
+    def run(cmd, cwd, *, capture=False, env=None):
+        if cmd[:2] == ['docker','info']:
+            return CompletedProcess(cmd, 0, stdout='fixture')
+        calls.append((cmd, env))
+        return CompletedProcess(cmd, 0, stdout=json.dumps({'services': {'policy': {
+            'image':'fixture', 'build': {'context': str(external)}}}}))
+
+    monkeypatch.setattr(setup_project, 'run_command', run)
+    selected = setup_project.setup(root, ['custom'], policy_sources=['custom=' + str(external)],
+                                   policy_dev=['custom'], connectors=[])
+    assert selected == ['custom']
+    build, env = calls[-1]
+    assert env['RC_HOST_POLICY_DIR'] == str(external)
+    assert build[-2:] == ['build', 'policy'] and str(external / 'compose.dev.yaml') in build
+    context = json.loads((root / '.setup/runtime.json').read_text())
+    assert context['policy_sources']['custom']['client_directory'] == '/workspace/policy-sources/custom'
+    assert str(root / '.setup/policy-mounts.json') in compose_command(root, ['up'])
+    mounts = json.loads((root / '.setup/policy-mounts.json').read_text())['services']['robot-control']['volumes']
+    assert len(mounts) == 1 and mounts[0]['source'] == str(external)
+    setup_project.setup(root, [], config_only=True, policy_dev=[])
+    assert json.loads((root / '.setup/runtime.json').read_text())['policy_dev'] == []

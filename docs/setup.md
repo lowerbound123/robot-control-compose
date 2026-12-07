@@ -29,7 +29,7 @@ setup 直接使用 PATH 上的 `python3`（3.9 或更高版本）和 Docker CLI�
 
 setup 先合并、验证，再以原子写入更新本机文件。既有值保留，发生变更的文件备份到 `.setup/backups/`，权限为 0600。配置、密钥、输出与运行账本都被 Git 和镜像构建上下文忽略。
 
-每个策略的 `compose.yaml` 只能有一个 `policy` 服务，必须显式指定 image。setup 对 build 声明构建镜像，直接复用已准备好的本地镜像，仅对缺少的预构建镜像执行 pull。相同 image tag 只有在 Dockerfile 内容、context、args、target 与其他有效输入一致时才能去重；不同输入报错。两个 Qwen 各有完整 build 声明与依赖锁，通过内容相同的私有依赖上下文共享镜像；单独选择 twostage 不依赖 single 的文件。
+每个策略的 `compose.yaml` 只能有一个 `policy` 服务，必须显式指定 image。setup 对 build 声明构建镜像，直接复用已准备好的本地镜像，仅对缺少的预构建镜像执行 pull。相同 image tag 只有在 Dockerfile 内容、context、args、target 与其他有效输入一致时才能去重；不同输入报错。两个 Qwen 各有独立镜像标签与依赖锁，相同的基础层可复用 Docker 构建缓存。twostage 可在自己的目录内单独构建。
 
 运行期间只使用准备好的本地 image ID。模型权重与外部 mount 目录应提前准备，setup 不下载权重、不访问供应商、不验证真实推理。
 
@@ -37,16 +37,19 @@ setup 先合并、验证，再以原子写入更新本机文件。既有值保�
 
 ### Qwen 内核镜像增量升级
 
-六个策略共用两个镜像。`qwen35_single`、`qwen35_twostage` 使用 `robot-control-compose-qwen35:local`。两个 history 和两个 A2 来源使用 `robot-control-compose-qwen35-history:local`。各 Dockerfile 在 Torch/CUDA 基础依赖之后读取独立的 `kernels/kernels.lock`。FLA 0.6.0 和 causal-conv1d 1.7.0 使用校验过 SHA256 的 wheel；后者匹配 Linux x86_64、CPython 3.11、Torch 2.10 和 CUDA 12。
+六个来源各自生成带完整策略源码的 runtime 镜像。单阶段和双阶段使用同一组基础依赖，history 和 A2 使用另一组。各 Dockerfile 在基础层之上读取本来源的 `kernels/kernels.lock`，其中 FLA 0.6.0 和 causal-conv1d 1.7.0 使用带 SHA-256 的 Linux x86_64 / CPython 3.11 / Torch 2.10 / CUDA 12 wheel。
 
-已有上述本地运行镜像时，可从现有标签一次性增量升级。按需要执行对应的一行。构建会先核对底座内的基础依赖锁，跳过原 wheelhouse 和 Torch/CUDA 安装，并把产物写回该共享标签。
+通常直接执行 `./scripts/build.sh qwen35_single` 或相应来源名称，Docker 自动复用依赖缓存。需要显式复用基础镜像时，从本次 Dockerfile 单独构建 `qwen-runtime-base` 阶段。例如在仓库根目录执行以下命令即可为两个旧 Qwen 共用一份基础镜像。
 
 ```bash
-./scripts/build.sh qwen35_single --build-arg QWEN_RUNTIME_BASE=robot-control-compose-qwen35:local
-./scripts/build.sh a2_optimized --build-arg QWEN_RUNTIME_BASE=robot-control-compose-qwen35-history:local
+docker buildx build --load --platform linux/amd64 --target qwen-runtime-base \
+  --build-context policy-deps=policy/qwen35_single/dependencies \
+  -t rc-qwen35-deps:local policy/qwen35_single
+./scripts/build.sh qwen35_single --build-arg QWEN_RUNTIME_BASE=rc-qwen35-deps:local
+./scripts/build.sh qwen35_twostage --build-arg QWEN_RUNTIME_BASE=rc-qwen35-deps:local
 ```
 
-首次构建或基础锁不匹配时，省略 `--build-arg`，由 Docker 按完整配方复用可用缓存。反复测试同一升级时，可先用 `docker tag` 为升级前的镜像保留一个固定标签，再将该标签作为 `QWEN_RUNTIME_BASE`。已加载的策略在下一次 `reload_policy <实例名>` 或策略切换时使用新镜像。
+A2/history 可按同一方法使用 `policy/qwen35_history` 和其 `dependencies`，为基础镜像另取标签。构建会核对依赖阶段标识及锁文件，并拒绝已有策略目录的运行镜像，以免旧源码随基础层进入新镜像。重建后执行 `reload_policy <实例名>` 或切换策略以加载新镜像。
 
 ## Git 文件约定
 
@@ -98,22 +101,18 @@ YAML 使用 1.2 语义，数据仍限于字符串、有限数字、布尔值、n
 
 ## 依赖镜像与只读源码
 
-默认部署将项目源码只读挂载到依赖镜像。RC、SDK、策略实现、Qwen vendor 及其补丁、启动和 anchor 脚本、Python 仿真程序和测试代码均从宿主读取。RC 镜像在安装锁定依赖后对 Textual 8.2.8 的 `Strip.divide` 应用全宽分割修复，构建时校验 Textual 版本和文件修改前后的 SHA256。
-
-RC 从 `/workspace/src` 导入，SDK 从 `/workspace/packages/policy-sdk/src` 导入。模型实现路径由各策略 Compose 声明，只有 Qwen 的 PYTHONPATH 包含 vendor；Pi05 使用镜像内锁定的官方 LeRobot。启动会验证声明的模块来源；目录缺失、不可读、来源错误都失败，不回退到旧安装包。所有源码 bind 都是只读且 `create_host_path: false`。字节码缓存统一写入容器 `/tmp/rc-pycache`，不会读取或写入宿主源码目录里的缓存。
+仓库开发模式的 RC、connector 和 anchor 使用基础 Compose 的源码挂载。内置 policy 镜像通过已安装 SDK 加载镜像内的业务代码。核心发行候选的基础服务也使用完整镜像，可从单独的部署目录启动。RC 的 Textual 8.2.8 补丁在依赖层构建时校验前后哈希。见 [发布指南](release.md)。
 
 | 修改内容 | 生效操作 |
 | --- | --- |
-| RC、SDK、基础 entrypoint 或 anchor | 正常 `down` 后重新 `up -d --no-build`，连同策略运行组一起重新创建 |
-| RC 的 Textual 依赖补丁 | `./scripts/build.sh rc` 构建镜像，下次重新创建 RC 时生效 |
-| 策略 main.py 或实现包 | `policy switch <当前策略>`；在链中则 `policy switch <当前链>` |
-| Qwen vendor 或 Transformers 补丁 | 重新 switch，创建新的策略容器 |
-| Python ROS 仿真程序 | 重新创建 ros-sim 容器 |
-| 第三方依赖、Python/CUDA/系统环境 | 修改对应依赖声明并重建相关镜像 |
-| connector 实现 | 通过命名 profile 执行 `connector switch <名称>`，或正常 down/up 重新创建连接 |
-| ROS 消息定义 | 重建 ACOne connector 镜像，重新编译消息包 |
+| 已启用 `--policy-dev` 的来源代码 | 冷重载目标实例，或重新切换当前组 |
+| 镜像模式的策略源码、vendor、依赖、补丁 | 重建对应策略镜像，冷重载实例或切换当前组 |
+| policy SDK | 重建 SDK wheel 及依赖该 wheel 的策略镜像 |
+| 源模式 RC 或 anchor 脚本 | 正常 down 后重新创建基础服务 |
+| 发行版 RC、connector、anchor | 构建候选，并执行发行版切换 |
+| ROS 消息定义 | 重新构建对应 connector 消息包与镜像 |
 
-首次迁移需要一次完整构建：先用原部署的 `./scripts/compose.sh down` 正常收尾，再更新源码、执行 `./setup.sh --policies <需要的策略>` 和 `./scripts/compose.sh build ipc-anchor robot-control`，最后使用原有 Compose 覆盖参数 `up -d --no-build`。两个 Qwen 仍按相同构建输入去重。以后普通源码修改无需 setup/build。迁移前的旧镜像仍含旧实现，不能作为“源码已外置”的验收镜像。
+在仓库执行 `./setup.sh --policies example` 准备 example 镜像。新增或取消开发覆盖分别使用 `--policy-dev example`、`--image-only`，然后按范围冷重载。外部来源注册、目录映射和保存位置见 [策略来源](policy-sources.md)。
 
 不会监视文件或主动替换已导入模块；运行中编辑源码不保证立即生效。整组切换先证明完整旧组退出，实例冷重载按目标实例取得退出证明。
 

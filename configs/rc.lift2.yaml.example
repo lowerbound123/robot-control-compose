@@ -11,6 +11,7 @@ connector_directory: ../connector
 robot:
   profile: lift2
 policy_directory: ../policy
+policy_sources: {} # 可登记来源名到宿主机绝对目录，运行 setup 后冷启动生效。
 startup_policy: null # Connect and inspect first; select a policy explicitly.
 outputs_directory: ../outputs
 safety:

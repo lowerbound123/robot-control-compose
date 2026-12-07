@@ -413,17 +413,25 @@ def safe_video_path(root, relative):
     return current
 
 
-def segments(root):
+def segments(root, *, unavailable=None):
     """Only a complete index record proves that a segment was sealed."""
     records, seen = [], set()
     with (Path(root) / INDEX).open(encoding='utf-8') as source:
         for line in source:
+            if not line.endswith('\n'):
+                break  # The writer has not committed this index line.
             try: entry = json.loads(line)
             except ValueError:
-                # A crash can leave a partial last index line, never a segment.
-                if not line.endswith('\n'): break
                 raise ValueError('corrupt video segment index') from None
-            if entry.get('event') == 'video.unavailable': continue
+            if entry.get('event') == 'video.unavailable':
+                if (entry.get('stream') not in ('samples', 'observations') or
+                        not isinstance(entry.get('camera'), str) or
+                        not re.fullmatch(r'[A-Za-z0-9_-]+', entry['camera']) or
+                        type(entry.get('frames')) is not int or entry['frames'] <= 0):
+                    raise ValueError('invalid unavailable stream index')
+                if unavailable is not None:
+                    unavailable[(entry['stream'], entry['camera'])] = entry['frames']
+                continue
             if entry.get('event') != 'video.segment' or entry.get('storage') != STORAGE:
                 raise ValueError('unsupported video segment index')
             name = entry['file']

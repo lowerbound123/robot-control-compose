@@ -276,8 +276,7 @@ class RecordingIngress:
 
     def log(self, entry, *, compose_stderr=False):
         try:
-            return self._enqueue('log', entry, stream='compose_stderr' if compose_stderr else None,
-                                 priority='llm_failure.' in str(entry.get('message','')))
+            return self._enqueue('log', entry, stream='compose_stderr' if compose_stderr else None)
         except Exception:
             self._snapshot_failed()
             return False
@@ -302,12 +301,14 @@ class RecordingIngress:
 
     def policy_event(self, data):
         if data.get('event') == 'policy.stdout':
-            return self.event('events', data, priority='llm_failure.' in str(data.get('message','')))
+            return self.event('events', data)
+        if data.get('event') == 'policy.event':
+            return self.event('policy_events', data, priority=True)
         return self.event('policy', data)
 
     def policy_event_owned(self, data):
         # _emit_inference_trace already snapshots every mutable container.
-        if data.get('event') == 'policy.stdout': return self.policy_event(data)
+        if data.get('event') in ('policy.stdout', 'policy.event'): return self.policy_event(data)
         return self.event('policy', data, owned=True)
 
     def control_attempt(self, data):

@@ -1,160 +1,178 @@
 {
-  "source_commit": "617449fbbf0ca2a821ba25e1545c651037250c86",
+  "source_repository": "https://github.com/Sage-PhysicalAI/SageVLA-A-series",
+  "source_commit": "3a6b7a46aa479dd0b6a3af6a59ada366b3e34dd8",
+  "source_license": "CC-BY-NC-SA-4.0; see file-level Apache notices",
   "files": {
+    "lerobot/__init__.py": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "robot-control-compose"
+    },
+    "lerobot/configs/__init__.py": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "robot-control-compose"
+    },
     "lerobot/configs/policies.py": {
+      "sha256": "5fa5c1e5bc7e267f7c53a8e92b3986919ccdddfe833050272015bd0fba5328de",
       "source": "src/lerobot/configs/policies.py",
+      "source_commit": "3a6b7a46aa479dd0b6a3af6a59ada366b3e34dd8",
       "source_sha256": "af4b59a572e403e301f65860f2509b5d95ef336104a041d94f1932d271deb71a",
-      "vendored_sha256": "9bf1780fd796f1b730946f829788817dfc170aebac612dcb95532dc6724d43a2",
-      "modified": true
+      "adaptation": "defer optional optimizer annotations"
     },
     "lerobot/configs/types.py": {
+      "sha256": "1354e7d24b19d5d4970064104f76d8c85570c204bf2d09e2b4402f93a994ad99",
       "source": "src/lerobot/configs/types.py",
-      "source_sha256": "1354e7d24b19d5d4970064104f76d8c85570c204bf2d09e2b4402f93a994ad99",
-      "vendored_sha256": "1354e7d24b19d5d4970064104f76d8c85570c204bf2d09e2b4402f93a994ad99",
-      "modified": false
-    },
-    "lerobot/policies/qwen3_5vla_ki/configuration_qwen3_5vla_ki.py": {
-      "source": "src/lerobot/policies/qwen3_5vla_ki/configuration_qwen3_5vla_ki.py",
-      "source_sha256": "82bd885b3a59a2ca755beaf7a28951e89a9bea83a13c7e3a95a339034024b7b3",
-      "vendored_sha256": "154e3d8bb58481613884b5bcfd211161dcb1ae2b1db7bccabb7e0e646f05ee92",
-      "modified": true
-    },
-    "lerobot/policies/qwen3_5vla_ki_wan/configuration_qwen3_5vla_ki_wan.py": {
-      "source": "src/lerobot/policies/qwen3_5vla_ki_wan/configuration_qwen3_5vla_ki_wan.py",
-      "source_sha256": "fac53d782807f37360fb26d4e72208875684dc704a7f5a2e1f7f68460b91ed42",
-      "vendored_sha256": "548aafd0f6c3c865c9dcdd5da8fda83415fd88b19cc47bea0e5413e0f4148a66",
-      "modified": true
-    },
-    "lerobot/policies/qwen3_5vla_ki/modeling_qwen3_5vla_ki.py": {
-      "source": "src/lerobot/policies/qwen3_5vla_ki/modeling_qwen3_5vla_ki.py",
-      "source_sha256": "eef0b9a2e1b40f905bf5278928b926a2410a50aadc8438eb594c93ba1a503dc8",
-      "vendored_sha256": "ec240eb1d4a217159661551fa5ecc325c72e69f874aedcf3d73a31f53aa5c5b5",
-      "modified": true
-    },
-    "lerobot/policies/qwen3_5vla_ki/modeling_qwen3_5vla_ki_opt.py": {
-      "source": "src/lerobot/policies/qwen3_5vla_ki/modeling_qwen3_5vla_ki_opt.py",
-      "source_sha256": "ccf08b70723b68ad988b64d66a6d9dec8b8fde0fb817d976f7c243d78a2ac19c",
-      "vendored_sha256": "ccf08b70723b68ad988b64d66a6d9dec8b8fde0fb817d976f7c243d78a2ac19c",
-      "modified": false
-    },
-    "lerobot/policies/qwen3_5vla_ki/action_tokens.py": {
-      "source": "src/lerobot/policies/qwen3_5vla_ki/action_tokens.py",
-      "source_sha256": "1e3d62082f55ecb1dcf7a2080d282562fa28f488b65a1cde281947e3d0eb06ff",
-      "vendored_sha256": "1e3d62082f55ecb1dcf7a2080d282562fa28f488b65a1cde281947e3d0eb06ff",
-      "modified": false
-    },
-    "lerobot/policies/qwen3_5vla_ki_wan/modeling_qwen3_5vla_ki_wan_opt.py": {
-      "source": "src/lerobot/policies/qwen3_5vla_ki_wan/modeling_qwen3_5vla_ki_wan_opt.py",
-      "source_sha256": "85e88ba3ff385ba2d670ca0f6ffa9a8a8736832ac33a07595705a84c94eb7b26",
-      "vendored_sha256": "85e88ba3ff385ba2d670ca0f6ffa9a8a8736832ac33a07595705a84c94eb7b26",
-      "modified": false
-    },
-    "lerobot/policies/qwen3_5vla_ki_wan/modeling_qwen3_5vla_ki_wan.py": {
-      "source": "src/lerobot/policies/qwen3_5vla_ki_wan/modeling_qwen3_5vla_ki_wan.py",
-      "source_sha256": "f2a9bafc20a82c7a9f41cca3199bfd94cc196ba30e79288eeebefc757e66fcd6",
-      "vendored_sha256": "6f17f97ed9a87fbcc5352836e1f130438d9fc1190a53375d7612ad4fe1e75365",
-      "modified": true
-    },
-    "lerobot/policies/pretrained.py": {
-      "source": "src/lerobot/policies/pretrained.py",
-      "source_sha256": "4d5a42bd475c7beca2ec899b7fcf7a0d890edc4234d143e4397c9999edafc39e",
-      "vendored_sha256": "c4278b72a333400eab869d02e22602b7b1863a522d2c96acfe77a549d1365dbf",
-      "modified": true
-    },
-    "lerobot/policies/utils.py": {
-      "source": "src/lerobot/policies/utils.py",
-      "source_sha256": "f408fe51eaa835c51968ae70300d79a6d5941d8c86dc609de144288e544e655e",
-      "vendored_sha256": "f408fe51eaa835c51968ae70300d79a6d5941d8c86dc609de144288e544e655e",
-      "modified": false
-    },
-    "lerobot/utils/utils.py": {
-      "source": "src/lerobot/utils/utils.py",
-      "source_sha256": "9f66510cb1e5ea5635d9562c74cfee12876de642321ec307d1a73958c16dc9fc",
-      "vendored_sha256": "da8a097ceca078eecc88dfd84b10ca64dabd8490445fb4d3bbb154c528ed3a6e",
-      "modified": true
-    },
-    "lerobot/utils/hub.py": {
-      "source": "src/lerobot/utils/hub.py",
-      "source_sha256": "1981583e520bc73e221491459694d58ad1c1370537bf280968493b31c8e2c51f",
-      "vendored_sha256": "1981583e520bc73e221491459694d58ad1c1370537bf280968493b31c8e2c51f",
-      "modified": false
-    },
-    "lerobot/utils/constants.py": {
-      "source": "src/lerobot/utils/constants.py",
-      "source_sha256": "237bfdef02bd7b82f078c53098640db54f1bafb81727a8fb9afd2b02ddc92fb0",
-      "vendored_sha256": "237bfdef02bd7b82f078c53098640db54f1bafb81727a8fb9afd2b02ddc92fb0",
-      "modified": false
-    },
-    "lerobot/utils/loss_utils.py": {
-      "source": "src/lerobot/utils/loss_utils.py",
-      "source_sha256": "6f6367d632841de4e07f41d51389d49b09e677c2aabbd5d17df34514baf3afb2",
-      "vendored_sha256": "509924f11f4abb716259cb833b72199baffae459173043e656ddbb233a2088aa",
-      "modified": true
-    },
-    "lerobot/transforms/core.py": {
-      "source": "src/lerobot/transforms/core.py",
-      "source_sha256": "ef0633094a617f869f58294c86a1fac93d71af55b7de5daaed386cb9df31b10c",
-      "vendored_sha256": "7732ff20270a9861dbe64fd2dcc81de7f0e8a632a0640b4d4ad3997ff73216dc",
-      "modified": true
-    },
-    "lerobot/transforms/utils.py": {
-      "source": "src/lerobot/transforms/utils.py",
-      "source_sha256": "742fceb01a0cb4ebc5aac4b6030b6c978a5d9176a3359ee2deba6ced9906e617",
-      "vendored_sha256": "742fceb01a0cb4ebc5aac4b6030b6c978a5d9176a3359ee2deba6ced9906e617",
-      "modified": false
-    },
-    "lerobot/transforms/constants.py": {
-      "source": "src/lerobot/transforms/constants.py",
-      "source_sha256": "d57b18704eb071445c31e43c706e11226c47f0a0d5830c872f5a82e6f407b990",
-      "vendored_sha256": "d57b18704eb071445c31e43c706e11226c47f0a0d5830c872f5a82e6f407b990",
-      "modified": false
-    },
-    "lerobot/policies/qwen3_5vla_ki/transform_qwen3_5vla_ki.py": {
-      "source": "src/lerobot/policies/qwen3_5vla_ki/transform_qwen3_5vla_ki.py",
-      "source_sha256": "22f31c803fd04b5a752f7f6dd9a1fd9ac429b0ceb2db41809677ed24bb1067f0",
-      "vendored_sha256": "6ab1d3e72a0012972e1a5293a06ab0c0a8135ba2fa1e0e4d64f94ebd90b15e04",
-      "modified": true
+      "source_commit": "3a6b7a46aa479dd0b6a3af6a59ada366b3e34dd8",
+      "source_sha256": "1354e7d24b19d5d4970064104f76d8c85570c204bf2d09e2b4402f93a994ad99"
     },
     "lerobot/dataset_schemas/__init__.py": {
+      "sha256": "75d8f8bb05900b1c421d2114966446b047f2d35fa7e868c27c55aec0d8a65548",
       "source": "src/lerobot/dataset_schemas/__init__.py",
-      "source_sha256": "75d8f8bb05900b1c421d2114966446b047f2d35fa7e868c27c55aec0d8a65548",
-      "vendored_sha256": "75d8f8bb05900b1c421d2114966446b047f2d35fa7e868c27c55aec0d8a65548",
-      "modified": false
-    },
-    "lerobot/dataset_schemas/schema.py": {
-      "source": "src/lerobot/dataset_schemas/schema.py",
-      "source_sha256": "fb6f241ef417aa53ed06c64ca91fcd82eab05bfa3fbf733cc974ada81ed3b521",
-      "vendored_sha256": "fb6f241ef417aa53ed06c64ca91fcd82eab05bfa3fbf733cc974ada81ed3b521",
-      "modified": false
-    },
-    "lerobot/dataset_schemas/registry.py": {
-      "source": "src/lerobot/dataset_schemas/registry.py",
-      "source_sha256": "34ce93d687d8ceb6532ecd3279cc01cfd8d8c6ec0968f272524d2d32fb7acbbc",
-      "vendored_sha256": "34ce93d687d8ceb6532ecd3279cc01cfd8d8c6ec0968f272524d2d32fb7acbbc",
-      "modified": false
-    },
-    "lerobot/dataset_schemas/presets.py": {
-      "source": "src/lerobot/dataset_schemas/presets.py",
-      "source_sha256": "e5ad4baa5816a2e17a27b614de9ac38114473309a027efa1fa267560ae2c7a79",
-      "vendored_sha256": "e5ad4baa5816a2e17a27b614de9ac38114473309a027efa1fa267560ae2c7a79",
-      "modified": false
+      "source_commit": "3a6b7a46aa479dd0b6a3af6a59ada366b3e34dd8",
+      "source_sha256": "75d8f8bb05900b1c421d2114966446b047f2d35fa7e868c27c55aec0d8a65548"
     },
     "lerobot/dataset_schemas/configs/arx_acone.yaml": {
+      "sha256": "d69bdf125cff4be0e25b7b5a04c021a3690e2b0f8d9558a02f7f981fef69fa84",
       "source": "src/lerobot/dataset_schemas/configs/arx_acone.yaml",
-      "source_sha256": "d69bdf125cff4be0e25b7b5a04c021a3690e2b0f8d9558a02f7f981fef69fa84",
-      "vendored_sha256": "d69bdf125cff4be0e25b7b5a04c021a3690e2b0f8d9558a02f7f981fef69fa84",
-      "modified": false
+      "source_commit": "3a6b7a46aa479dd0b6a3af6a59ada366b3e34dd8",
+      "source_sha256": "d69bdf125cff4be0e25b7b5a04c021a3690e2b0f8d9558a02f7f981fef69fa84"
+    },
+    "lerobot/dataset_schemas/presets.py": {
+      "sha256": "e5ad4baa5816a2e17a27b614de9ac38114473309a027efa1fa267560ae2c7a79",
+      "source": "src/lerobot/dataset_schemas/presets.py",
+      "source_commit": "3a6b7a46aa479dd0b6a3af6a59ada366b3e34dd8",
+      "source_sha256": "e5ad4baa5816a2e17a27b614de9ac38114473309a027efa1fa267560ae2c7a79"
+    },
+    "lerobot/dataset_schemas/registry.py": {
+      "sha256": "34ce93d687d8ceb6532ecd3279cc01cfd8d8c6ec0968f272524d2d32fb7acbbc",
+      "source": "src/lerobot/dataset_schemas/registry.py",
+      "source_commit": "3a6b7a46aa479dd0b6a3af6a59ada366b3e34dd8",
+      "source_sha256": "34ce93d687d8ceb6532ecd3279cc01cfd8d8c6ec0968f272524d2d32fb7acbbc"
+    },
+    "lerobot/dataset_schemas/schema.py": {
+      "sha256": "fb6f241ef417aa53ed06c64ca91fcd82eab05bfa3fbf733cc974ada81ed3b521",
+      "source": "src/lerobot/dataset_schemas/schema.py",
+      "source_commit": "e6fc904f9edbfb14532e97095fc2372202517f76",
+      "source_sha256": "fb6f241ef417aa53ed06c64ca91fcd82eab05bfa3fbf733cc974ada81ed3b521"
+    },
+    "lerobot/policies/__init__.py": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "robot-control-compose"
+    },
+    "lerobot/policies/pretrained.py": {
+      "sha256": "9c3a736f602443f31d78f7a19d75642ed387251139db635c99eb4db52177abcf",
+      "source": "src/lerobot/policies/pretrained.py",
+      "source_commit": "3a6b7a46aa479dd0b6a3af6a59ada366b3e34dd8",
+      "source_sha256": "4d5a42bd475c7beca2ec899b7fcf7a0d890edc4234d143e4397c9999edafc39e",
+      "adaptation": "exclude training upload helpers"
     },
     "lerobot/policies/qwen3_5vla/transformers_replace/models/qwen3_5/modeling_qwen3_5.py": {
-      "source": "src/lerobot/policies/qwen3_5vla/transformers_replace/models/qwen3_5/modeling_qwen3_5.py",
+      "sha256": "771e1d90119727d817d87ae5b8095ddbe6a11f2eb2fb123aaa55abdfc109f11f",
+      "source": "src/lerobot/policies/internvla_a1_5/transformers_replace/models/qwen3_5/modeling_qwen3_5.py",
+      "source_commit": "e6fc904f9edbfb14532e97095fc2372202517f76",
       "source_sha256": "f4367e60c2d79c9e501a6163043df2cc9597ea78fbbfb17cdb909c5f3e0155e4",
-      "vendored_sha256": "80014be881351920dd9f97e3c6208b99b6ef13bc94ca0268220c2b5064c65d4f",
-      "modified": true
+      "adaptation": "allocate three recurrent/chunk buffers directly on input device"
+    },
+    "lerobot/policies/qwen3_5vla_ki/__init__.py": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "robot-control-compose"
+    },
+    "lerobot/policies/qwen3_5vla_ki/action_tokens.py": {
+      "sha256": "86f0d232e75ee413e9284c36f6b552cae51094437644cd9cc4f63ff5a909b44f",
+      "source": "src/lerobot/policies/internvla_a1_5/action_tokens.py",
+      "source_commit": "3a6b7a46aa479dd0b6a3af6a59ada366b3e34dd8",
+      "source_sha256": "86f0d232e75ee413e9284c36f6b552cae51094437644cd9cc4f63ff5a909b44f"
+    },
+    "lerobot/policies/qwen3_5vla_ki/modeling_qwen3_5vla_ki.py": {
+      "sha256": "1b8149f886b91bd75eb8610fcad41355707ad2f8dd4ca96794881901fdaf0b86",
+      "source": "src/lerobot/policies/internvla_a1_5/modeling_internvla_a1_5.py",
+      "source_commit": "3a6b7a46aa479dd0b6a3af6a59ada366b3e34dd8",
+      "source_sha256": "3c499b6979691b148bce55db85b30760bd40b3b8ed418203a66609ff34c0dd2c",
+      "adaptation": "extract the public checkpoint backbone and prefix for action-only inference"
+    },
+    "lerobot/policies/qwen3_5vla_ki/transform_qwen3_5vla_ki.py": {
+      "sha256": "49e15f10da7b20346ce5a49c8443207004fc252df7a58226a2b01d7724efe967",
+      "source": "src/lerobot/policies/internvla_a1_5/transform_internvla_a1_5.py",
+      "source_commit": "3a6b7a46aa479dd0b6a3af6a59ada366b3e34dd8",
+      "source_sha256": "631ffda5d48464324c86dbcb3d18e234a3139ee2060861faf8fca4f42518fb82",
+      "adaptation": "use checkpoint chat identity, skip training dataset modules and padding-slot rewrite"
+    },
+    "lerobot/policies/qwen3_5vla_ki_wan/__init__.py": {
+      "sha256": "4a7f6d8b83ed5063c0c913df0ace2e0718eddf4d4adc61c1f7077a139195f367",
+      "origin": "robot-control-compose"
+    },
+    "lerobot/policies/qwen3_5vla_ki_wan/configuration_qwen3_5vla_ki_wan.py": {
+      "sha256": "d4de1f2d2b8e83632912a36f93deafc966f27c2b319310add15b234708406392",
+      "source": "src/lerobot/policies/internvla_a1_5/configuration_internvla_a1_5.py",
+      "source_commit": "3a6b7a46aa479dd0b6a3af6a59ada366b3e34dd8",
+      "source_sha256": "9afc4eba57f79fd10aa7f3c988a09447055963081338d7e6f59e0dba44441e99",
+      "adaptation": "preserve legacy config registration, defaults and stride, remove training presets"
+    },
+    "lerobot/policies/qwen3_5vla_ki_wan/modeling_qwen3_5vla_ki_wan.py": {
+      "sha256": "dc56954f676318e0cc6d15d73212e237628c26b8908ba06f338b92c77cf2e6a0",
+      "source": "src/lerobot/policies/internvla_a1_5/modeling_internvla_a1_5.py",
+      "source_commit": "3a6b7a46aa479dd0b6a3af6a59ada366b3e34dd8",
+      "source_sha256": "3c499b6979691b148bce55db85b30760bd40b3b8ed418203a66609ff34c0dd2c",
+      "adaptation": "select the optimized action-only policy, preserve legacy class and state_dict names"
+    },
+    "lerobot/policies/qwen3_5vla_ki_wan/modeling_qwen3_5vla_ki_wan_opt.py": {
+      "sha256": "46ce05bdf9a9823799658bfc455870b4f24ad669dcda6bd4ebc797fe1e640563",
+      "source": "src/lerobot/policies/internvla_a1_5/modeling_internvla_a1_5_optimized.py",
+      "source_commit": "3a6b7a46aa479dd0b6a3af6a59ada366b3e34dd8",
+      "source_sha256": "e7bb04dc4a1cb83e5c032f8a02623da044b1c2621e9603f9e74d7a5bedee3572",
+      "adaptation": "use the local legacy-compatible module and class names"
+    },
+    "lerobot/policies/utils.py": {
+      "sha256": "f408fe51eaa835c51968ae70300d79a6d5941d8c86dc609de144288e544e655e",
+      "source": "src/lerobot/policies/utils.py",
+      "source_commit": "3a6b7a46aa479dd0b6a3af6a59ada366b3e34dd8",
+      "source_sha256": "f408fe51eaa835c51968ae70300d79a6d5941d8c86dc609de144288e544e655e"
+    },
+    "lerobot/transforms/__init__.py": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "robot-control-compose"
+    },
+    "lerobot/transforms/constants.py": {
+      "sha256": "d57b18704eb071445c31e43c706e11226c47f0a0d5830c872f5a82e6f407b990",
+      "source": "src/lerobot/transforms/constants.py",
+      "source_commit": "3a6b7a46aa479dd0b6a3af6a59ada366b3e34dd8",
+      "source_sha256": "d57b18704eb071445c31e43c706e11226c47f0a0d5830c872f5a82e6f407b990"
+    },
+    "lerobot/transforms/core.py": {
+      "sha256": "9d413ad2bc916c341b2cbd46b62845fcf6ae96f155828447089d03d01879ca23",
+      "source": "src/lerobot/transforms/core.py",
+      "source_commit": "3a6b7a46aa479dd0b6a3af6a59ada366b3e34dd8",
+      "source_sha256": "4f0871a3e4e0cf8cbee99f8e6f789955b5ce03b5b726036a81bb3df72a274f8c",
+      "adaptation": "select public image and normalization transforms without training dataset dependencies"
+    },
+    "lerobot/transforms/utils.py": {
+      "sha256": "efdaebabaf30c81133e67f6fd9baacb4479fe5144a454a02131c8ea7f60704ad",
+      "source": "src/lerobot/transforms/utils.py",
+      "source_commit": "3a6b7a46aa479dd0b6a3af6a59ada366b3e34dd8",
+      "source_sha256": "c628a81d1f4bb9f08b1cb4946bf77e8aa9cda00d49ead1036c52e2639fd942e4",
+      "adaptation": "inference tensor helpers"
+    },
+    "lerobot/utils/__init__.py": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "robot-control-compose"
+    },
+    "lerobot/utils/constants.py": {
+      "sha256": "237bfdef02bd7b82f078c53098640db54f1bafb81727a8fb9afd2b02ddc92fb0",
+      "source": "src/lerobot/utils/constants.py",
+      "source_commit": "3a6b7a46aa479dd0b6a3af6a59ada366b3e34dd8",
+      "source_sha256": "237bfdef02bd7b82f078c53098640db54f1bafb81727a8fb9afd2b02ddc92fb0"
+    },
+    "lerobot/utils/hub.py": {
+      "sha256": "1981583e520bc73e221491459694d58ad1c1370537bf280968493b31c8e2c51f",
+      "source": "src/lerobot/utils/hub.py",
+      "source_commit": "3a6b7a46aa479dd0b6a3af6a59ada366b3e34dd8",
+      "source_sha256": "1981583e520bc73e221491459694d58ad1c1370537bf280968493b31c8e2c51f"
+    },
+    "lerobot/utils/utils.py": {
+      "sha256": "312fb14c7c9cb4ff5ec0b168d137c131b3e52b7d17ac37521bf0fda24470ef22",
+      "source": "src/lerobot/utils/utils.py",
+      "source_commit": "3a6b7a46aa479dd0b6a3af6a59ada366b3e34dd8",
+      "source_sha256": "9f66510cb1e5ea5635d9562c74cfee12876de642321ec307d1a73958c16dc9fc",
+      "adaptation": "device and display helpers"
     }
-  },
-  "adapter_sources": {
-    "deploydev/models/qwen35.py": "55cdb2829de0c146400ace6bd68f3ac3c9b84a94946486f632439e9bc808f282",
-    "deploydev/models/common.py": "f496f85558570905760d1f1744b1706e46226e30202112feaffbc174971dc4d4",
-    "tutorials/1.installation.md": "2d249f55adbf13b337639e77ae1e5e4f1a1bc40592b1697dec4876b0d8f9d815"
   }
 }

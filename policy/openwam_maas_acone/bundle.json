@@ -1,0 +1,18 @@
+{
+  "bundle_version": 1,
+  "source_id": "openwam_maas_acone",
+  "policy_version": "0.1.0",
+  "sdk_requirement": "==0.19.0",
+  "required_capabilities": [],
+  "entry_file": "main.py",
+  "image_policy_root": "/workspace/policy/openwam_maas_acone",
+  "config_schema_version": 0,
+  "migration_entry": null,
+  "contract_entry": "tests/contract_case.py:build_case",
+  "assets": [
+    {
+      "kind": "network",
+      "description": "Inference provider configured by the policy"
+    }
+  ]
+}

@@ -1,0 +1,132 @@
+name: Change-scoped checks
+on: pull_request
+permissions:
+  contents: read
+
+jobs:
+  scope:
+    runs-on: ubuntu-24.04
+    outputs:
+      policies: ${{ steps.scope.outputs.policies }}
+      core: ${{ steps.scope.outputs.core }}
+      sdk: ${{ steps.scope.outputs.sdk }}
+      web: ${{ steps.scope.outputs.web }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 scripts/release/ci_scope.py "$BASE_SHA" --output "$GITHUB_OUTPUT"
+
+  policy:
+    needs: scope
+    if: needs.scope.outputs.policies != '[]'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        source: ${{ fromJSON(needs.scope.outputs.policies) }}
+    env:
+      SOURCE: ${{ matrix.source }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select the source's Python minor for offline callbacks
+        id: interpreter
+        run: |
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          import os, re
+          recipe = (Path('policy') / os.environ['SOURCE'] / 'Dockerfile').read_text()
+          base = re.search(r'^FROM\s+python:(\d+\.\d+)', recipe, re.MULTILINE | re.IGNORECASE)
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              print('version=' + (base.group(1) if base else '3.11'), file=out)
+          PYTHON
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ steps.interpreter.outputs.version }}
+      - name: Install the SDK wheel and offline test substitutes
+        run: |
+          python scripts/release/build_wheels.py --project policy-sdk --output "$RUNNER_TEMP/wheels"
+          python -m venv "$RUNNER_TEMP/contract"
+          "$RUNNER_TEMP/contract/bin/python" -m pip install "$RUNNER_TEMP"/wheels/*.whl pytest ruamel.yaml==0.19.1 packaging pillow scipy msgpack websockets==15.0.1 httpx2
+      - name: Check the isolated copy and source-owned tests
+        run: |
+          python="$RUNNER_TEMP/contract/bin/python"
+          "$python" scripts/release/check_policy.py --path "policy/$SOURCE" --level callbacks
+          mkdir "$RUNNER_TEMP/policy"
+          cp -R "policy/$SOURCE" "$RUNNER_TEMP/policy/$SOURCE"
+          cd "$RUNNER_TEMP/policy/$SOURCE"
+          PYTHONPATH="$PWD/src:$PWD/vendor" "$python" -m pytest --confcutdir="$PWD" -q -rs tests
+
+  sdk:
+    needs: scope
+    if: needs.scope.outputs.sdk == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          python scripts/release/build_wheels.py --project policy-sdk --output "$RUNNER_TEMP/wheels"
+          python -m pip install pytest ruamel.yaml==0.19.1 "$RUNNER_TEMP"/wheels/*.whl
+          python -m pytest -q -c policy-contract-tests/pytest.ini policy-contract-tests/test_sdk_install.py policy-contract-tests/test_bundle_contract.py policy-contract-tests/test_release_contents.py
+
+  core:
+    needs: scope
+    if: needs.scope.outputs.core != '[]'
+    runs-on: ubuntu-24.04-arm
+    env:
+      TEST_FILES: ${{ needs.scope.outputs.core }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the free-threaded test runtime and current SDK wheels
+        run: |
+          docker build --target test -f docker/rc.Dockerfile -t rc-pr:test .
+          python3 scripts/release/build_wheels.py --project policy-sdk --project connector-sdk --output "$RUNNER_TEMP/wheels"
+      - name: Run selected tests
+        run: |
+          docker run --rm --network none --env TEST_FILES \
+            -v "$GITHUB_WORKSPACE:/repo:ro" -v "$RUNNER_TEMP/wheels:/wheels:ro" -w /repo \
+            -e PYTHONPATH=/repo/src:/repo/packages/policy-sdk/src:/repo/packages/connector-sdk/src \
+            --entrypoint sh rc-pr:test -ec '
+              python3 -m pip install --no-index --no-deps /wheels/*.whl
+              python3 -c "import json, os, pytest; raise SystemExit(pytest.main([\"-p\",\"pytest_asyncio.plugin\",\"-p\",\"no:cacheprovider\",\"-q\",\"-rs\",*json.loads(os.environ[\"TEST_FILES\"])]))"
+            '
+
+  web:
+    needs: scope
+    if: needs.scope.outputs.web == 'true'
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: webui
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Run affected Vitest and changed browser specs
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          npm test -- --changed "$BASE_SHA" --passWithNoTests
+          mapfile -d '' specs < <(git diff --relative --diff-filter=AM --name-only -z "$BASE_SHA...HEAD" -- 'tests/e2e/*.spec.ts')
+          if ((${#specs[@]})); then
+            npx playwright install --with-deps chromium
+            npm run test:e2e -- "${specs[@]}"
+          fi

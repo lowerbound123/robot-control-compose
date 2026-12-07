@@ -12,7 +12,8 @@ from test_openwam_maas import ROOT, SOURCES
 @pytest.mark.parametrize('source', SOURCES)
 def test_source_is_discovered_and_keeps_its_own_network(tmp_path, monkeypatch, source):
     monkeypatch.syspath_prepend(str(ROOT / 'scripts'))
-    from config_files import configuration_updates, write_updates
+    from policy_migration_helpers import migration_updates as configuration_updates
+    from config_files import write_updates
     from config_validation import validate_documents
     from setup_project import select_policies
     from test_scope import POLICIES, suite
@@ -39,10 +40,10 @@ def test_source_is_discovered_and_keeps_its_own_network(tmp_path, monkeypatch, s
         pytest.skip('Docker Compose CLI required')
     model = json.loads(subprocess.check_output(
         ['docker', 'compose', '--env-file', '/dev/null', '-f', str(folder / 'compose.yaml'), 'config', '--format', 'json'],
-        env=dict(os.environ, OPENWAM_NETWORK=source + '_test')))
+        env=dict(os.environ, OPENWAM_NETWORK=source + '_test', RC_SDK_WHEELS=str(tmp_path / 'wheels'))))
     assert set(model['services']) == {'policy'}
     assert model['networks']['openwam']['name'] == source + '_test'
     assert model['networks']['openwam']['external'] is True
     service = model['services']['policy']
-    assert service['image'] == 'robot-control-compose-openwam-maas:local'
+    assert service['image'] == f'robot-control-compose-{source.replace("_", "-")}:local'
     assert service['environment']['PYTHONPATH'] == f'/workspace/policy/{source}/src'

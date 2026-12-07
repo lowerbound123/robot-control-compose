@@ -1,16 +1,28 @@
-# Inference subset; numerical transform bodies retain their source implementation.
 from __future__ import annotations
-import abc
-import logging
+
+from typing import Any, Optional, runtime_checkable
 from dataclasses import dataclass, field, replace
-from typing import Any, Optional
+
+import abc
+import bisect
 import draccus
-import numpy as np
+import json
+import logging
+import random
+from pathlib import Path
 import torch
-from lerobot.transforms.utils import resize_with_pad, resize_to_long_side
-from lerobot.dataset_schemas import get_schema
+import numpy as np
+
+
+
+from lerobot.transforms.utils import resize_center_crop, resize_to_long_side, resize_with_pad
 from lerobot.utils.constants import OBS_IMAGE, OBS_IMAGES, OBS_STATE, ACTION
+
+from lerobot.dataset_schemas import get_schema
+
+
 DataDict = dict[str, Any]
+
 
 class DataTransformFn(draccus.ChoiceRegistry, abc.ABC):
     @abc.abstractmethod
@@ -109,13 +121,11 @@ class RemapImageKeyTransformFn(DataTransformFn):
         for old_key, new_key in self.mapping.items():
             data[new_key] = data.pop(old_key)
             data[f"{new_key}_mask"] = torch.tensor(True)
-        # create missing keys if necessary
-        if len(self.mapping) < 3:
-            data[f"{OBS_IMAGES}.image2"] = torch.ones_like(data[f"{OBS_IMAGES}.image0"])
-            data[f"{OBS_IMAGES}.image2_mask"] = torch.tensor(False)
-        if len(self.mapping) < 2:
-            data[f"{OBS_IMAGES}.image1"] = torch.ones_like(data[f"{OBS_IMAGES}.image0"])
-            data[f"{OBS_IMAGES}.image1_mask"] = torch.tensor(False)
+        # create missing keys if necessary (a schema may skip a slot, e.g. head->image0, right wrist->image2)
+        for index in (2, 1):
+            if f"{OBS_IMAGES}.image{index}" not in data:
+                data[f"{OBS_IMAGES}.image{index}"] = torch.ones_like(data[f"{OBS_IMAGES}.image0"])
+                data[f"{OBS_IMAGES}.image{index}_mask"] = torch.tensor(False)
         return data
 
 
@@ -332,5 +342,3 @@ class ReorderStateActionTransform(DataTransformFn):
             data[OBS_STATE] = self._reorder(data[OBS_STATE], self.state_reorder)
         
         return data
-
-

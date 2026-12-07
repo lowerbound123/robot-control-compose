@@ -2,10 +2,11 @@ services:
   policy:
     image: robot-control-compose-pi05-lift2:local
     build:
-      context: ../..
-      dockerfile: policy/pi05_lift2/Dockerfile
+      context: .
+      dockerfile: Dockerfile
       target: runtime
       additional_contexts:
+        sdk-wheels: ${RC_SDK_WHEELS:?Run setup.sh first}
         policy-deps: ./dependencies
     restart: "no"
     platform: linux/amd64
@@ -21,8 +22,8 @@ services:
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
     volumes:
       - type: bind
-        source: ${RC_HOST_PROJECT_ROOT:?Run setup.sh first}/policy/pi05_lift2/src
-        target: /workspace/policy/pi05_lift2/src
+        source: ${RC_HOST_POLICY_DIR:?Run setup.sh first}/model.json
+        target: /workspace/policy/pi05_lift2/model.json
         read_only: true
         bind: {create_host_path: false}
       - type: bind

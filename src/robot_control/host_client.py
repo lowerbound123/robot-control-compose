@@ -46,12 +46,14 @@ class HostClient:
             self.connection.settimeout(connect_timeout)
             self.connection.connect(path)
             info = self._hello(self.connection)
+            self.hello_info = dict(info)
             self.instance_id = info['host_instance_id']
             self.reinitialize_policy = info.get('reinitialize_policy') is True
             self.configure = info.get('configure') is True
             self.list_paths = info.get('list_paths') is True
             self.connector_switch_v1 = info.get('connector_switch_v1') is True
             self.table_output_v1 = info.get('table_output_v1') is True
+            self.policy_events_v1 = info.get('policy_events_v1') is True
             self.connection.settimeout(None)
         except BaseException:
             self.connection.close(); raise

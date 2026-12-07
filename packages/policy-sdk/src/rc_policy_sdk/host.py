@@ -83,8 +83,9 @@ class Peer:
 
 
 class PolicyHost:
-    def __init__(self, root, host_id, *, source_policy_id=None):
+    def __init__(self, root, host_id, *, source_policy_id=None, policy_directory=None):
         self.root = Path(root).resolve()
+        self.policy_directory = Path(policy_directory).resolve() if policy_directory is not None else None
         from .catalog import instance_id, policy_id
         self.host_id = instance_id(host_id)
         self.source_policy_id = policy_id(host_id if source_policy_id is None else source_policy_id)
@@ -187,8 +188,8 @@ class PolicyHost:
             raise ValueError('host accepts only its assigned policy ID')
         if self.cleanup_failed or self.closing or self.shutting_down:
             raise RuntimeError('host unavailable: cleanup/closing')
-        directory = (self.root / self.source_policy_id).resolve()
-        if directory.parent != self.root:
+        directory = self.policy_directory or (self.root / self.source_policy_id).resolve()
+        if self.policy_directory is None and directory.parent != self.root:
             raise ValueError('policy directory escapes the configured root')
         source = (directory / 'main.py').read_text(encoding='utf-8')
         tree = ast.parse(source, filename=str(directory / 'main.py'))
@@ -238,7 +239,8 @@ class PolicyHost:
         threading.Thread(target=self._logs, args=(process, runtime_id), daemon=True).start()
 
     def _emit(self, peer, message):
-        if message.get('type') == 'log':
+        if (message.get('type') == 'log' or
+                message.get('type') == 'policy_event' and message.get('event', {}).get('type') == 'structured_event'):
             message = {**message, 'host_id': self.host_id, 'policy_instance_id': self.host_id,
                        'source_policy_id': self.source_policy_id, 'deployment_id': self.deployment_id,
                        'run_id': self.run_id, 'generation': self.generation}
@@ -337,12 +339,17 @@ class PolicyHost:
             if message.get('protocol_version') != PROTOCOL_VERSION or message.get('image_protocol_version') != IMAGE_PROTOCOL_VERSION:
                 raise ValueError('incompatible RPC/image protocol')
             peer.owner = message.get('owner_id')
-            return {'host_id': self.host_id, 'host_instance_id': self.instance_id,
+            from importlib.metadata import version, PackageNotFoundError
+            try:
+                sdk_version = version('rc-policy-sdk')
+            except PackageNotFoundError:
+                sdk_version = None  # Legacy source deployment.
+            return {'host_id': self.host_id, 'host_instance_id': self.instance_id, 'sdk_version': sdk_version,
                     'protocol_version': PROTOCOL_VERSION, 'image_protocol_version': IMAGE_PROTOCOL_VERSION,
                     'python': sys.version.split()[0], 'policy_id': self.host_id,
                     'deployment_id': self.deployment_id, 'run_id': self.run_id, 'generation': self.generation,
                     'healthy': not (self.closing or self.shutting_down or self.cleanup_failed), 'reinitialize_policy': True,
-                    'configure': True, 'list_paths': True, 'connector_switch_v1': True, 'table_output_v1': True}
+                    'configure': True, 'list_paths': True, 'connector_switch_v1': True, 'table_output_v1': True, 'policy_events_v1': True}
         if not peer.owner: raise ValueError('hello required')
         if kind == 'ping':
             if self.owner == peer.owner:
@@ -505,7 +512,9 @@ class PolicyHost:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--socket', required=True)
-    parser.add_argument('--policy-root', required=True)
+    selection = parser.add_mutually_exclusive_group(required=True)
+    selection.add_argument('--policy-root')
+    selection.add_argument('--policy-directory')
     parser.add_argument('--host-id', required=True)
     parser.add_argument('--source-policy-id')
     parser.add_argument('--healthcheck', action='store_true')
@@ -523,7 +532,8 @@ def main():
     with open(str(path) + '.lock', 'w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         path.unlink(missing_ok=True)
-        host = PolicyHost(args.policy_root, args.host_id, source_policy_id=args.source_policy_id)
+        host = PolicyHost(args.policy_root or args.policy_directory, args.host_id,
+                          source_policy_id=args.source_policy_id, policy_directory=args.policy_directory)
         stop = threading.Event()
         for signum in (signal.SIGINT, signal.SIGTERM): signal.signal(signum, lambda *_: stop.set())
         with socket.socket(socket.AF_UNIX) as listener:

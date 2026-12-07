@@ -1,11 +1,12 @@
 services:
   policy:
-    image: robot-control-compose-qwen35:local
+    image: robot-control-compose-qwen35-single:local
     build:
-      context: ../..
-      dockerfile: policy/qwen35_single/Dockerfile
+      context: .
+      dockerfile: Dockerfile
       target: runtime
       additional_contexts:
+        sdk-wheels: ${RC_SDK_WHEELS:?Run setup.sh first}
         policy-deps: ./dependencies
         kernel-deps: ./kernels
     restart: "no"
@@ -20,18 +21,8 @@ services:
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
     volumes:
       - type: bind
-        source: ${RC_HOST_PROJECT_ROOT:?Run setup.sh first}/policy/qwen35_single/src
-        target: /workspace/policy/qwen35_single/src
-        read_only: true
-        bind: {create_host_path: false}
-      - type: bind
-        source: ${RC_HOST_PROJECT_ROOT:?Run setup.sh first}/policy/qwen35_single/vendor
-        target: /workspace/policy/qwen35_single/vendor
-        read_only: true
-        bind: {create_host_path: false}
-      - type: bind
-        source: ${RC_HOST_PROJECT_ROOT:?Run setup.sh first}/policy/qwen35_single/vendor/lerobot/policies/qwen3_5vla/transformers_replace/models/qwen3_5/modeling_qwen3_5.py
-        target: /usr/local/lib/python3.11/site-packages/transformers/models/qwen3_5/modeling_qwen3_5.py
+        source: ${RC_HOST_POLICY_DIR:?Run setup.sh first}/model.json
+        target: /workspace/policy/qwen35_single/model.json
         read_only: true
         bind: {create_host_path: false}
       - type: bind

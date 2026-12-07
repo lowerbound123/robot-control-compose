@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from rc_qwen35_history.a2.entry import (
+from rc_a2_optimized.a2.entry import (
     configure_a2, export_config, initialize_a2, monitor, observe,
     resume_context, switch_model, switch_task, validate_config,
 )

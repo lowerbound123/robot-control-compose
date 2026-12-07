@@ -9,7 +9,7 @@ import threading
 import time
 import uuid
 
-from rc_policy_sdk import Table, TableOutput
+from rc_policy_sdk import PolicyEvent, Table, TableOutput
 
 
 _MODULE_ID = uuid.uuid4().hex
@@ -31,6 +31,8 @@ def validate_config(config):
         raise ValueError("params.log_every_n_calls 必须是正整数")
     if type(params.get("table_logs", False)) is not bool:
         raise ValueError("params.table_logs 必须是布尔值")
+    if type(params.get("emit_events", False)) is not bool:
+        raise ValueError("params.emit_events 必须是布尔值")
     token = params.get("reset_token", 0)
     if type(token) is not int or token < 0:
         raise ValueError("params.reset_token 必须是非负整数")
@@ -128,6 +130,9 @@ def policy(context, state, action_chunk, images, config, *, runtime):
     calls, message, interval, snapshot = _record(context, images, runtime, "policy")
     if calls % interval == 0:
         print(f"example policy #{calls}：{message}", flush=True)
+        if config["params"].get("emit_events", False):
+            runtime.emit_event(PolicyEvent(1, "example", "sampled_call", None, "info",
+                                           {"calls": calls, "observation_id": runtime.observation_id}))
     if snapshot is not None:
         runtime.log_table(_stats_table(snapshot, "policy"))
 
@@ -298,7 +303,7 @@ def _configuration_value(raw):
 
 def configure(context, config, key, value, callback):
     """Validate a detached candidate; the SDK applies lifecycle work after return."""
-    allowed_params = {'message', 'log_every_n_calls', 'table_logs', 'chunk_size', 'inference_delay_s', 'reader_url', 'reset_token'}
+    allowed_params = {'message', 'log_every_n_calls', 'table_logs', 'emit_events', 'chunk_size', 'inference_delay_s', 'reader_url', 'reset_token'}
     execution_fields = {'mode', 'call_every_actions', 'control_mode', 'tui_command_workers'}
     section, separator, leaf = key.partition('.')
     if (not separator or (section == 'params' and leaf not in allowed_params)

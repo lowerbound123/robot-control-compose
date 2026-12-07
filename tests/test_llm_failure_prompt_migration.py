@@ -214,8 +214,7 @@ def test_external_and_symlink_locations_require_manual_migration(tmp_path, folde
 
 
 def test_retry_after_write_failure_keeps_legacy_fields_until_every_profile_is_ready(tmp_path, folder, monkeypatch):
-    monkeypatch.syspath_prepend(str(ROOT / 'scripts'))
-    import config_files
+    from rc_llm_failure import migration_files as config_files
     monkeypatch.syspath_prepend(str(ROOT / 'policy/llm_failure/scripts'))
     import migrate_prompts as migrate_llm_failure_prompts
 
@@ -238,8 +237,7 @@ def test_retry_after_write_failure_keeps_legacy_fields_until_every_profile_is_re
 
 
 def test_file_created_during_migration_keeps_its_private_edits_for_retry(tmp_path, folder, monkeypatch):
-    monkeypatch.syspath_prepend(str(ROOT / 'scripts'))
-    import config_files
+    from rc_llm_failure import migration_files as config_files
     monkeypatch.syspath_prepend(str(ROOT / 'policy/llm_failure/scripts'))
     import migrate_prompts as migrate_llm_failure_prompts
 

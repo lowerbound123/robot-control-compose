@@ -43,6 +43,7 @@ services:
       COLORTERM: ${COLORTERM:-truecolor}
       ROBOT_CONTROL_MCP_TOKEN: ${ROBOT_CONTROL_MCP_TOKEN:-}
       RC_RUNTIME_CONTEXT: /workspace/.setup/runtime.json
+      RC_RELEASE_STATE_ROOT: /workspace/.release-state
       DOCKER_HOST: unix:///var/run/docker.sock
     command: ["python3", "-m", "robot_control", "--config", "/workspace/configs/rc.mock.yaml", "--mcp", "0.0.0.0:4000"]
     ports: ["127.0.0.1:${RC_MCP_PORT:-4000}:4000"]
@@ -85,6 +86,10 @@ services:
       - type: bind
         source: ./policy
         target: /workspace/policy
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./state
+        target: /workspace/.release-state
         bind: {create_host_path: false}
       - type: bind
         source: ./outputs

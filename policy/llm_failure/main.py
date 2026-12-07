@@ -11,7 +11,10 @@ from rc_llm_failure.runtime import FailurePolicy
 POLICY_ROOT = Path(__file__).resolve().parent
 
 
-def initialize(config):
+def initialize(config, *, runtime=None):
+    if runtime is not None and (not callable(getattr(runtime, 'emit_event', None)) or
+            getattr(getattr(runtime, 'channel', None), 'policy_events_v1', True) is not True):
+        raise RuntimeError('llm_failure requires policy_events_v1')
     settings = load_provider(config['params'].get('provider_config_path'), POLICY_ROOT)
     return FailurePolicy(config, settings)
 

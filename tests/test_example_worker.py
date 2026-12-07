@@ -190,3 +190,22 @@ def test_repeated_example_chain_preserves_actions_and_shares_only_explicit_state
             "type": "pause", "reason": "example-1", "source": {"policy_id": "example-1", "cell": 2}}]
     finally:
         assert not worker.close()
+
+
+def test_example_structured_event_through_host(tmp_path, frame_request, image_readers):
+    directory = copy_templates(ROOT / "policy/example", tmp_path / "policy/example")
+    config = read_config(directory / 'policy.yaml')
+    config['params'].update(emit_events=True, log_every_n_calls=1)
+    traces = []
+    worker = worker_factory(directory, config, on_trace=traces.append)
+    image_readers.append(worker)
+    try:
+        worker.start()
+        worker.submit(frame_request)
+        assert wait_until(worker.poll, 5)['images_released']
+        event = wait_until(lambda: next((row for row in traces if row['event'] == 'policy.event'), None), 5)
+        assert (event['instance_id'], event['source_id'], event['context_id']) == ('example', 'example', worker.context_id)
+        assert event['runtime_id'] == worker.runtime_id and event['host_instance_id'] == worker.host.instance_id
+        assert event['document']['payload'] == {'calls': 1, 'observation_id': 'example-test'}
+    finally:
+        assert not worker.close()

@@ -1,0 +1,13 @@
+services:
+  policy:
+    volumes:
+      - type: bind
+        source: ${RC_HOST_POLICY_DIR:?Run setup.sh first}
+        target: /workspace/policy/a2_optimized
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${RC_HOST_POLICY_DIR:?Run setup.sh first}/vendor/lerobot/policies/qwen3_5vla/transformers_replace/models/qwen3_5/modeling_qwen3_5.py
+        target: /usr/local/lib/python3.11/site-packages/transformers/models/qwen3_5/modeling_qwen3_5.py
+        read_only: true
+        bind: {create_host_path: false}

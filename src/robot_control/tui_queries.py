@@ -163,7 +163,9 @@ class Queries:
         self.peer = peer
         self.robot = self
         directory = initial.get('policy_directory')
-        self.registry = PolicyRegistry(Path(directory)) if directory else None
+        from .policy_sources import resolve_policy_sources
+        self.registry = (PolicyRegistry(Path(directory), sources=resolve_policy_sources(
+            directory, initial.get("policy_sources", {}), {})) if directory else None)
         self._frames = {}
         self._initial_generation = initial.get('generation', 0)
 

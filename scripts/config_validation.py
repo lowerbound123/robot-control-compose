@@ -33,6 +33,8 @@ def validate_rc(config):
     for key in ('policy_directory', 'outputs_directory'):
         if not isinstance(config.get(key), str) or not config[key]:
             raise ValueError(f'RC must specify {key}')
+    from robot_control.policy_sources import configured_paths
+    configured_paths(config.get('policy_sources', {}))
     if {'policy_hosts', 'conda_executable'} & config.keys():
         raise ValueError('legacy host/environment tables are not supported')
     load('src/robot_control/direct_config.py').control_settings(config.get('direct_control'))

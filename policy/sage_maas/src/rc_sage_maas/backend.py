@@ -2,15 +2,14 @@
 from time import monotonic
 import uuid
 
-from rc_internvla_maas.backend import CAMERAS, MaasBackend, MaasError
-from rc_internvla_maas.codec import pack
-from rc_internvla_maas.images import resize_rgb
+from .transport.backend import CAMERAS, MaasBackend, MaasError
+from .transport.codec import pack
+from .transport.images import resize_rgb
 
 from .contract import Contract, GRIPPERS, JOINTS
 
 
-class EpisodeStopped(Exception):
-    """A normal remote stop, reported to RC in the current inference callback."""
+from .errors import EpisodeStopped
 
 
 class SageBackend(MaasBackend):

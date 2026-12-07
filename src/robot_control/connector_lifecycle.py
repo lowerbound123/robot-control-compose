@@ -13,6 +13,9 @@ from .safety import ModeLimiter
 from .safety_config import device_reset_qpos, safety_settings
 
 
+from .lifecycle_types import ConnectorPrepare, ConnectorDisconnect, ConnectorConnect, ReadyGroup
+
+
 class ConnectorLifecycle:
     def _init_connector(self, robot):
         directory = self.config.get('robot_profiles_directory', 'robots')
@@ -148,83 +151,65 @@ class ConnectorLifecycle:
         if self.buffer.generation != expected:
             raise RuntimeError('connector transaction cancelled: generation changed')
 
-    def _connector_lifecycle_step(self, job, action, **payload):
-        event = dict(type='connector_step', id=job['id'], action=action,
-                     complete=threading.Event(), **payload)
-        self._results.put(event)
-        self._wake.set()
-        while not event['complete'].wait(.02):
-            with self._lock:
-                self._check_connector_job(job)
-            self._connector_remaining(job)
-        if event.get('error'):
-            raise RuntimeError(event['error'])
-
-    def _handle_connector_step(self, result, job):
-        try:
-            self._check_connector_job(job)
-            action = result['action']
-            if action == 'prepare':
-                self._cancel_direct('connector switch')
-                retained = []
-                while True:
-                    try:
-                        request = self._commands.get_nowait()
-                    except queue.Empty:
-                        break
-                    word = request.line.split(maxsplit=1)[0]
-                    if request.policy_name is None and word in ('reset', 'r', 'load', 'save', 'resume', 'direct'):
-                        self.operations.update(request.operation_id, 'cancelled', error='connector changed before motion dispatch')
-                    else:
-                        retained.append(request)
-                for request in retained:
-                    self._commands.put(request)
-                self._pause('switching_connector')
-                job['prepared'] = True
-                job['prepared_generation'] = self.buffer.generation
-                if job['record'] is not None and job['record'].is_chain:
-                    job['old_worker'].begin_connector_switch()
-                self._connector_target = job['profile']
-                self._connector_phase = 'draining'
-                if not job.get('recovering'):
-                    self._connector_error = None
-                self._connector_members = copy.deepcopy(result['members'])
-            elif action == 'disconnect':
-                self.robot.suspend()
-                self._connected = False
-                self._hold = self._hold_name = None
-                self._published_targets.clear()
-                self._connector_phase = 'reconnecting' if job.get('recovering') else 'connecting'
-            elif action == 'connect':
-                # This is the only publication point for the new sensor epoch.
-                settings = self._connection_motion_settings(result['robot'], result['state'])
-                self._pool.clear_latest()
-                self._record_frames.clear()
-                self.robot.bind(result['robot'])
-                self.limiter, self._effective_safety, self._reset_qpos = settings
-                self._connected = True
-                self._connector_recovery_pending = False
-                if not job.get('recovering'):
-                    self._reconnect_unconfirmed = False
-                self._connector_profile = job['profile']
-                if job['profile'] is not None:
-                    self.config['robot'] = {'profile': job['profile']}
-                self._hold = self.limiter.previous.copy()
-                self._hold_name = None
-                self._publish_fault = False
-                self._published_targets.clear()
-                self._publications.clear()
-                self._last_submission = None
-                self.direct.targets.clear()
-                job['connector_committed'] = True
-                self._connector_retry_available = False
-                self._connector_phase = 'policies'
-            else:
-                raise ValueError('unknown connector control step')
-        except Exception as exc:
-            result['error'] = str(exc)
-        finally:
-            result['complete'].set()
+    def _apply_connector_stage(self, job, intent):
+        self._check_connector_job(job)
+        if isinstance(intent, ConnectorPrepare):
+            self._cancel_direct('connector switch')
+            retained = []
+            while True:
+                try:
+                    request = self._commands.get_nowait()
+                except queue.Empty:
+                    break
+                word = request.line.split(maxsplit=1)[0]
+                if request.policy_name is None and word in ('reset', 'r', 'load', 'save', 'resume', 'direct'):
+                    self.operations.update(request.operation_id, 'cancelled', error='connector changed before motion dispatch')
+                else:
+                    retained.append(request)
+            for request in retained:
+                self._commands.put(request)
+            self._pause('switching_connector')
+            job['prepared'] = True
+            job['prepared_generation'] = self.buffer.generation
+            if job['record'] is not None and job['record'].is_chain:
+                job['old_worker'].begin_connector_switch()
+            self._connector_target = job['profile']
+            self._connector_phase = 'draining'
+            if not job.get('recovering'):
+                self._connector_error = None
+            self._connector_members = {name: dict(action='reset', status='pending') for name in intent.members}
+        elif isinstance(intent, ConnectorDisconnect):
+            self.robot.suspend()
+            self._connected = False
+            self._hold = self._hold_name = None
+            self._published_targets.clear()
+            self._connector_phase = 'reconnecting' if job.get('recovering') else 'connecting'
+        elif isinstance(intent, ConnectorConnect):
+            # This is the only publication point for the new sensor epoch.
+            settings = self._connection_motion_settings(intent.robot, {'qpos': intent.qpos})
+            self._pool.clear_latest()
+            self._record_frames.clear()
+            self.robot.bind(intent.robot)
+            self.limiter, self._effective_safety, self._reset_qpos = settings
+            self._connected = True
+            self._connector_recovery_pending = False
+            if not job.get('recovering'):
+                self._reconnect_unconfirmed = False
+            self._connector_profile = job['profile']
+            if job['profile'] is not None:
+                self.config['robot'] = {'profile': job['profile']}
+            self._hold = self.limiter.previous.copy()
+            self._hold_name = None
+            self._publish_fault = False
+            self._published_targets.clear()
+            self._publications.clear()
+            self._last_submission = None
+            self.direct.targets.clear()
+            job['connector_committed'] = True
+            self._connector_retry_available = False
+            self._connector_phase = 'policies'
+        else:
+            raise ValueError('unknown connector control step')
 
     def _connector_remaining(self, job):
         deadline = job['deadline']
@@ -317,7 +302,7 @@ class ConnectorLifecycle:
             if not getattr(worker, 'supports_connector_switch', False):
                 raise RuntimeError(f'{member.instance_id}: missing connector_switch_v1; upgrade RC/SDK')
             states[member.instance_id] = dict(action='reset', status='pending')
-        self._connector_lifecycle_step(job, 'prepare', members=states)
+        self._deployment_stage(job, ConnectorPrepare(tuple(states)))
         try:
             if record and record.is_chain:
                 group.wait_other_readers(None, time.monotonic() + min(group.inference_timeout_s, self._connector_remaining(job)), cancel)
@@ -341,7 +326,7 @@ class ConnectorLifecycle:
                             break
                     cancel.wait(min(.01, self._connector_remaining(job)))
                 self._connector_stop_recording(job)
-                self._connector_lifecycle_step(job, 'disconnect')
+                self._deployment_stage(job, ConnectorDisconnect())
                 close_deadline = min(job['deadline'], time.monotonic() + config.get('close_timeout_s', 5),
                                      self._shutdown_deadline or float('inf'))
                 self._close_connectors(deadline=close_deadline, recovering=recovering)
@@ -370,7 +355,7 @@ class ConnectorLifecycle:
                         candidate = self._bind_connector_runtime(make_robot(connection_config, self.root))
                 else:
                     raise RuntimeError('自动重连次数已用尽' if attempts else '设备配置禁用了自动重连')
-                self._connector_lifecycle_step(job, 'connect', robot=candidate, state=state)
+                self._deployment_stage(job, ConnectorConnect(candidate, tuple(state['qpos'])))
                 self._connector_pending_cleanup.remove(candidate)
                 candidate = None
                 recording_error = None
@@ -523,21 +508,7 @@ class ConnectorLifecycle:
                     self._owned.add(worker)
                 self._runtime_groups[worker] = [handle] if handle else []
                 worker.start(cancel_event=cancel)
-                with self._lock:
-                    self._check_connector_job(job)
-                    if not worker.runnable:
-                        raise RuntimeError('replacement exited before connector retry commit')
-                    if chain:
-                        self._runtime_groups.setdefault(chain, []).extend(self._runtime_groups.pop(worker))
-                        with self._owned_lock:
-                            self._owned.discard(worker)
-                        self._commit_connector_member(member, replacement=(identity, worker))
-                    else:
-                        self._worker = worker
-                        self._commit_connector_member(member)
-                    self._connector_failures.pop(identity)
-                    self._connector_members[identity].update(status='succeeded')
-                    self._connector_members[identity].pop('error', None)
+                self._deployment_stage(job, ReadyGroup(worker, member))
             return {}
         except Exception:
             if self.runtime and handle is None:
@@ -549,6 +520,24 @@ class ConnectorLifecycle:
         finally:
             if chain:
                 chain.end_connector_switch(set(self._connector_failures))
+
+    def _commit_connector_retry(self, job, worker, member):
+        identity = member.instance_id
+        chain = job['old_worker'] if job['record'].is_chain else None
+        self._check_connector_job(job)
+        if not worker.runnable:
+            raise RuntimeError('replacement exited before connector retry commit')
+        if chain:
+            self._runtime_groups.setdefault(chain, []).extend(self._runtime_groups.pop(worker))
+            with self._owned_lock:
+                self._owned.discard(worker)
+            self._commit_connector_member(member, replacement=(identity, worker))
+        else:
+            self._worker = worker
+            self._commit_connector_member(member)
+        self._connector_failures.pop(identity)
+        self._connector_members[identity].update(status='succeeded')
+        self._connector_members[identity].pop('error', None)
 
     def _finish_connector_job(self, job, result):
         error = result.get('error')

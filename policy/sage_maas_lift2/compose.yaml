@@ -1,25 +1,21 @@
 services:
   policy:
-    image: robot-control-compose-sage-maas:local
+    image: robot-control-compose-sage-maas-lift2:local
     build:
-      context: ../..
-      dockerfile: policy/internvla_maas/Dockerfile
+      context: .
+      dockerfile: Dockerfile
       target: runtime
       additional_contexts:
-        policy-deps: ../internvla_maas/dependencies
+        sdk-wheels: ${RC_SDK_WHEELS:?Run setup.sh first}
+        policy-deps: ./dependencies
     restart: "no"
     extra_hosts: ["host.docker.internal:host-gateway"]
     environment:
-      PYTHONPATH: /workspace/policy/sage_maas/src:/workspace/policy/internvla_maas/src
-      RC_SOURCE_MODULES: '{"rc_sage_maas":"/workspace/policy/sage_maas/src","rc_internvla_maas":"/workspace/policy/internvla_maas/src"}'
+      PYTHONPATH: /workspace/policy/sage_maas_lift2/src
+      RC_SOURCE_MODULES: '{"rc_sage_maas_lift2":"/workspace/policy/sage_maas_lift2/src"}'
     volumes:
       - type: bind
-        source: ${RC_HOST_PROJECT_ROOT:?Run setup.sh first}/policy/sage_maas/src
-        target: /workspace/policy/sage_maas/src
-        read_only: true
-        bind: {create_host_path: false}
-      - type: bind
-        source: ${RC_HOST_PROJECT_ROOT:?Run setup.sh first}/policy/internvla_maas/src
-        target: /workspace/policy/internvla_maas/src
+        source: ${RC_HOST_POLICY_DIR:?Run setup.sh first}/model.json
+        target: /workspace/policy/sage_maas_lift2/model.json
         read_only: true
         bind: {create_host_path: false}

@@ -2,6 +2,7 @@
 import argparse
 import os
 from pathlib import Path
+import subprocess
 import sys
 
 
@@ -12,7 +13,7 @@ A2 = {"a2_optimized", "a2_optimized_lift2"}
 LLM = {"llm_direction", "llm_failure"}
 OPENWAM = {"openwam_maas_acone", "openwam_maas_lift2"}
 SAGE = {"sage_maas", "sage_maas_lift2"}
-POLICIES = SAGE | A2 | {"example", "hold", "pi05", "pi05_lift2", "internvla_maas", "a2_maas"} | QWEN | HISTORY | LLM | OPENWAM
+POLICIES = {path.parent.name for path in (ROOT / 'policy').glob('*/main.py')}
 
 
 def suite(policies, interface):
@@ -32,8 +33,7 @@ def suite(policies, interface):
     if policies & A2:
         for source in sorted(policies & A2):
             add(f"test_{source}.py")
-        for part in ("load", "model", "visual", "worker"):
-            add(f"test_a2_optimized_{part}.py")
+        add("test_a2_optimized_worker.py")
     if policies & HISTORY:
         add("test_qwen35_history_*.py")
     if policies & (HISTORY | {"pi05_lift2"}):
@@ -98,11 +98,6 @@ def main():
     policy_sources = (sorted((ROOT / "policy").glob("*/src")) if args.interface else
                       [ROOT / "policy" / name / "src" for name in sorted(policies)
                        if (ROOT / "policy" / name / "src").is_dir()])
-    if policies & A2 and not args.interface and "qwen35_history" not in policies:
-        policy_sources.append(ROOT / "policy/qwen35_history/src")
-    if policies & SAGE and not args.interface:
-        for shared in sorted({"sage_maas", "internvla_maas"} - policies):
-            policy_sources.append(ROOT / "policy" / shared / "src")
     # pytest 的 pythonpath 只影响主进程；真正的 host/worker 和 ROS 仿真器也必须能导入本次源码。
     sources = [ROOT / "src", *(ROOT / "packages" / p / "src" for p in sorted(packages)),
                *policy_sources,
@@ -115,7 +110,18 @@ def main():
     options = ["--collect-only"] if args.collect_only else []
     if env.get("PYTEST_DISABLE_PLUGIN_AUTOLOAD") == "1":
         options += ["-p", "pytest_asyncio.plugin"]
+    env['RC_TEST_POLICY_SOURCES'] = os.pathsep.join(str(path) for path in policy_sources)
     os.chdir(ROOT)
+    # Bundle contracts own their import environment. Run them separately from project conftest.
+    for source in sorted(POLICIES if args.interface else policies):
+        contract = ROOT / 'policy' / source / 'tests'
+        if contract.is_dir():
+            result = subprocess.run([sys.executable, '-m', 'pytest', '-q', '-c',
+                                     str(ROOT / 'policy-contract-tests/pytest.ini'), *options, str(contract)],
+                                    env={**env, 'PYTHONPATH': os.pathsep.join([str(ROOT / 'packages/policy-sdk/src'),
+                                                                               str(contract.parent / 'src')])})
+            if result.returncode:
+                raise SystemExit(result.returncode)
     os.execve(sys.executable, [sys.executable, "-m", "pytest", "-q", *options,
                                *suite(policies, args.interface)], env)
 

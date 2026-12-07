@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "distribution": "internal",
+  "public_allowlist": [],
+  "public_allowlist_scope": "built release artifacts, including complete container images",
+  "source_publication": "Reviewed source tree for the robot-control-compose repository. Reuse terms depend on the component and its retained notices.",
+  "policy_license_review": "licenses/policy-sources.md",
+  "components": [
+    {"paths": ["src", "packages/connector-sdk", "packages/policy-sdk", "docker", "connector", "webui"], "source": "robot-control-compose project sources and separately identified third-party components", "public": "repository source publication; no blanket downstream license assigned here"},
+    {"paths": ["policy/*"], "source": "robot-control-compose original policy contributions", "license": "CC-BY-NC-SA-4.0", "notice": "policy/<source>/LICENSE.md", "public": "subject to attribution, noncommercial use, share-alike and component notices"},
+    {"paths": ["packages/policy-sdk/src/rc_policy_sdk/transitions.py"], "source": "robot-control-compose independent NumPy implementation", "license": "CC-BY-NC-SA-4.0", "notice": "packages/policy-sdk/LICENSE-transitions"},
+    {"paths": ["policy/a2_optimized*", "policy/qwen35_history*"], "source": "Sage-PhysicalAI/SageVLA-A-series@3a6b7a46aa479dd0b6a3af6a59ada366b3e34dd8 with project checkpoint, graph and runtime adaptations", "license": "CC-BY-NC-SA-4.0 and retained per-file licenses", "notice": "per-bundle LICENSE.md and vendor/SOURCE_MANIFEST.json"},
+    {"paths": ["policy/qwen35_single", "policy/qwen35_twostage"], "source": "Sage-PhysicalAI/SageVLA-A-series InternVLA-A1.5 model at 3a6b7a46aa479dd0b6a3af6a59ada366b3e34dd8, legacy ACOne schema and Transformers base at e6fc904f9edbfb14532e97095fc2372202517f76, and project compatibility adapters", "license": "CC-BY-NC-SA-4.0 and retained per-file licenses", "notice": "per-bundle LICENSE.md and vendor/SOURCE_MANIFEST.json"},
+    {"paths": ["policy/pi05_lift2"], "source": "Sage-PhysicalAI/SageVLA-A-series@6c22d0d10232c3f60d05ede092a0c4400f1b64a1, project inference adaptations and five upstream Transformers files", "license": "CC-BY-NC-SA-4.0 and retained per-file licenses", "notice": "policy/pi05_lift2/THIRD_PARTY.md"},
+    {"paths": ["ros_ws/src/arx5_arm_msg", "ros_ws/lift2/arm_control"], "source": "ARXrobotics ARX_X5 and R5 public message definitions; local build wrappers", "license": "BSD-3-Clause", "notice": "LICENSE in each package"},
+    {"paths": ["ros_ws/src/robot_control_test_msgs", "ros_ws/src/robot_control_test_sim"], "source": "robot-control-compose simulation packages", "license": "Apache-2.0", "notice": "package.xml in each package"},
+    {"paths": ["vendor/arx_x5_ws"], "source": "operator-provided hardware backup", "public": "excluded from the published tree and release artifacts"}
+  ]
+}

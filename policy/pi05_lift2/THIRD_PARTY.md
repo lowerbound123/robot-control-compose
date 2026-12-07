@@ -1,15 +1,22 @@
 # Pi05 LIFT2 推理运行时来源
 
-参考版本在 2026-11-17 从服务器已知可用的 `qwen3_5_dev/postrain4internvla/lerobot_pi05_runtime/src` 核对；没有使用 `qwen3_5_vqa` 的部署脚本，也不在运行时导入上述目录。
+## 模型算子
 
-- `src/rc_pi05_lift2/modeling.py`：根据参考 `lerobot/policies/pi05/modeling_pi05.py` 提取推理算子。保留 Physical Intelligence / Hugging Face 的 Apache 2.0 版权头；删除训练、数据集、动作队列和 Hub 加载逻辑，模型直接构造相同架构并严格加载完整 checkpoint。
-- `dependencies/transformers_patch/models/`：五个参考 Transformers 4.57.1 文件逐字节保留，安装只发生在本策略独立镜像构建时。没有更改原 Pi05 或 Qwen 镜像。
-- `backend.py`：独立实现参考部署的 RGB resize/pad、mean/std、状态 token、连续14维动作还原。模型输出后仍通过本项目原有的单次夹爪处理和 SDK 缓存/融合。
-- 基础 Apache 2.0 许可见 `dependencies/LICENSE-APACHE-2.0`；参考仓库自己的许可见 `dependencies/LICENSE-REFERENCE`。保留这些文件和原始版权声明。
+公开来源为 Sage-PhysicalAI/SageVLA-A-series 的 InternVLA-A1 分支，固定提交 `6c22d0d10232c3f60d05ede092a0c4400f1b64a1`。原文件 `src/lerobot/policies/pi05/modeling_pi05.py` 的 SHA-256 为 `c617a5fa6ed000925a4d0f6add88a4864dc0a476a537b238af8d8363b2b9127d`。文件头保留 Physical Intelligence 和 The HuggingFace Inc. team 的 Apache-2.0 声明，源自 OpenPI 与 big_vision 的算子保留原注释。[上游文件](https://github.com/Sage-PhysicalAI/SageVLA-A-series/blob/6c22d0d10232c3f60d05ede092a0c4400f1b64a1/src/lerobot/policies/pi05/modeling_pi05.py) · [Apache-2.0 全文](dependencies/LICENSE-APACHE-2.0)
 
-模型推理数学保持参考行为：raw image embedding；语言 embedding 乘 sqrt(hidden_size)；prefix/suffix 不额外除 sqrt；Gemma 内部不重复乘 sqrt；保留 AdaRMS、KV cache、固定步数 Euler 去噪及选定权重的 fp32。
+| 推理环节 | 本策略采用的实现 |
+|---|---|
+| 位置编码、Gemma 配置、注意力掩码、精度选择 | 取自固定公开版本。图像使用视觉投影输出，语言 embedding 乘以隐藏宽度的平方根。 |
+| 前缀、KV cache、Euler 去噪 | 沿用公开的 `embed_prefix`、`sample_actions` 和 `denoise_step`。在独立前缀与动作专家前向中裁去训练路径。 |
+| 初始化和完整 checkpoint | 裁去公开实现的在线基础模型加载与训练配置。直接从架构构造模型，项目加载器复核所有参数键与形状，并处理权重绑定。 |
+| 动作后缀 | 按公开算子的动作投影、时间编码和两层 SiLU 的数学关系实现推理。项目扩展允许传入与动作批次和时间步完全一致的有效位张量，将其转为独立的布尔掩码。省略时所有动作有效，后缀第一步开启动作注意力块。 |
+| 模型外的输入和输出 | 项目的 `backend.py` 处理 RGB resize/pad、mean/std、状态 token 和 14 维动作还原。策略目录内负责夹爪处理和 SDK 缓存/融合。 |
 
-参考模型文件 SHA256：`bf2215dcb9983bc8e917cdeba80070ecdf07c59d092dae6b251ef79ba6202946`。
+## Transformers 4.57.1 补丁
+
+运行镜像内的完整策略目录包含 `LICENSE.md`、`THIRD_PARTY.md`、`dependencies/LICENSE-APACHE-2.0` 和五个补丁。Dockerfile 使用 `policy-deps` 构建上下文校验并安装补丁，然后复制经 `.dockerignore` 筛选的策略目录。单独构建的 Python wheel/sdist 包含业务模块和上述三份许可资料，Transformers 补丁由镜像安装阶段交付。
+
+五个文件与同一公开提交的 `src/lerobot/policies/pi05/transformers_replace/models/` 逐字节相同。构建时和加载时均校验内容摘要。各文件的署名和许可见[逐文件清单](LICENSE.md)。[上游补丁目录](https://github.com/Sage-PhysicalAI/SageVLA-A-series/tree/6c22d0d10232c3f60d05ede092a0c4400f1b64a1/src/lerobot/policies/pi05/transformers_replace/models)
 
 | Transformers 补丁 | SHA256 |
 |---|---|

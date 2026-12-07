@@ -13,15 +13,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm 
 COPY --from=policy-deps /requirements.lock /opt/qwen35/requirements.lock
 # Bind the wheelhouse only for installation; it must not double the final image size.
 RUN --mount=type=bind,from=wheels,source=/wheels,target=/wheels \
-    python -m pip install --no-cache-dir --no-index --no-deps /wheels/*.whl && python -m pip check
+    python -m pip install --no-cache-dir --no-index --no-deps /wheels/*.whl && python -m pip check && \
+    mkdir -p /opt/rc-policy-base && echo sagevla-public-dependencies-v1 > /opt/rc-policy-base/public-deps-v1
 ENV PYTHONPYCACHEPREFIX=/tmp/rc-pycache
 WORKDIR /workspace
-ENTRYPOINT ["python", "/workspace/packages/policy-sdk/src/rc_policy_sdk/source.py", "--module", "rc_policy_sdk.host"]
 
 FROM ${QWEN_RUNTIME_BASE} AS runtime
-# A previously built runtime may supply the base when its exact dependency lock matches.
+# Reuse the dependency stage only. Old runtime images can carry restricted model code in lower layers.
 RUN --mount=type=bind,from=policy-deps,source=/requirements.lock,target=/tmp/expected.lock \
-    cmp /tmp/expected.lock /opt/qwen35/requirements.lock
+    grep -Fxq sagevla-public-dependencies-v1 /opt/rc-policy-base/public-deps-v1 && \
+    test ! -e /workspace/policy && cmp /tmp/expected.lock /opt/qwen35/requirements.lock
 # Triton JIT needs a host C compiler even with prebuilt CUDA wheels.
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && rm -rf /var/lib/apt/lists/*
 ENV TRITON_CACHE_DIR=/tmp/rc-triton-cache
@@ -31,9 +32,18 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     python -m pip check && \
     python -c "import torch; from causal_conv1d import causal_conv1d_fn, causal_conv1d_update"
 
+RUN --mount=type=bind,from=sdk-wheels,target=/sdk-wheels,ro \
+    python -m pip install --force-reinstall --no-deps --no-index --find-links=/sdk-wheels rc-policy-sdk==0.19.0 && python -m pip check
+WORKDIR /workspace/policy/qwen35_single
+COPY . ./
+ENV PYTHONPATH=/workspace/policy/qwen35_single/src:/workspace/policy/qwen35_single/vendor
+COPY vendor/lerobot/policies/qwen3_5vla/transformers_replace/models/qwen3_5/modeling_qwen3_5.py /usr/local/lib/python3.11/site-packages/transformers/models/qwen3_5/modeling_qwen3_5.py
+RUN python -c "from rc_qwen35_policy.patches import check; check()"
+ENTRYPOINT ["python", "-m", "rc_policy_sdk.host"]
+CMD ["--host-id", "qwen35_single", "--socket", "/run/robot-control/qwen35_single.sock", "--policy-directory", "/workspace/policy/qwen35_single"]
+
 FROM runtime AS test
 COPY --from=policy-deps /test-requirements.lock /tmp/test.lock
 RUN python -m pip install --no-cache-dir -r /tmp/test.lock && python -m pip check
-WORKDIR /workspace
 ENTRYPOINT ["python", "-m", "pytest"]
-CMD ["-q", "tests/test_qwen35_backend.py", "tests/test_qwen35_configuration.py", "tests/test_qwen35_runtime.py", "tests/test_qwen35_cuda_graph.py"]
+CMD ["-q", "tests"]

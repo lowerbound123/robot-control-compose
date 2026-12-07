@@ -371,8 +371,6 @@ def torch_chunk_gated_delta_rule(
     attn = attn + torch.eye(chunk_size, dtype=attn.dtype, device=attn.device)
     value = attn @ v_beta
     k_cumdecay = attn @ (k_beta * g.exp().unsqueeze(-1))
-    # Allocate on the input device: a CPU zero tensor followed by .to(value)
-    # introduces a host-to-device copy that is not CUDA-graph capture safe.
     last_recurrent_state = (
         value.new_zeros((batch_size, num_heads, k_head_dim, v_head_dim))
         if initial_state is None

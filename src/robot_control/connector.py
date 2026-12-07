@@ -115,8 +115,8 @@ class ConnectorRobot:
             values = config['image_size']
             if not isinstance(values, list) or len(values) != 2 or any(type(v) is not int or v <= 0 for v in values):
                 raise ValueError('connector image_size requires two positive integers')
-        if not (self.directory / 'main.py').is_file():
-            raise ValueError('connector source main.py is missing')
+        from .image_catalog import validate_source_entry
+        validate_source_entry(self.directory, 'connector')
         deadline = deadline if deadline is not None else time.monotonic() + float(config.get('connect_timeout_s', 10)) + 5
         if cancel_event.is_set() or time.monotonic() >= deadline:
             raise TimeoutError('connector preparation cancelled or timed out')

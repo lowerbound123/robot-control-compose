@@ -41,8 +41,9 @@ def test_setup_updates_old_a2_pipeline_completion_without_changing_model(tmp_pat
     (source / 'policy.yaml').write_text(json.dumps(manifest))
     model = {'execution': {'pipelined': True}, 'transition': {'trunk_mode': 'close'}}
     (source / 'model.json').write_text(json.dumps(model))
-    changes, docs = module.configuration_updates(tmp_path)
-    assert {path.name for path, _ in changes} == {'policy.yaml'}
+    from policy_migration_helpers import migration_updates
+    changes, docs = migration_updates(tmp_path)
+    assert {path.name for path, _ in changes} == {'policy.yaml', 'config-state.json'}
     saved = docs[f'policy/{identity}/policy.yaml']
     assert saved['params']['gripper_upper_value'] == '+0.5'
     updated = saved['config_hints']['settings']

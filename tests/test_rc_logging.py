@@ -182,13 +182,14 @@ def test_structured_recorder_streams_survive_plain_log_threshold(rc):
     status = rc._recorder.command('on').result(5)
     rc._emit('hidden ordinary log')
     rc._recorder.policy_event({'event': 'policy.start', 'instance_id': 'hold', 'request_id': 17})
-    rc._recorder.policy_event({'event': 'policy.stdout', 'instance_id': 'hold',
-        'message': json.dumps({'event': 'llm_failure.request.started', 'query_id': 'q17'})})
+    rc._recorder.policy_event({'event': 'policy.event', 'instance_id': 'hold', 'context_id': 'c',
+        'event_id': 'e', 'document': {'schema_version': 1, 'namespace': 'custom', 'event': 'request',
+                                      'request_id': 'q17', 'phase': 'begin', 'payload': {}}})
     rc._recorder.event('control', {'event': 'control.attempt', 'attempt_id': 'a17'})
     rc._recorder.command('off').result(5)
     folder = Path(status['path'])
     assert 'policy.start' in (folder/'policy.jsonl').read_text()
-    assert 'q17' in (folder/'llm_failure.jsonl').read_text()
+    assert 'q17' in (folder/'policy_events.jsonl').read_text()
     assert 'a17' in (folder/'control.jsonl').read_text()
     assert 'hidden ordinary log' not in (folder/'events.jsonl').read_text()
 

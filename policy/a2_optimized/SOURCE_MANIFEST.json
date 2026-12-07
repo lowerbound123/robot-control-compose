@@ -1,0 +1,92 @@
+{
+  "source_commit": "b8fda18357471da86aa05ea6f46472ab291206ed",
+  "distribution": "CC BY-NC-SA 4.0 for RC contributions; retain noted upstream licenses.",
+  "files": {
+    "src/rc_a2_optimized/__init__.py": {
+      "source": "policy/qwen35_history/src/rc_qwen35_history/__init__.py",
+      "source_sha256": "81bd6418cfff6c0183f840616acd0fcf87cfc6602b3169f28b14aa1cdad4bee7",
+      "sha256": "81bd6418cfff6c0183f840616acd0fcf87cfc6602b3169f28b14aa1cdad4bee7"
+    },
+    "src/rc_a2_optimized/a2/__init__.py": {
+      "source": "policy/qwen35_history/src/rc_qwen35_history/a2/__init__.py",
+      "source_sha256": "ae66785735792c8bb55ce94c4198c40866d53a6dd9a325808c1322c68c733293",
+      "sha256": "ae66785735792c8bb55ce94c4198c40866d53a6dd9a325808c1322c68c733293"
+    },
+    "src/rc_a2_optimized/a2/backend.py": {
+      "source": "policy/qwen35_history/src/rc_qwen35_history/a2/backend.py",
+      "source_sha256": "1140458a7416ecb231c1fe62138e2c15d703fb1b5913ac95d3d0543e37ba3eef",
+      "sha256": "464af939ff148a95b873d209b896fd88e7a74b7f81a268ecc5f087df12f78ebc"
+    },
+    "src/rc_a2_optimized/a2/checkpoint.py": {
+      "source": "policy/qwen35_history/src/rc_qwen35_history/a2/checkpoint.py",
+      "source_sha256": "0ed5231ba10b0fecfa18e530268759ec68a90567a46589790d3faf957044124d",
+      "sha256": "a439737cf03dc4bc98cb2f4ea358454405c1ab684e87e9a45b33eb27aa779505"
+    },
+    "src/rc_a2_optimized/a2/decode.py": {
+      "source": "policy/qwen35_history/src/rc_qwen35_history/a2/decode.py",
+      "source_sha256": "75d22a05342f6750b4e723656ca189486c268ddc58c693e531e4807848289bb1",
+      "sha256": "75d22a05342f6750b4e723656ca189486c268ddc58c693e531e4807848289bb1"
+    },
+    "src/rc_a2_optimized/a2/entry.py": {
+      "source": "policy/qwen35_history/src/rc_qwen35_history/a2/entry.py",
+      "source_sha256": "7494412dede585c16017a8a5fc03ebeefcd981b1eb5425317c7f05b310e479f8",
+      "sha256": "7494412dede585c16017a8a5fc03ebeefcd981b1eb5425317c7f05b310e479f8"
+    },
+    "src/rc_a2_optimized/a2/runtime.py": {
+      "source": "policy/qwen35_history/src/rc_qwen35_history/a2/runtime.py",
+      "source_sha256": "1e86e30049c6f3aaca870b07feee56cffccf7c8ec8f14974cb139ab733e709a0",
+      "sha256": "a7803b2013f7cd1981634fbd95c1c837a6ec8c2b8072110cd4caa6d5797cd661"
+    },
+    "src/rc_a2_optimized/backend.py": {
+      "source": "policy/qwen35_history/src/rc_qwen35_history/backend.py",
+      "source_sha256": "8dd0e499bc5ddc8e1f8c233308f34302a3ba35fd3bde4ed1113cb5a25532d345",
+      "sha256": "45efb7dd37b1589fc35c6ab3b143ee38f4d29da59a06b0c8189e2fb6e255462d"
+    },
+    "src/rc_a2_optimized/configuration.py": {
+      "source": "policy/qwen35_history/src/rc_qwen35_history/configuration.py",
+      "source_sha256": "c909fc78643254234c8a94d93121be3bc72e6c7d3c77d967d06d3d3e6dbf861e",
+      "sha256": "c909fc78643254234c8a94d93121be3bc72e6c7d3c77d967d06d3d3e6dbf861e"
+    },
+    "src/rc_a2_optimized/gripper.py": {
+      "source": "policy/qwen35_history/src/rc_qwen35_history/gripper.py",
+      "source_sha256": "328638d41e1a0455fcacac0a749736337cc0d941eb6f5f321f95ca9944b51dd5",
+      "sha256": "328638d41e1a0455fcacac0a749736337cc0d941eb6f5f321f95ca9944b51dd5"
+    },
+    "src/rc_a2_optimized/history.py": {
+      "source": "policy/qwen35_history/src/rc_qwen35_history/history.py",
+      "source_sha256": "9c7f3258877ebb654daf86b4883b66195ce81a130b4ecb67742270aa8fd9f24f",
+      "sha256": "9c7f3258877ebb654daf86b4883b66195ce81a130b4ecb67742270aa8fd9f24f"
+    },
+    "src/rc_a2_optimized/patches.py": {
+      "source": "policy/qwen35_history/src/rc_qwen35_history/patches.py",
+      "source_sha256": "e42ac0b4f3771efe215cfdd7cfa5ad07077f437a86fc7e9530113acda8cee004",
+      "sha256": "e42ac0b4f3771efe215cfdd7cfa5ad07077f437a86fc7e9530113acda8cee004"
+    },
+    "src/rc_a2_optimized/runtime.py": {
+      "source": "policy/qwen35_history/src/rc_qwen35_history/runtime.py",
+      "source_sha256": "4377472b721f88a706faff2af2e4da1d4a70db41bdda28c8df48352829cdcd78",
+      "sha256": "4377472b721f88a706faff2af2e4da1d4a70db41bdda28c8df48352829cdcd78"
+    },
+    "src/rc_a2_optimized/settings.py": {
+      "source": "policy/qwen35_history/src/rc_qwen35_history/settings.py",
+      "source_sha256": "2ecf3a49c79e1404167cc61c8bb9609ac28f2b0a7e63cdc89c8b8394a6bfee4c",
+      "sha256": "2ecf3a49c79e1404167cc61c8bb9609ac28f2b0a7e63cdc89c8b8394a6bfee4c"
+    },
+    "dependencies/requirements.lock": {
+      "source": "policy/qwen35_history/dependencies/requirements.lock",
+      "source_sha256": "4476576be38a0be36dfe990024f766f8e3d4eb7fcc3fb7ecbd323fb9df69d6ad",
+      "sha256": "4476576be38a0be36dfe990024f766f8e3d4eb7fcc3fb7ecbd323fb9df69d6ad"
+    },
+    "dependencies/test-requirements.lock": {
+      "source": "policy/qwen35_history/dependencies/test-requirements.lock",
+      "source_sha256": "8a9331751f02587d28f79a97e6da0f8b5cb25a3370ae5450a3602fc07db4e3ba",
+      "sha256": "8a9331751f02587d28f79a97e6da0f8b5cb25a3370ae5450a3602fc07db4e3ba"
+    },
+    "kernels/kernels.lock": {
+      "source": "policy/qwen35_history/kernels/kernels.lock",
+      "source_sha256": "262adae506e0335447a0e753cbc1ad15e5a062959dd3efdc11d979e96be96ac1",
+      "sha256": "262adae506e0335447a0e753cbc1ad15e5a062959dd3efdc11d979e96be96ac1"
+    }
+  },
+  "vendor_inventory": "vendor/SOURCE_MANIFEST.json"
+}

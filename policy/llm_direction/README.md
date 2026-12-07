@@ -132,3 +132,19 @@ resume
 ## 准备与验证
 
 部署入口为 `policy/llm_direction/compose.yaml`，依赖锁和 Dockerfile 位于同目录；运行 `./setup.sh --policies llm_direction` 准备镜像。基础 up 仅启动 RC/anchor，选择该策略时才创建容器。使用 `./scripts/compose.sh down` 收尾，验证范围见 [testing.md](../../docs/testing.md)。
+
+## 独立构建与离线回调
+
+本目录构建的镜像包含策略代码和已安装的 `rc-policy-sdk==0.19.0`。运行资源及外部服务见 `bundle.json` 的 `assets` 和本目录的 Compose 声明。
+
+在本目录运行以下命令，`RC_SDK_WHEELS` 指向发行包的 SDK wheel 目录。
+
+```sh
+export RC_HOST_POLICY_DIR="$PWD"
+export RC_SDK_WHEELS=/path/to/release/wheels
+docker compose build policy
+```
+
+RC 按实例启动与关闭策略。开发时在 setup 加入 `--policy-dev llm_direction` 可启用整目录覆盖。也可将覆盖文件中的 bind 改为所需的模块或子目录。单文件 bind 经宿主侧原子替换后，需重建该实例才能读取新 inode。
+
+在已安装该版本 SDK 的 test extra 与本策略测试依赖的环境中，从独立目录执行 `python -m pytest -q tests`。这些用例使用离线测试输入。

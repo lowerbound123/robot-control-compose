@@ -1,8 +1,8 @@
 # robot-control-compose
 
-默认采用依赖镜像＋只读源码挂载。修改 RC、SDK、策略实现或 Qwen vendor/补丁后，按范围重新创建运行组或 policy switch 即可，无需 build；第三方依赖、系统环境和 ROS 消息变化仍需重建。首次迁移步骤及生效范围见 [部署准备](docs/setup.md#依赖镜像与只读源码)。
+内置可执行策略从各自的完整镜像加载，按来源可选择开发源码覆盖。核心内部候选附带 RC、anchor、mock、example、hold、两套 SDK 和 example 自链。构建候选、在新目录启动 mock 和检查验证范围见 [发布指南](docs/release.md)。在仓库中开发 RC 或运行源模式部署见 [部署准备](docs/setup.md)。
 
-独立的 Docker 机器人控制框架。RC 使用无 ROS 的自由线程 CPython 3.14t 和 NumPy 2。mock connector 使用 Python 3.10，ACOne connector 独占 ROS 2 Humble / Python 3.10 容器。hold 和 example 使用 Python 3.14。两个 Qwen 使用相同 Python 3.11 镜像，各自独占容器、执行进程、context 与 socket。SDK 只依赖 NumPy 和 posix-ipc，不依赖 ROS、TUI 或模型框架。
+独立的 Docker 机器人控制框架。RC 使用无 ROS 的自由线程 CPython 3.14t 和 NumPy 2。mock connector 使用 Python 3.10，ACOne connector 独占 ROS 2 Humble / Python 3.10 容器。hold 和 example 使用 Python 3.14。两个 Qwen 共用 Python 3.11 依赖层并各自交付业务镜像，各自独占容器、执行进程、context 与 socket。SDK 只依赖 NumPy 和 posix-ipc，不依赖 ROS、TUI 或模型框架。
 
 connector 只查询状态和 FIFO 发送设备消息；RC 管理频率、限速和控制权，收到完整发布确认后消费目标。图像按 RC 请求写入 POSIX 共享内存，通信通道只传描述符。配置迁移和部署方式见 [connector 公约与使用说明](docs/connectors.md)。
 
@@ -87,7 +87,7 @@ policy/my_policy/
 
 新增目录后运行 `./setup.sh --policies my_policy` 准备镜像，再 `policy switch my_policy`。无须修改 RC、setup 名单或基础 Compose。部署、模型和供应商配置都在策略目录内；运行切换不构建镜像、不安装依赖、不下载模型。
 
-每个 policy 的业务代码、模型源码、依赖锁文件、构建文件和专用资料都放在自己的目录中。`packages/` 仅保留公共 `policy-sdk` 和 `connector-sdk`；策略之间不互相导入业务实现，也不通过软链接共用源码。相同依赖镜像仍可复用；实际模型权重和下载缓存继续通过外部目录挂载。项目级验收集中在 `tests/`。
+每个 policy 的业务代码、模型源码、依赖锁文件、构建文件和专用资料都放在自己的目录中。`packages/` 仅保留公共 `policy-sdk` 和 `connector-sdk`；策略之间不互相导入业务实现，也不通过软链接共用源码。相同依赖镜像仍可复用；实际模型权重和下载缓存继续通过外部目录挂载。策略合同在各来源的 `tests/`，跨组件验收在根 `tests/`。
 
 原生 chain 只是成员列表，自身不增加容器；`[a,b,a]` 展开为 `a-0 → b → a-1`，创建三个独立容器、host、执行进程和 context。只有重复策略编号，单例保持原名；编号按同一策略在当前链中的出现顺序从 0 开始。多个实例使用原策略目录和同一镜像，容器内源码路径保持 `/workspace/policy/a`。生成的实例名冲突时，在停止旧组前拒绝应用。SDK 内部 `PolicyChain` 仍是单 worker 内模块组合。
 

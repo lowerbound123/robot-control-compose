@@ -57,7 +57,7 @@ def operation(controller, identity, expected='succeeded'):
 
 
 @pytest.fixture
-def native_controller(tmp_path):
+def native_controller(tmp_path, request):
     root = tmp_path / 'policy'
     root.mkdir()
     for identity in ('a','b'):
@@ -75,6 +75,11 @@ def native_controller(tmp_path):
     add_chain(root, ['a','b','a'])
     config = read_config(template_path(Path(__file__).resolve().parents[1] / 'rc.yaml'))
     config.update(policy_directory='policy', startup_policy='default_chain', outputs_directory='outputs', frequency_hz=100)
+    if getattr(request, 'param', None) == 'external_a':
+        external = tmp_path / 'external policies' / 'a'
+        external.parent.mkdir()
+        (root / 'a').rename(external)
+        config['policy_sources'] = {'a': str(external)}
     config['timeouts'] = {'initialize_s':5, 'inference_s':3, 'release_s':.5}
     path = tmp_path / 'rc.yaml'
     path.write_text(json.dumps(config))

@@ -155,12 +155,12 @@ class PolicyProcess(MonitorClient):
                 pass
         self._log(packet['message'])
 
-    def _log_binding(self, packet):
+    def _log_binding(self, packet, capability='table_output_v1'):
         """Read a publication binding while holding the short receive lock."""
         message = packet['event']
         # Diagnostics from the new initializing context may precede ready/ACK
         # and publication. Failed initialization diagnostics remain observable.
-        if (not getattr(self.host, 'table_output_v1', False)
+        if (not getattr(self.host, capability, False)
                 or (self.runtime_id is not None and packet.get('runtime_id') != self.runtime_id)
                 or packet.get('session_id') != self.session_id
                 or message.get('context_id') != self.context_id
@@ -169,6 +169,31 @@ class PolicyProcess(MonitorClient):
             return
         return (packet['runtime_id'], self.session_id, self.context_id, message['config_version'],
                 self.config['id'], self.policy_dir.name, self.host, self.host.instance_id)
+
+    def _structured_event(self, packet):
+        from rc_policy_sdk.events import PolicyEvent
+        message = packet['event']
+        with self._condition:
+            binding = self._log_binding(packet, 'policy_events_v1')
+            if binding is None or self.on_trace is None:
+                return
+        event_id = message.get('event_id')
+        if not isinstance(event_id, str) or not event_id or len(event_id) > 256:
+            raise ValueError('invalid policy event identity')
+        try:
+            document = PolicyEvent(**message['document']).document()
+        except (KeyError, TypeError) as exc:
+            raise ValueError('invalid structured policy event') from exc
+        event = {'event': 'policy.event', 'instance_id': binding[4], 'source_id': binding[5],
+                 'runtime_id': binding[0], 'session_id': binding[1], 'context_id': binding[2],
+                 'config_version': binding[3], 'host_instance_id': binding[7],
+                 'deployment_id': packet.get('deployment_id'), 'generation': packet.get('generation'),
+                 'timestamp_ns': time.time_ns(), 'monotonic_ns': time.monotonic_ns(),
+                 'event_id': event_id, 'document': document}
+        with self._condition:
+            if self._log_binding(packet, 'policy_events_v1') != binding:
+                return
+        self.on_trace(event)
 
     def _policy_log_packet(self, packet):
         with self._condition:
@@ -256,6 +281,8 @@ class PolicyProcess(MonitorClient):
                 if cancel_event and cancel_event.is_set(): raise RuntimeError('policy initialize cancelled')
                 self._state = 'starting'
                 self.host = HostClient.get(self.host_socket, self.config['id'], expected=self.expected_host)
+                from .deployment_profile import validate_host_bundle
+                validate_host_bundle(self.policy_dir, getattr(self.host, 'hello_info', {}))
                 if self.endpoint and self.host.instance_id != self.endpoint.host_instance_id:
                     raise RuntimeError('host restarted after readiness; stale endpoint')
                 if self._reinitialize_enabled and not getattr(self.host, "reinitialize_policy", False):
@@ -271,6 +298,7 @@ class PolicyProcess(MonitorClient):
                     event=dict(type='initialize',config=self.config,config_version=self.config_version,
                                tui_command_effects_v2=list(COMMAND_EFFECTS), runtime_tools=list(RUNTIME_TOOLS),
                                global_state=global_descriptor, context_id=self.context_id,
+                               policy_events_v1=getattr(self.host, 'policy_events_v1', False),
                                table_output_v1=getattr(self.host, 'table_output_v1', False),
                                configure=getattr(self.host, 'configure', False),
                                resume_context_v1=True,
@@ -319,6 +347,9 @@ class PolicyProcess(MonitorClient):
             self.ready_event.set()
 
     def _receive(self, packet):
+        if packet['event'].get('type') == 'structured_event':
+            self._structured_event(packet)
+            return
         if packet['event'].get('type') == 'log':
             self._policy_log_packet(packet)
             return

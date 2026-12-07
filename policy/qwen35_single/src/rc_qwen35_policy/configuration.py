@@ -117,7 +117,7 @@ def load_model_config(path, *, workflow, project_root):
             raise ValueError(f'{key} must be {expected}')
     _positive(execution['inference_timeout_s'], 'inference_timeout_s')
     if config['actions']['processor'] != 'qwen35_single_grippers':
-        raise ValueError('both supported deploydev presets use qwen35_single_grippers')
+        raise ValueError('both supported Qwen workflows use qwen35_single_grippers')
     return config
 
 

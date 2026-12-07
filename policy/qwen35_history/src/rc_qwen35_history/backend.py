@@ -304,13 +304,13 @@ class HistoryBackend:
             try:
                 self._monitor_update(model_stage='capturing_denoise_graph')
                 candidate = FlowSampler(self.model, num_steps=self.model_config.num_inference_steps,
-                    max_prefix_len=self.graph_prefix_capacity(longest), attn_implementation='sdpa')
+                    max_prefix_len=self.graph_prefix_capacity(longest))
                 if not candidate.load(kv, mask, anchor, state):
                     raise RuntimeError('warmup prefix exceeds graph buffers')
                 candidate.capture()
                 candidate.noise.normal_()
                 noise = candidate.noise.clone()
-                difference = float((candidate.replay()-candidate.reference(kv,mask,anchor,state,noise)).abs().max())
+                difference = float((candidate.replay()-euler_reference(self.model, self.model_config.num_inference_steps, kv, mask, anchor, state, noise)).abs().max())
                 if not np.isfinite(difference) or difference > GRAPH_TOLERANCE:
                     raise RuntimeError(f'denoise graph difference {difference} exceeds tolerance')
                 self.sampler = candidate

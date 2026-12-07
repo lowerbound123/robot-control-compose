@@ -1,10 +1,12 @@
 # qwen35_single
 
+0.1.1 使用 SageVLA-A-series 公开 A1.5 模型的 action-only 推理实现。已有 `qwen3_5vla_ki_wan` checkpoint 和 RC 配置可沿用。来源、许可及逐文件摘要见 [许可说明](LICENSE.md) 与 [来源清单](vendor/SOURCE_MANIFEST.json)。
+
 本策略的业务实现位于 `src/rc_qwen35_policy/`，模型源码、补丁与来源记录位于 `vendor/`，专用校验脚本位于 `scripts/`。这些文件均由本目录独立持有，不从其他 policy 或仓库级业务包导入。
 
-`qwen35_single` 与 `qwen35_twostage` 各自独占容器、host instance、模型和 context，共享同一个 `robot-control-compose-qwen35:local` Python 3.11 镜像。基础依赖锁在各目录 `dependencies/requirements.lock`，FLA 和 causal-conv1d 单独锁在 `kernels/kernels.lock`。Dockerfile 和 build 声明各自完整。单独准备 twostage 不依赖先安装 single。
+`qwen35_single` 与 `qwen35_twostage` 各自独占容器、host instance、模型和 context，各使用包含自身 bundle 的 Python 3.11 镜像。基础依赖锁在各目录 `dependencies/requirements.lock`，FLA 和 causal-conv1d 单独锁在 `kernels/kernels.lock`。Dockerfile 和 build 声明各自完整。单独准备 twostage 不依赖先安装 single。
 
-已有镜像可按[增量升级步骤](../../docs/setup.md#qwen-内核镜像增量升级)安装这两个内核。
+首次迁移到 0.1.1 时请使用本目录 Dockerfile 的默认依赖阶段。之后可把已构建的 `qwen-runtime-base` 依赖阶段作为 `QWEN_RUNTIME_BASE` 复用。构建会复核基础来源标记、依赖锁和源码目录，再从指定 wheelhouse 安装 SDK。
 
 ## 准备
 
@@ -113,7 +115,7 @@ tui_commands:
 
 未安装可选 `flash-linear-attention` / `causal-conv1d` 时，模型使用随镜像安装的 PyTorch 回退实现。该实现的临时状态和输出张量必须直接在输入设备上分配；先在 CPU 创建零张量再 `.to(value)` 会在 CUDA Graph 录制时触发 `operation not permitted when stream is capturing`，随后产生 capture invalidated 错误。2026-10-27 的本地补丁修正了 chunk/recurrent 两条路径的三处分配，保持原有浮点计算和输出格式。
 
-补丁文件直接只读挂载到 Transformers 5.2.0 的目标模块，加载模型前校验版本、目标文件和当前宿主源码哈希。修改 `policy/qwen35_single/vendor` 后重新 `policy switch qwen35_single` 或相应链即可，不需要 build；旧容器退出后新容器会重新绑定文件，包含原子替换编辑的文件。`policy/qwen35_single/scripts/check_patches.py` 只做校验，不复制、不备份、不写入 site-packages。`compile_model=false` 不会关闭优化后端自己创建的 CUDA Graph；跳过预热也会把相同错误延后到第一次推理。
+镜像构建时将本目录的补丁装入 Transformers 5.2.0，加载前核对版本和文件摘要。使用开发覆盖时，同一目标可只读挂载本地补丁。启用开发覆盖并修改 `policy/qwen35_single/vendor` 后重新 `policy switch qwen35_single` 或相应链即可，不需要 build；旧容器退出后新容器会重新绑定文件，包含原子替换编辑的文件。`policy/qwen35_single/scripts/check_patches.py` 只做校验，不复制、不备份、不写入 site-packages。`compile_model=false` 不会关闭优化后端自己创建的 CUDA Graph；跳过预热也会把相同错误延后到第一次推理。
 
 可以先在目标 GPU 上运行不需要模型权重、相机或机器人的独立检查：
 
@@ -136,3 +138,19 @@ docker run --rm --gpus all --platform linux/amd64 \
 测试检查两条回退路径的设备分配、手算数值、实际图录制及修改输入后的重复回放。无 CUDA 的开发环境只执行设备/数值测试并明确跳过 GPU 用例；这不代表真实 CUDA Graph 验收。GPU 不支持 bfloat16 时会单独跳过该精度的用例，仍需选择与实际部署一致的精度验证。
 
 CPU 替身、镜像构建、跨容器共享内存、GPU 推理和真机动作是不同验收层次，参见 [验证说明](../../docs/testing.md)。
+
+## 独立构建与离线回调
+
+本目录构建的镜像包含策略代码和已安装的 `rc-policy-sdk==0.19.0`。运行资源及外部服务见 `bundle.json` 的 `assets` 和本目录的 Compose 声明。
+
+在本目录运行以下命令，`RC_SDK_WHEELS` 指向发行包的 SDK wheel 目录。先按模板设置 `deployment.env`。
+
+```sh
+export RC_HOST_POLICY_DIR="$PWD"
+export RC_SDK_WHEELS=/path/to/release/wheels
+docker compose --env-file deployment.env build policy
+```
+
+RC 按实例启动与关闭策略。开发时在 setup 加入 `--policy-dev qwen35_single` 可启用整目录覆盖。也可将覆盖文件中的 bind 改为所需的模块或子目录。单文件 bind 经宿主侧原子替换后，需重建该实例才能读取新 inode。
+
+在已安装该版本 SDK 的 test extra 与本策略测试依赖的环境中，从独立目录执行 `python -m pytest -q tests`。这些用例使用离线测试输入。

@@ -1,6 +1,19 @@
+# Distribution inputs only. Private runtime configuration is mounted explicitly.
 **
-!policy/
-!policy/llm_failure/
-!policy/llm_failure/Dockerfile
-!policy/llm_failure/requirements.lock
-!policy/llm_failure/test-requirements.lock
+!*.py
+!bundle.json
+!SOURCE_MANIFEST.json
+!pyproject.toml
+!README.md
+!LICENSE.md
+!*.lock
+!*.in
+!*.example
+!compose.yaml
+!compose.dev.yaml
+!src/**/*.py
+!scripts/*.py
+!tests/**/*.py
+!providers/*.example
+**/__pycache__/
+**/*.local.*

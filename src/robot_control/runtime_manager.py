@@ -16,6 +16,7 @@ from rc_policy_sdk.catalog import socket_path
 from .config import atomic_json
 from .runtime_spec import LABEL, DeploymentSpec, DeploymentHandle, ContainerExitProof, map_host_path, project_name
 from .connector_runtime import ConnectorRuntime
+from .deployment_profile import DeploymentProfile, release_image
 
 
 class BlockedCleanup(RuntimeError):
@@ -209,18 +210,23 @@ class ComposeRuntimeManager(ConnectorRuntime):
         self.anchor_epoch = epoch
         return identity
 
-    def prepare_spec(self, record, *, deadline, cancel=None):
+    def prepare_spec(self, record, *, deadline, cancel=None, profile=None):
         anchor = self.check_infrastructure(deadline, cancel=cancel)
         identity = record.instance_id
         directory = record.directory
+        if profile is None:
+            profile = DeploymentProfile.for_source(directory, record.source_id in self.context.get("policy_dev", ()))
         env = dict({k:v for k,v in os.environ.items() if k in ('PATH','HOME','LANG','DOCKER_HOST','DOCKER_CONTEXT','DOCKER_CERT_PATH','DOCKER_TLS_VERIFY')}, RC_HOST_PROJECT_ROOT=self.context['host_root'],
                    RC_HOST_POLICY_DIR=map_host_path(directory, directory, self.context),
+                   RC_SDK_WHEELS=str(Path(self.context['host_root']) / '.setup/sdk-wheels'),
                    RC_IPC_ANCHOR_ID=anchor, RC_RPC_VOLUME=self.context['rpc_volume'],
                    RC_UID=str(self.context['uid']), RC_GID=str(self.context['gid']))
         command = ['compose', '--project-directory', str(directory)]
         env_file = directory / 'deployment.env'
         command += ['--env-file', str(env_file) if env_file.is_file() else '/dev/null']
-        command += ['-f', str(directory / 'compose.yaml'), 'config', '--format', 'json', '--no-path-resolution']
+        for compose_file in profile.compose_files:
+            command += ['-f', str(compose_file)]
+        command += ['config', '--format', 'json', '--no-path-resolution']
         model = json.loads(self._run(command, deadline, env=env, cwd=directory, cancel=cancel))
         services = model.get('services', {})
         if set(services) != {'policy'}:
@@ -232,6 +238,8 @@ class ComposeRuntimeManager(ConnectorRuntime):
         image = service.get('image')
         if not isinstance(image, str) or not image:
             raise ValueError('policy must name a prepared image')
+        if profile.mode == 'image':
+            image = release_image(record.source_id, image)
         image_id = json.loads(self._run(['image', 'inspect', image], deadline, cancel=cancel))[0]['Id']
         service.pop('build', None)
         service.pop('profiles', None)
@@ -241,14 +249,14 @@ class ComposeRuntimeManager(ConnectorRuntime):
         service['restart'] = 'no'
         service['ipc'] = 'container:' + anchor
         service['user'] = f"{self.context['uid']}:{self.context['gid']}"
-        target = f'/workspace/policy/{record.source_id}'
+        target = profile.policy_root
         sdk = '/workspace/packages/policy-sdk/src'
         mounts = []
         for mount in service.get('volumes', []):
             if not isinstance(mount, dict):
                 raise ValueError('Compose must normalize volume entries')
             mount['target'] = source_path(mount['target'], 'mount target')
-            if mount['target'] in ('/run/robot-control', target, sdk):
+            if mount['target'] == '/run/robot-control' or (profile.mode == 'source' and mount['target'] in (target, sdk)):
                 continue
             if mount['type'] != 'bind':
                 raise ValueError('only policy binds and the external RPC volume are supported')
@@ -258,30 +266,31 @@ class ComposeRuntimeManager(ConnectorRuntime):
                 raise ValueError('policy may not mount the Docker API or host runtime sockets')
             mount['bind'] = {'create_host_path':False}
             mounts.append(mount)
-        mounts += [dict(type='volume', source='rpc', target='/run/robot-control'),
-                   dict(type='bind', source=str(Path(self.context['host_root']) / 'packages/policy-sdk/src'),
-                        target=sdk, read_only=True, bind={'create_host_path':False}),
-                   dict(type='bind', source=map_host_path(directory, directory, self.context), target=target,
-                        read_only=True, bind={'create_host_path':False})]
+        mounts.append(dict(type='volume', source='rpc', target='/run/robot-control'))
         service['volumes'] = mounts
-        service['entrypoint'] = ['python', sdk + '/rc_policy_sdk/source.py', '--module', 'rc_policy_sdk.host']
-        service['command'] = ['--host-id', identity, '--source-policy-id', record.source_id,
-                              '--socket', socket_path(identity), '--policy-root', '/workspace/policy']
-        service['environment'] = dict(service.get('environment', {}), HOME='/tmp', RC_POLICY_ID=identity)
-        environment = service['environment']
-        sources = json.loads(environment.get('RC_SOURCE_MODULES') or '{}')
-        if not isinstance(sources, dict):
-            raise ValueError('RC_SOURCE_MODULES must be a JSON object')
-        sources['rc_policy_sdk'] = sdk
-        for name, root in sources.items():
-            if not isinstance(name, str) or not name.isidentifier():
-                raise ValueError('source declarations require module names and absolute paths')
-            sources[name] = source_path(root, f'{name} source')
-        # The daemon validates existence; the bootstrap validates import origins
-        # in the new container. RC need not have access to model source binds.
-        validate_source_mounts([*sources.values(), target], mounts)
-        environment['RC_SOURCE_MODULES'] = json.dumps(sources)
-        environment['PYTHONPATH'] = ':'.join(filter(None, (sdk, environment.get('PYTHONPATH'))))
+        environment = service['environment'] = dict(service.get('environment', {}), HOME='/tmp', RC_POLICY_ID=identity)
+        command = ['--host-id', identity, '--source-policy-id', record.source_id, '--socket', socket_path(identity)]
+        if profile.mode == 'image':
+            service['entrypoint'] = ['python', '-m', 'rc_policy_sdk.host']
+            service['command'] = [*command, '--policy-directory', target]
+        else:
+            mounts.extend([dict(type='bind', source=str(Path(self.context['host_root']) / 'packages/policy-sdk/src'),
+                                target=sdk, read_only=True, bind={'create_host_path': False}),
+                           dict(type='bind', source=map_host_path(directory, directory, self.context),
+                                target=target, read_only=True, bind={'create_host_path': False})])
+            service['entrypoint'] = ['python', sdk + '/rc_policy_sdk/source.py', '--module', 'rc_policy_sdk.host']
+            service['command'] = [*command, '--policy-root', str(Path(target).parent)]
+            sources = json.loads(environment.get('RC_SOURCE_MODULES') or '{}')
+            if not isinstance(sources, dict):
+                raise ValueError('RC_SOURCE_MODULES must be a JSON object')
+            sources['rc_policy_sdk'] = sdk
+            for name, root in sources.items():
+                if not isinstance(name, str) or not name.isidentifier():
+                    raise ValueError('source declarations require module names and absolute paths')
+                sources[name] = source_path(root, f'{name} source')
+            validate_source_mounts([*sources.values(), target], mounts)
+            environment['RC_SOURCE_MODULES'] = json.dumps(sources)
+            environment['PYTHONPATH'] = ':'.join(filter(None, (sdk, environment.get('PYTHONPATH'))))
         environment['PYTHONPYCACHEPREFIX'] = '/tmp/rc-pycache'
         service['healthcheck'] = {'disable':True}  # Manager performs the identity-bearing handshake.
         model['volumes'] = {'rpc':{'external':True,'name':self.context['rpc_volume']}}
@@ -304,6 +313,10 @@ class ComposeRuntimeManager(ConnectorRuntime):
             self.run_id, generation, project_name(self.context['deployment_id'],
                 ('connector:' if spec.kind == 'connector' else '') + spec.policy_id, self.run_id, generation),
             spec.anchor_id, spec.socket, anchor_epoch=spec.anchor_epoch, kind=spec.kind, connector_journal=spec.connector_journal)
+        handle.image_digest = spec.image_id
+        handle.bind_mounts = [{key: mount.get(key) for key in ('source', 'target', 'read_only')}
+                              for mount in model['services'][spec.kind].get('volumes', [])
+                              if mount.get('type') == 'bind']
         self._save(handle)  # Persist intent before the first mutating daemon request.
         model['name'] = handle.project
         # `compose config` has already expanded even implicit network names

@@ -70,13 +70,23 @@ def build_command(root, target):
     # All policy Compose files call their service "policy"; the source directory
     # is the unambiguous public build name, just as it is for setup --policies.
     if re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,47}', target):
-        policy_file = root / 'policy' / target / 'compose.yaml'
+        context = read_json(root / '.setup/runtime.json')
+        location = context.get('policy_sources', {}).get(target, {}).get('host_directory')
+        default = Path(context.get('policy_directory', {}).get('host_directory', root / 'policy'))
+        folder = Path(location) if location else default / target
+        policy_file = folder / 'compose.yaml'
         if policy_file.is_file():
             model = services(root, policy_file)
             if set(model) != {'policy'} or model['policy'].get('build') is None:
                 raise ValueError(f'{target}: expected one buildable service named policy')
-            from setup_project import policy_compose
-            return policy_compose(root, target) + ['build', 'policy'], build_environment(root)
+            from setup_project import additional_contexts, policy_compose
+            from policy_setup import policy_build_environment, prepare_sdk_wheels
+            env = build_environment(root)
+            policy_build_environment(root, folder, env)
+            if 'sdk-wheels' in additional_contexts(model['policy']['build']):
+                prepare_sdk_wheels(root)
+            return (policy_compose(root, target, folder=folder, development=target in context.get('policy_dev', ()))
+                    + ['build', 'policy'], env)
 
     matches = []
     for path in sorted({*root.glob('compose*.yaml'), *root.glob('compose*.yml')} - {base}):

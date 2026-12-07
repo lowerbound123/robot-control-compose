@@ -51,7 +51,15 @@ class RecordingControl(RecordingAuto):
         with self._lock:
             record = self.registry.get(self._identity) if self._identity else None
             members = record.members if record and record.is_chain else (record,) if record else ()
-            data = {'run_id':self.run_id, 'timestamp_ns':time.time_ns(),
+            context = getattr(self.runtime, 'context', {}) or {}
+            handles = self._runtime_groups.get(self._worker, ())
+            data = {'source_revision': context.get('source_revision'), 'source_dirty': context.get('source_dirty'),
+                    'policy_dev': list(context.get('policy_dev', ())),
+                    'deployments': [{'instance_id': handle.policy_id, 'deployment_id': handle.deployment_id,
+                                     'image_digest': handle.image_digest,
+                                     'bind_mounts': copy.deepcopy(handle.bind_mounts)}
+                                    for handle in handles],
+                    'run_id':self.run_id, 'timestamp_ns':time.time_ns(),
                     'connector': self.connector_status(),
                     'safety': copy.deepcopy(self._effective_safety),
                     'reset_qpos': self._reset_qpos.copy() if self._connected else None,

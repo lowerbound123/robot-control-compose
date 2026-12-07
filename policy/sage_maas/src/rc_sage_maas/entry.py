@@ -5,12 +5,13 @@ from time import monotonic
 import numpy as np
 from rc_policy_sdk.actions import ActionChunk, normalize_actions
 
-from .backend import EpisodeStopped, SageBackend
+from .errors import EpisodeStopped
 from .configuration import load_service, replan_interval, text_field, transition, validate_config
 
 
 class SagePolicy:
     def __init__(self, config, root, embodiment):
+        from .backend import SageBackend
         validate_config(config)
         self.root, self.embodiment = root, embodiment
         self.config = config

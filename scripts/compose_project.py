@@ -23,9 +23,23 @@ def compose_command(root, arguments):
     for index,argument in enumerate(arguments):
         if index and arguments[index-1] in ('-f','--file') and not Path(argument).is_absolute():
             arguments[index]=str(root/argument)
+    mappings = root / '.setup/policy-mounts.json'
+    mounts = ['-f', str(mappings)] if context.get('policy_sources') or (context.get('policy_directory') and
+              context['policy_directory']['host_directory'] != str(root/'policy')) else []
+    release = []
+    state = root / 'state/release-state.json'
+    if state.exists() or state.is_symlink():
+        sys.path.insert(0, str(root / 'src'))
+        from robot_control.release_state import active_state, safe_name
+        current = active_state(root / 'state')
+        folder = root / 'releases' / safe_name(current['release_id'])
+        release = ['-f', str(folder / 'compose.release.yaml'), '-f', str(folder / 'images.json')]
+        catalog_mount = root / 'state/catalogs' / safe_name(current['release_id']) / 'mount.json'
+        if catalog_mount.exists():
+            release += ['-f', str(catalog_mount)]
     return ['docker','compose','-p',context['base_project'],'--project-directory',str(root),
             '--env-file',str(root/'.env'),'--env-file',str(root/'.setup/base.env'),
-            '-f',str(root/'compose.yaml'),*arguments]
+            '-f',str(root/'compose.yaml'),*release,*mounts,*arguments]
 
 
 def down(root, arguments):

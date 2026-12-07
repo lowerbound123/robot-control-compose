@@ -13,8 +13,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-# Inference-only adaptation of the qwen3_5_dev isolated Pi05 runtime.
-# Training/dataset/robot code removed; see THIRD_PARTY.md for provenance.
+# Inference-only adaptation of the public SageVLA-A-series InternVLA-A1 Pi05 model.
+# Local checkpoint loading and action-slot mask support are documented in THIRD_PARTY.md.
 import hashlib
 from importlib import metadata
 from pathlib import Path
@@ -197,14 +197,13 @@ class PaliGemmaWithExpertModel(nn.Module):
             adarms_cond_dim=action_expert_config.width if use_adarms[1] else None,
         )
 
-        # Full checkpoint supplies every tensor; do not load a redundant VLM.
+        # The exported checkpoint supplies both the VLM and the expert.
         self.paligemma = PaliGemmaForConditionalGeneration(config=vlm_config_hf)
         self.gemma_expert = GemmaForCausalLM(config=action_expert_config_hf)
         self.gemma_expert.model.embed_tokens = None
 
         self.to_bfloat16_for_selected_params(precision)
         self._set_requires_grad()
-
 
     def to_bfloat16_for_selected_params(self, precision: Literal["bfloat16", "float32"] = "bfloat16"):
         if precision == "bfloat16":
@@ -228,7 +227,6 @@ class PaliGemmaWithExpertModel(nn.Module):
             if any(selector in name for selector in params_to_keep_float32):
                 param.data = param.data.to(dtype=torch.float32)
 
-
     def _set_requires_grad(self):
         if self.freeze_vision_encoder:
             self.paligemma.vision_tower.eval()
@@ -239,7 +237,6 @@ class PaliGemmaWithExpertModel(nn.Module):
             for param in self.paligemma.parameters():
                 param.requires_grad = False
 
-
     def train(self, mode: bool = True):
         super().train(mode)
         if self.freeze_vision_encoder:
@@ -247,48 +244,77 @@ class PaliGemmaWithExpertModel(nn.Module):
         if self.train_expert_only:
             self.paligemma.eval()
 
-
     def embed_image(self, image: torch.Tensor):
         return self.paligemma.model.get_image_features(image)
-
 
     def embed_language_tokens(self, tokens: torch.Tensor):
         return self.paligemma.language_model.embed_tokens(tokens)
 
-
-    def forward(self, attention_mask=None, position_ids=None, past_key_values=None,
-                inputs_embeds=None, use_cache=None, adarms_cond=None):
-        adarms_cond = adarms_cond or [None, None]
+    def forward(
+        self,
+        attention_mask: torch.Tensor | None = None,
+        position_ids: torch.LongTensor | None = None,
+        past_key_values: list[torch.FloatTensor] | None = None,
+        inputs_embeds: list[torch.FloatTensor] | None = None,
+        use_cache: bool | None = None,
+        adarms_cond: list[torch.Tensor] | None = None,
+    ):
+        if adarms_cond is None:
+            adarms_cond = [None, None]
         if inputs_embeds[1] is None:
-            output = self.paligemma.language_model.forward(
-                inputs_embeds=inputs_embeds[0], attention_mask=attention_mask,
-                position_ids=position_ids, past_key_values=past_key_values,
-                use_cache=use_cache, adarms_cond=adarms_cond[0])
-            return [output.last_hidden_state, None], output.past_key_values
-        if inputs_embeds[0] is None:
-            output = self.gemma_expert.model.forward(
-                inputs_embeds=inputs_embeds[1], attention_mask=attention_mask,
-                position_ids=position_ids, past_key_values=past_key_values,
-                use_cache=use_cache, adarms_cond=adarms_cond[1])
-            return [None, output.last_hidden_state], None
-        raise ValueError('inference requires separate prefix and suffix calls')
+            prefix_output = self.paligemma.language_model.forward(
+                inputs_embeds=inputs_embeds[0],
+                attention_mask=attention_mask,
+                position_ids=position_ids,
+                past_key_values=past_key_values,
+                use_cache=use_cache,
+                adarms_cond=adarms_cond[0] if adarms_cond is not None else None,
+            )
+            prefix_past_key_values = prefix_output.past_key_values
+            prefix_output = prefix_output.last_hidden_state
+            suffix_output = None
+        elif inputs_embeds[0] is None:
+            suffix_output = self.gemma_expert.model.forward(
+                inputs_embeds=inputs_embeds[1],
+                attention_mask=attention_mask,
+                position_ids=position_ids,
+                past_key_values=past_key_values,
+                use_cache=use_cache,
+                adarms_cond=adarms_cond[1] if adarms_cond is not None else None,
+            )
+            suffix_output = suffix_output.last_hidden_state
+            prefix_output = None
+            prefix_past_key_values = None
+        else:
+            raise ValueError("inference requires separate prefix and suffix calls")
+
+        return [prefix_output, suffix_output], prefix_past_key_values
 
 
 class PI05Pytorch(nn.Module):
     def __init__(self, config):
         super().__init__()
         self.config = config
-        vlm = get_gemma_config(config.paligemma_variant)
-        expert = get_gemma_config(config.action_expert_variant)
+
+        paligemma_config = get_gemma_config(config.paligemma_variant)
+        action_expert_config = get_gemma_config(config.action_expert_variant)
+
         self.paligemma_with_expert = PaliGemmaWithExpertModel(
-            vlm, expert, use_adarms=[False, True], precision=config.dtype,
-            image_size=config.image_resolution[0])
-        self.action_in_proj = nn.Linear(config.max_action_dim, expert.width)
-        self.action_out_proj = nn.Linear(expert.width, config.max_action_dim)
-        self.time_mlp_in = nn.Linear(expert.width, expert.width)
-        self.time_mlp_out = nn.Linear(expert.width, expert.width)
+            paligemma_config,
+            action_expert_config,
+            use_adarms=[False, True],
+            precision=config.dtype,
+            image_size=config.image_resolution[0],
+        )
+
+        self.action_in_proj = nn.Linear(config.max_action_dim, action_expert_config.width)
+        self.action_out_proj = nn.Linear(action_expert_config.width, config.max_action_dim)
+
+        self.time_mlp_in = nn.Linear(action_expert_config.width, action_expert_config.width)
+        self.time_mlp_out = nn.Linear(action_expert_config.width, action_expert_config.width)
+
         if config.compile_model:
-            torch.set_float32_matmul_precision('high')
+            torch.set_float32_matmul_precision("high")
             self.sample_actions = torch.compile(self.sample_actions, mode=config.compile_mode)
 
     @staticmethod
@@ -301,7 +327,6 @@ class PI05Pytorch(nn.Module):
         att_2d_masks_4d = att_2d_masks[:, None, :, :]
         return torch.where(att_2d_masks_4d, 0.0, OPENPI_ATTENTION_MASK_VALUE)
 
-
     def sample_noise(self, shape, device):
         return torch.normal(
             mean=0.0,
@@ -310,7 +335,6 @@ class PI05Pytorch(nn.Module):
             dtype=torch.float32,
             device=device,
         )
-
 
     @dynamo.disable
     def embed_prefix(
@@ -356,65 +380,27 @@ class PI05Pytorch(nn.Module):
 
         return embs, pad_masks, att_masks
 
-
     def embed_suffix(self, noisy_actions, timestep, action_loss_mask=None):
-        """Embed noisy_actions, timestep to prepare for Expert Gemma processing."""
-        embs = []
-        pad_masks = []
-        att_masks = []
-
-        # Embed timestep using sine-cosine positional encoding
-        time_emb = create_sinusoidal_pos_embedding(
-            timestep,
-            self.action_in_proj.out_features,
-            min_period=self.config.min_period,
-            max_period=self.config.max_period,
-            device=timestep.device,
-        )
-        time_emb = time_emb.type(dtype=timestep.dtype)
-
-        # Fuse timestep + action information using an MLP
-        def action_proj_func(noisy_actions):
-            return self.action_in_proj(noisy_actions)
-
-        action_emb = self._apply_checkpoint(action_proj_func, noisy_actions)
-
-        def time_mlp_func(time_emb):
-            x = self.time_mlp_in(time_emb)
-            x = F.silu(x)
-            x = self.time_mlp_out(x)
-            return F.silu(x)
-
-        time_emb = self._apply_checkpoint(time_mlp_func, time_emb)
-        action_time_emb = action_emb
-        adarms_cond = time_emb
-
-        embs.append(action_time_emb)
-        bsize, action_time_dim = action_time_emb.shape[:2]
+        """Project action slots and build the independent AdaRMS time condition."""
+        action_tokens = self.action_in_proj(noisy_actions)
+        slots = action_tokens.shape[:2]
         if action_loss_mask is None:
-            action_time_mask = torch.ones(
-                bsize, action_time_dim, dtype=torch.bool, device=timestep.device
-            )
+            valid = torch.ones(slots, dtype=torch.bool, device=timestep.device)
+        elif action_loss_mask.shape == slots:
+            valid = action_loss_mask.to(device=timestep.device, dtype=torch.bool, copy=True)
         else:
-            if action_loss_mask.shape != (bsize, action_time_dim):
-                raise ValueError(
-                    "action loss mask must have shape "
-                    f"{(bsize, action_time_dim)}, got {tuple(action_loss_mask.shape)}"
-                )
-            action_time_mask = action_loss_mask.to(device=timestep.device, dtype=torch.bool)
-        pad_masks.append(action_time_mask)
+            raise ValueError(f"expected an action mask with dimensions {tuple(slots)}")
 
-        # Set attention masks so that image, language and state inputs do not attend to action tokens
-        att_masks += [1] + ([0] * (self.config.chunk_size - 1))
+        position = create_sinusoidal_pos_embedding(
+            timestep, self.action_in_proj.out_features, self.config.min_period,
+            self.config.max_period, device=timestep.device,
+        ).to(dtype=timestep.dtype)
+        time_hidden = F.silu(self.time_mlp_in(position))
+        condition = F.silu(self.time_mlp_out(time_hidden))
 
-        embs = torch.cat(embs, dim=1)
-        pad_masks = torch.cat(pad_masks, dim=1)
-        # att_masks = torch.tensor(att_masks, dtype=embs.dtype, device=embs.device)
-        att_masks = torch.tensor(att_masks, dtype=torch.bool, device=embs.device)
-        att_masks = att_masks[None, :].expand(bsize, len(att_masks))
-
-        return embs, pad_masks, att_masks, adarms_cond
-
+        # All actions form one attention block following the prefix.
+        block_start = torch.arange(self.config.chunk_size, device=action_tokens.device) == 0
+        return action_tokens, valid, block_start.expand(slots[0], -1), condition
 
     @torch.no_grad()  # see openpi `sample_actions` (slightly adapted)
     def sample_actions(
@@ -477,7 +463,6 @@ class PI05Pytorch(nn.Module):
             x_t = x_t + dt * v_t
 
         return x_t
-
 
     def denoise_step(
         self,

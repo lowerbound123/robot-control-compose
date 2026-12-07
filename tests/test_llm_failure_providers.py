@@ -542,9 +542,12 @@ def test_decisions_reset_discards_late_true_and_recording_keeps_backend(server, 
     from rc_llm_failure.runtime import FailurePolicy
     from llm_failure_helpers import Runtime, done
     from robot_control.recording_writer import SessionFiles
+    from rc_llm_failure.recording_export import legacy_rows
     server.responses.append({'body': decision_response()})
     instance = FailurePolicy(manifest(), decision_settings(server))
     runtime, chunk = Runtime(), [[0.] * 14]
+    captured = []
+    runtime.emit_event = captured.append
     try:
         instance.policy(chunk, images(), runtime)
         runtime.consumed_actions = 60
@@ -561,12 +564,12 @@ def test_decisions_reset_discards_late_true_and_recording_keeps_backend(server, 
     assert events[-1]['reason'] == 'reset' and events[-1]['parsed_failed'] is True
     session = SessionFiles(tmp_path / 'session', 's', {'run_id': 'decision-run'})
     try:
-        for event in events:
-            session.event('events', {'event': 'policy.stdout', 'message': json.dumps(event),
-                                    'instance_id': 'llm_failure-0', 'run_id': 'decision-run'})
+        for index, event in enumerate(captured):
+            session.event('policy_events', {'event': 'policy.event', 'event_id': str(index), 'document': event.document(),
+                                            'instance_id': 'llm_failure-0', 'context_id': 'context'})
     finally:
         session.close()
-    saved = [json.loads(line) for line in (session.root / 'llm_failure.jsonl').read_text().splitlines()]
+    saved = list(legacy_rows(session.root))
     assert len(saved) == 3
     assert all(event['provider'] == 'gpt-decision-choice' for event in saved)
     assert all(event['policy_instance_id'] == 'llm_failure-0' for event in saved)

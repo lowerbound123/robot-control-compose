@@ -13,9 +13,9 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-# Adapted for inference-only robot-control deployment; see PROVENANCE.md.
 import logging
 import torch
+
 
 def auto_select_torch_device() -> torch.device:
     """Tries to select automatically a torch device."""
@@ -66,4 +66,3 @@ def format_big_number(num, precision=0):
         num /= divisor
 
     return num
-

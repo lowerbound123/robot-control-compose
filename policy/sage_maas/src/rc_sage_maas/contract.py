@@ -4,7 +4,7 @@ from time import monotonic
 
 import numpy as np
 
-from rc_internvla_maas.backend import CAMERAS, MaasError
+from .transport.backend import CAMERAS, MaasError
 from .history import CameraHistory
 
 JOINTS = (0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12)

@@ -1,0 +1,30 @@
+{
+  "bundle_version": 1,
+  "source_id": "pi05",
+  "policy_version": "0.1.0",
+  "sdk_requirement": "==0.19.0",
+  "required_capabilities": [],
+  "entry_file": "main.py",
+  "image_policy_root": "/workspace/policy/pi05",
+  "config_schema_version": 1,
+  "migration_entry": "policy_migrations:migrate_config",
+  "contract_entry": "tests/contract_case.py:build_case",
+  "assets": [
+    {
+      "kind": "weights",
+      "description": "MODELS_DIR"
+    },
+    {
+      "kind": "cache",
+      "description": "HF_CACHE_DIR"
+    },
+    {
+      "kind": "device",
+      "description": "CUDA GPU selected by GPU_DEVICE"
+    },
+    {
+      "kind": "model_config",
+      "description": "model.json"
+    }
+  ]
+}

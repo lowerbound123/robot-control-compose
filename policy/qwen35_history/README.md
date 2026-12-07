@@ -1,6 +1,6 @@
 # Qwen3.5 视觉历史策略
 
-`qwen35_history` 将 `infer_a2.py` 的三路当前视觉、头相机历史视频和 Flow Matching 动作专家接入现有 policy 接口。它使用独立 Python 3.11 容器、模型、context 和推理源码；不依赖训练仓库，不导入 ROS，不修改现有 `qwen35_single/twostage`。
+`qwen35_history` 将 公开 SageVLA-A2 推理实现 的三路当前视觉、头相机历史视频和 Flow Matching 动作专家接入现有 policy 接口。它使用独立 Python 3.11 容器、模型、context 和推理源码；不依赖训练仓库，不导入 ROS，不修改现有 `qwen35_single/twostage`。
 
 业务实现位于本目录 `src/rc_qwen35_history/`，模型源码及来源记录在 `vendor/`；所有专用依赖和构建文件也在本目录。
 
@@ -14,7 +14,7 @@
 
 `deployment.env` 指定 GPU_DEVICE、MODELS_DIR、HF_CACHE_DIR，默认 HF_HUB_OFFLINE=1。checkpoint 必须包含 `config.json`、`train_config.json`、`stats.json`、`model.safetensors`，模型类型必须是 `qwen3_5_context_video_ki`。当前来源固定预测 50 步，状态/动作宽度为 32，适配机器人为 arx_acone 的 14 维双臂关节布局。
 
-`qwen35_history`、`qwen35_history_lift2`、`a2_optimized` 和 `a2_optimized_lift2` 共用 `robot-control-compose-qwen35-history:local`。镜像包含 FLA 0.6.0、causal-conv1d 1.7.0 和 Triton 运行时使用的 C 编译器。现有镜像可按[增量升级步骤](../../docs/setup.md#qwen-内核镜像增量升级)复用 Torch/CUDA 底座；四个来源只需构建一次。使用中的实例在 `reload_policy <实例名>` 后加载新镜像。
+`qwen35_history`、`qwen35_history_lift2`、`a2_optimized` 和 `a2_optimized_lift2` 各自构建独立的完整镜像，依赖层使用相同锁文件。镜像包含 FLA 0.6.0、causal-conv1d 1.7.0 和 Triton 运行时使用的 C 编译器。现有镜像可按[增量升级步骤](../../docs/setup.md#qwen-内核镜像增量升级)复用 Torch/CUDA 底座；四个来源只需构建一次。使用中的实例在 `reload_policy <实例名>` 后加载新镜像。
 
 `model.vlm_model_name_or_path` 默认 `Qwen/Qwen3.5-4B`，也可以填写容器内本地路径。模型和 processor 使用同一个地址，覆盖训练配置中原训练机的绝对路径。所有资产须提前准备在模型目录或缓存中；启动不安装依赖或下载模型。相对 checkpoint/本地基础模型路径以 model.json 所在目录解析。
 
@@ -72,7 +72,7 @@ RC 的 `execution.mode` 可选 `sync` / `async`，`call_every_actions` 是 RC �
 
 前缀每轮重新编码当前图像、任务、状态和历史视频，获得 KV；动作专家复用这份 KV 完成10次 Euler 更新，输出 `[1,50,32]`。按 schema 逆重排到14维后反归一化，delta仅加回12个臂关节的本轮观测位置，夹爪保持绝对值。新预测先按上述上下限规则处理夹爪，再进入轨迹融合，默认大于等于−0.8时置为0.04，其余保留原值。训练 pad_keys 指定的动作维度固定为来源 home 值；不是运行时自动复位。
 
-另有正式来源 [`qwen35_history_lift2`](../qwen35_history_lift2/README.md)：独立配置和执行实例，各自持有 history 实现与配置，并使用同一依赖镜像，固定使用所选 checkpoint 的 `stats.json["arx_lift2"]` 分别做状态归一化、动作反归一化，并按 LIFT2 schema 重排和还原。该来源也使用四参数夹爪规则，默认大于等于 2.5 输出 4.9、其余输出 0；夹爪处理不修改手臂列和原始模型输出。缺少 LIFT2 统计量会在初始化或模型切换预检时报错。本来源仍使用 ACOne 统计量及自身夹爪默认值；两者都要求 history 模型格式。
+另有正式来源 [`qwen35_history_lift2`](../qwen35_history_lift2/README.md)：独立配置和执行实例，各自持有 history 实现与配置，并复用相同的第三方依赖层，固定使用所选 checkpoint 的 `stats.json["arx_lift2"]` 分别做状态归一化、动作反归一化，并按 LIFT2 schema 重排和还原。该来源也使用四参数夹爪规则，默认大于等于 2.5 输出 4.9、其余输出 0；夹爪处理不修改手臂列和原始模型输出。缺少 LIFT2 统计量会在初始化或模型切换预检时报错。本来源仍使用 ACOne 统计量及自身夹爪默认值；两者都要求 history 模型格式。
 
 VLM及专家主体为BF16，专家小投影保持FP32。初始化使用合成480×640观测经过真实processor预热，既不读取机器人，也不增加历史。CUDA Graph 与 eager 使用相同噪声对照，归一化动作最大差值需不超过0.05；不支持的布局或捕获失败回退eager。CPU测试不能证明CUDA捕获可用。
 
@@ -135,3 +135,23 @@ ACOne 和 LIFT2 的 RC 控制频率统一为30Hz，切换 connector 时仍使用
 所有模型 JSON 叶字段支持 `policy <实例> config set model_config.<section>.<field> <值>`。
 `config show` 展示本实例内存快照，`config save` 写回当前模型 JSON 和策略 manifest；其他实例的内存配置不受影响。
 参数生效方式、接近点融合和裁剪计数见[统一说明](../../docs/history-policy-configuration.md)。
+
+## 模型实现与许可
+
+本策略使用固定版本的公开 SageVLA-A2 实现，保留 qwen3_5_context_video_ki checkpoint 和原模型配置入口。文件级来源与改动见 [清单](vendor/SOURCE_MANIFEST.json)，使用和分发条件见 [LICENSE.md](LICENSE.md)。
+
+## 独立构建与离线回调
+
+本目录构建的镜像包含策略代码和已安装的 `rc-policy-sdk==0.19.0`。运行资源及外部服务见 `bundle.json` 的 `assets` 和本目录的 Compose 声明。
+
+在本目录运行以下命令，`RC_SDK_WHEELS` 指向发行包的 SDK wheel 目录。先按模板设置 `deployment.env`。
+
+```sh
+export RC_HOST_POLICY_DIR="$PWD"
+export RC_SDK_WHEELS=/path/to/release/wheels
+docker compose --env-file deployment.env build policy
+```
+
+RC 按实例启动与关闭策略。开发时在 setup 加入 `--policy-dev qwen35_history` 可启用整目录覆盖。也可将覆盖文件中的 bind 改为所需的模块或子目录。单文件 bind 经宿主侧原子替换后，需重建该实例才能读取新 inode。
+
+在已安装该版本 SDK 的 test extra 与本策略测试依赖的环境中，从独立目录执行 `python -m pytest -q tests`。这些用例使用离线测试输入。

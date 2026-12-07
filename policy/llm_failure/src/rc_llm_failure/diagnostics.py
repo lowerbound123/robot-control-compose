@@ -124,8 +124,11 @@ class Diagnostics:
     def emit(self, event):
         try:
             line = event_line(event, self.secrets)
+        except (TypeError, ValueError, RecursionError):
+            return None
+        try:
             with _PRINT_LOCK:
                 print(line, flush=True)
-        except Exception:
-            # Diagnostic sinks never change verdicts, faults or cleanup behavior.
-            pass
+        except (ValueError, OSError):
+            pass  # A closed stdout must not prevent structured event delivery.
+        return json.loads(line)

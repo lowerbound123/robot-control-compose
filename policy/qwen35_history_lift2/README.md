@@ -26,7 +26,7 @@ LIFT2 schema 保留 history 模型的 32 维布局，两个夹爪在模型第 7�
 ./setup.sh --policies qwen35_history_lift2 --connectors mock
 ```
 
-核对本目录自己的 `deployment.env` 与 `model.json`。依赖使用已有的 `robot-control-compose-qwen35-history:local` 镜像，本目录自带 Dockerfile 和依赖锁文件，构建输入与原 history 相同；仅修改本策略入口不需要重新构建依赖镜像。
+核对本目录自己的 `deployment.env` 与 `model.json`。本目录的 Dockerfile 从锁定的依赖和公开源码构建 LIFT2 专用镜像。
 
 `model.json` 支持 `inference.generate_language: ["Memory", "Scene", "Subtask"]`，设为 `[]` 关闭。
 这是模型冷配置，修改后用 `switch-model model.json` 重载当前实例。开启时前缀采用普通执行，去噪 CUDA Graph 仍可使用。
@@ -72,3 +72,23 @@ ACOne 和 LIFT2 使用同一个 RC 控制周期，统一配置为30Hz；修改 R
 所有模型 JSON 叶字段支持 `policy <实例> config set model_config.<section>.<field> <值>`。
 `config show` 展示本实例内存快照，`config save` 写回当前模型 JSON 和策略 manifest；其他实例的内存配置不受影响。
 参数生效方式、接近点融合和裁剪计数见[统一说明](../../docs/history-policy-configuration.md)。
+
+## 模型实现与许可
+
+本策略使用固定版本的公开 SageVLA-A2 实现，保留 qwen3_5_context_video_ki checkpoint 和原模型配置入口。文件级来源与改动见 [清单](vendor/SOURCE_MANIFEST.json)，使用和分发条件见 [LICENSE.md](LICENSE.md)。
+
+## 独立构建与离线回调
+
+本目录构建的镜像包含策略代码和已安装的 `rc-policy-sdk==0.19.0`。运行资源及外部服务见 `bundle.json` 的 `assets` 和本目录的 Compose 声明。
+
+在本目录运行以下命令，`RC_SDK_WHEELS` 指向发行包的 SDK wheel 目录。先按模板设置 `deployment.env`。
+
+```sh
+export RC_HOST_POLICY_DIR="$PWD"
+export RC_SDK_WHEELS=/path/to/release/wheels
+docker compose --env-file deployment.env build policy
+```
+
+RC 按实例启动与关闭策略。开发时在 setup 加入 `--policy-dev qwen35_history_lift2` 可启用整目录覆盖。也可将覆盖文件中的 bind 改为所需的模块或子目录。单文件 bind 经宿主侧原子替换后，需重建该实例才能读取新 inode。
+
+在已安装该版本 SDK 的 test extra 与本策略测试依赖的环境中，从独立目录执行 `python -m pytest -q tests`。这些用例使用离线测试输入。

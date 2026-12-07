@@ -13,6 +13,7 @@ from .configuration import validate_config
 from .diagnostics import Diagnostics, provider_metadata, sanitize
 from .errors import LocalPolicyError, ProviderError
 from .images import CAMERAS, CheckInput, encode_snapshot
+from .telemetry import policy_event
 from .prompt_variables import PromptTemplates
 from .prompts import validate_prompt_fields
 
@@ -125,7 +126,14 @@ class FailurePolicy:
         metadata.update(event=event, invalidated=(request['generation'] != self._generation
                                                  or request.get('discard_reason') is not None),
                         **extra)
-        self._diagnostics.emit(metadata)
+        safe = self._diagnostics.emit(metadata)
+        emit = request.get('emit_event')
+        if emit is not None and safe is not None:
+            try:
+                emit(policy_event(safe))
+            except (OSError, RuntimeError, ValueError):
+                # A closing transport must not change the provider verdict.
+                pass
 
     def _collection_event(self, request, event, **extra):
         collected = monotonic()
@@ -246,7 +254,8 @@ class FailurePolicy:
         if self.pending is None and count - self._last_submitted >= self.params['check_every_steps']:
             inputs = self._sample(images, count - self._baseline, state, runtime, submitting=True)
             started = monotonic()
-            self._request = {'generation': self._generation, 'epoch': epoch, 'step': count - self._baseline,
+            self._request = {'emit_event': getattr(runtime, 'emit_event', None),
+                             'generation': self._generation, 'epoch': epoch, 'step': count - self._baseline,
                              'history_size': len(self._history), 'started': started,
                              'deadline': started + self._provider_settings['timeout_s']}
             self._request['diagnostics'] = {

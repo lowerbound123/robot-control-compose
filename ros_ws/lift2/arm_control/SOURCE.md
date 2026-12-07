@@ -19,7 +19,8 @@ Read and extracted on 2026-11-12. No inference/training implementation was copie
 Expected ROS 1 MD5: both joint messages `86ad2a9a176a812901cac6f69b936f2e`;
 PosCmd `df5f2abbfa9e683f82c8a2751cdc09f0`.
 
-Only CMakeLists.txt and package.xml are new build wrappers. The source message
-files contain no license header; upstream package.xml says `TODO: License declaration`.
-This file records provenance and grants no
-additional license. The build does not compile or launch vendor controllers.
+These message definitions match the public R5 repository at the commit above.
+ARXrobotics distributes this revision under BSD-3-Clause. The verbatim license
+travels with the source and the generated Python package in the connector
+image. This project supplies the Catkin build wrappers.
+[Upstream message files](https://github.com/ARXroboticsX/R5/tree/e87d09c11edb65f6ae672abc7a41fe2277a2f12f/ROS/R5_ws/src/arx_msg_ros/arm_control/msg) · [Upstream license](https://github.com/ARXroboticsX/R5/blob/e87d09c11edb65f6ae672abc7a41fe2277a2f12f/LICENSE)

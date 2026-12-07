@@ -50,6 +50,8 @@ class DeploymentHandle:
     kind: str = 'policy'
     connector_journal: str = ''
     create_error: str = ''
+    image_digest: str = ''
+    bind_mounts: list = field(default_factory=list)
 
     def labels(self):
         labels = {LABEL + key: str(value) for key, value in dict(deployment=self.deployment_id,
@@ -76,12 +78,19 @@ class ContainerExitProof:
 
 
 def map_host_path(value, directory, context):
+    import os
     path = Path(value).expanduser()
+    mappings = list(context.get('policy_sources', {}).values())
+    if context.get('policy_directory'):
+        mappings.append(context['policy_directory'])
+    mappings.append(dict(client_directory=context['client_root'], host_directory=context['host_root']))
+    mappings.sort(key=lambda row: len(Path(row['client_directory']).parts), reverse=True)
     if not path.is_absolute():
-        path = Path(directory) / path
-    path = path.resolve()
-    client = Path(context['client_root']).resolve()
-    if path.is_relative_to(client):
-        return str(Path(context['host_root']) / path.relative_to(client))
-    # Absolute paths outside the mounted project already name host resources.
+        # Project the base first so ../resources stays relative to the host source.
+        base = map_host_path(str(directory), directory, context) if Path(directory).is_absolute() else str(directory)
+        return os.path.normpath(Path(base) / path)
+    for row in mappings:
+        client = Path(row['client_directory'])
+        if path.is_relative_to(client):
+            return os.path.normpath(Path(row['host_directory']) / path.relative_to(client))
     return str(path)

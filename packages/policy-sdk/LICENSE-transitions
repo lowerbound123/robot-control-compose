@@ -1,0 +1,9 @@
+rc_policy_sdk/transitions.py
+
+The robot-control-compose contributors license this trajectory implementation
+under Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International
+(CC BY-NC-SA 4.0). Credit robot-control-compose, retain the license link and
+identify changes when sharing it. Adaptations shared under this license must
+use the same or a compatible license. Use is limited to noncommercial purposes.
+
+https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode

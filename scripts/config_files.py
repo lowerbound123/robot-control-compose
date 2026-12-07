@@ -4,64 +4,11 @@ from __future__ import annotations
 import copy
 from datetime import datetime
 import json
-import math
 import os
 from pathlib import Path
 import re
 import tempfile
 import uuid
-
-
-A2_SOURCES = ('a2_optimized', 'a2_optimized_lift2')
-GRIPPER_SOURCES = (*A2_SOURCES, 'qwen35_history', 'qwen35_history_lift2', 'pi05', 'pi05_lift2')
-GRIPPER_PARAM_RENAMES = {
-    'gripper_threshold': 'gripper_upper_threshold',
-    'gripper_high_value': 'gripper_upper_value',
-    'gripper_low_threshold': 'gripper_lower_threshold',
-    'gripper_low_value': 'gripper_lower_value',
-}
-
-
-def migrate_gripper_config(config):
-    """Rename known field names and hints without rewriting arbitrary user values."""
-    from robot_control.yaml_config import strict_equal
-
-    def rename_keys(values, names, location):
-        renamed = {}
-        for key, value in values.items():
-            new = names.get(key, key)
-            if new in renamed and not strict_equal(renamed[new], value):
-                raise ValueError(f'{location}.{new}: conflicting old and new settings; resolve before migration')
-            renamed[new] = value
-        return renamed
-
-    help_names = re.compile(r'\b(' + '|'.join(GRIPPER_PARAM_RENAMES) + r')\b')
-
-    def rename_help(settings):
-        if isinstance(settings, dict) and isinstance(settings.get('help'), str):
-            settings['help'] = help_names.sub(lambda match: GRIPPER_PARAM_RENAMES[match[0]], settings['help'])
-
-    result = copy.deepcopy(config)
-    if 'params' in result:
-        if not isinstance(result['params'], dict):
-            raise ValueError('params must be an object')
-        result['params'] = rename_keys(result['params'], GRIPPER_PARAM_RENAMES, 'params')
-    names = {'params.' + old: 'params.' + new for old, new in GRIPPER_PARAM_RENAMES.items()}
-    if isinstance(result.get('hot_reloadable'), list):
-        paths = []
-        for path in result['hot_reloadable']:
-            new = names.get(path, path)
-            if new not in names.values() or new not in paths:
-                paths.append(new)
-        result['hot_reloadable'] = paths
-    hints = result.get('config_hints')
-    if isinstance(hints, dict):
-        rename_help(hints)
-        if isinstance(hints.get('settings'), dict):
-            for settings in hints['settings'].values():
-                rename_help(settings)
-            hints['settings'] = rename_keys(hints['settings'], names, 'config_hints.settings')
-    return result
 
 
 def _pairs(pairs):
@@ -105,25 +52,61 @@ def merge_json(template, current, field='$'):
     return copy.deepcopy(current)
 
 
-def configuration_updates(root):
+class ConfigurationChanges(list):
+    def __init__(self):
+        super().__init__()
+        self.expected_hashes = {}
+
+
+def configuration_updates(root, *, sources=None, migration_runner=None, migration_image=None):
     # Import only on setup's YAML path. compose_project imports read_json before
     # adding source paths, and host down must work without the YAML dependency.
     from robot_control.config_paths import main_config_targets, is_main_json
     from robot_control.yaml_config import load_yaml_config, render_yaml_config, strict_equal
     from rc_policy_sdk.catalog import migrate_connector_switch_settings, validate_connector_switch_settings
     root = Path(root).resolve()
-    mains = main_config_targets(root)  # Reject legacy main files before preparing any changes.
+    from policy_migrations import config_document_path, managed_files, prepare_migration
+    mains = main_config_targets(root, include_policies=sources is None)  # Reject legacy main files before preparing any changes.
     profile_dir = root / 'configs/robots'
     profiles = {p.with_suffix('') if p.name.endswith('.example') else p
                 for p in profile_dir.glob('*.yaml*') if p.name.endswith(('.yaml', '.yaml.example'))}
     for target in sorted(profiles):
         template = target.with_name(target.name + '.example')
         mains.append((target, template if not target.exists() and template.is_file() else None))
-    files = [*(root / 'configs').rglob('*.json*'), *(root / 'policy').rglob('*.json*')]
-    business = sorted({p.with_suffix('') if p.name.endswith('.json.example') else p
-                       for p in files if p.name.endswith(('.json', '.json.example'))
-                       and '.runtime' not in p.parts and not is_main_json(root, p)})
-    changes, documents = [], {}
+    if sources is None:
+        folders = [p for p in (root / 'policy').glob('*') if p.is_dir()]
+    else:
+        folders = [source.host_directory for source in sources.values()]
+        from robot_control.config_paths import policy_config_path
+        for directory in folders:
+            target = policy_config_path(directory)
+            template = directory / 'policy.yaml.example'
+            mains.append((target, template if template.is_file() else None))
+    files = list((root / 'configs').rglob('*.json*'))
+    business = {p.with_suffix('') if p.name.endswith('.json.example') else p
+                for p in files if p.name.endswith(('.json', '.json.example')) and not is_main_json(root, p)}
+    business.update(path for folder in folders for path in managed_files(folder)
+                    if path.name not in ('policy.yaml', 'policy.json', 'config-state.json'))
+    # Legacy sources can include existing business JSON without a template.
+    for directory in folders:
+        if not (directory / 'bundle.json').exists():
+            business.update(path for path in directory.glob('*.json')
+                            if path.name != 'policy.json' and config_document_path(path.name))
+    changes, documents = ConfigurationChanges(), {}
+    migrations, removed, markers = {}, set(), []
+    def document_name(target):
+        for directory in folders:
+            if target.is_relative_to(directory):
+                return (Path('policy') / directory.name / target.relative_to(directory)).as_posix()
+        return target.relative_to(root).as_posix()
+
+    for directory in folders:
+        values, deleted, expected, state = prepare_migration(directory, runner=migration_runner,
+                                                              image=migration_image)
+        migrations.update(values)
+        removed.update(deleted)
+        changes.expected_hashes.update(expected)
+        markers.extend(state)
     devices = {path.with_suffix('') if path.name.endswith('.example') else path
                for path in (root / 'connector').glob('*/devices/*.yaml*')
                if path.name.endswith(('.yaml', '.yaml.example'))}
@@ -136,17 +119,21 @@ def configuration_updates(root):
             raise ValueError(f'{target}: connector device config must be an object')
         documents[target.relative_to(root).as_posix()] = value
         if not target.exists(): changes.append((target, template.read_bytes()))
-    for target, template in mains + [(p, p.with_name(p.name + '.example')) for p in business]:
+    for target, template in mains + [(p, p.with_name(p.name + '.example')) for p in sorted(business)]:
         if target.is_symlink() or any(p.is_symlink() for p in target.parents if p != root.parent):
             raise ValueError(f'{target}: symlink configuration is not supported')
+        if target in removed:
+            if target.exists():
+                changes.append((target, None))
+            continue
         yaml = target.suffix in ('.yaml', '.yml')
         read = load_yaml_config if yaml else read_json
         current = read(target) if target.exists() else None
         template = template if template is not None and template.is_file() else None
         default = read(template) if template is not None else None
-        prepared_current = current
+        prepared_current = migrations.get(target, current)
         if target.name == 'policy.yaml':
-            prepared_current = migrate_connector_switch_settings(current)
+            prepared_current = migrate_connector_switch_settings(prepared_current)
             default = migrate_connector_switch_settings(default)
         for document in (prepared_current, default):
             if target.name == 'policy.yaml':
@@ -159,60 +146,18 @@ def configuration_updates(root):
                 ('profile' in current['robot']) != ('profile' in default['robot'])):
             default = copy.deepcopy(default)
             default['robot'] = copy.deepcopy(current['robot'])
-        if (current is not None and target.name == 'policy.yaml' and
-                target.parent.parent == root / 'policy' and target.parent.name in (*GRIPPER_SOURCES, 'openwam_maas_lift2')):
-            # Rename before adding template defaults, preserving customized old
-            # values. Compare against the original below so the rename is saved.
-            if target.parent.name in GRIPPER_SOURCES:
-                prepared_current = migrate_gripper_config(prepared_current)
-            # Only these two policy settings accept number|string. Preserve
-            # signed offsets without relaxing scalar type checks elsewhere.
-            if isinstance(default, dict):
-                default = copy.deepcopy(default)
-                current_hints = prepared_current.get('config_hints', {}).get('settings', {})
-                template_hints = default.get('config_hints', {}).get('settings', {})
-                for name in ('gripper_upper_value', 'gripper_lower_value'):
-                    value = prepared_current.get('params', {}).get(name)
-                    if isinstance(value, str):
-                        decimal = r'[+-](?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?'
-                        if (not re.fullmatch(decimal, value) or not math.isfinite(float(value))
-                                or abs(float(value)) > 3.4028234663852886e38):
-                            raise ValueError(f'{target}: params.{name} must be a signed finite float32 decimal')
-                        default.setdefault('params', {})[name] = value
-                    # Old float-only prompts would otherwise survive forever
-                    # because ordinary setup preserves existing scalar values.
-                    key = 'params.'+name
-                    if isinstance(current_hints.get(key), dict) and key in template_hints:
-                        for hint in ('type', 'help'):
-                            current_hints[key][hint] = copy.deepcopy(template_hints[key][hint])
-        value = (merge_json(default, prepared_current, str(target.relative_to(root)))
-                 if prepared_current is not None and default is not None else
-                 (prepared_current if prepared_current is not None else default))
-        if (target.name == 'policy.yaml' and target.parent.parent == root/'policy'
-                and target.parent.name in ('pi05', 'pi05_lift2') and isinstance(default, dict)):
-            # Old manifests retain their whitelist list during ordinary merges.
-            # Add only the new Pi05 task/gripper capabilities declared by source.
-            value = copy.deepcopy(value)
-            hot = value.setdefault('hot_reloadable', [])
-            if not isinstance(hot, list):
-                raise ValueError(f'{target}: hot_reloadable must be a list')
-            for key in ('params.task', *('params.'+name for name in GRIPPER_PARAM_RENAMES.values())):
-                if key in default.get('hot_reloadable', []) and key not in hot:
-                    hot.append(key)
-        if (target.name == 'policy.yaml' and target.parent.parent == root/'policy'
-                and target.parent.name in A2_SOURCES and isinstance(default, dict)):
-            hints = value.get('config_hints')
-            if isinstance(hints, dict) and isinstance(hints.get('settings'), dict):
-                template_hints = default.get('config_hints', {}).get('settings', {})
-                # Refresh these two hints in old manifests, without changing model settings.
-                for key in ('model_config.execution.pipelined', 'model_config.transition.trunk_mode'):
-                    if key in template_hints:
-                        hints['settings'][key] = copy.deepcopy(template_hints[key])
-        documents[target.relative_to(root).as_posix()] = value
+        if target in migrations or (prepared_current is not None and yaml and target in business):
+            value = prepared_current
+        elif prepared_current is not None and default is not None:
+            value = merge_json(default, prepared_current, document_name(target))
+        else:
+            value = prepared_current if prepared_current is not None else default
+        documents[document_name(target)] = value
         if not strict_equal(current, value):
             content = (render_yaml_config(target, value, template=template) if yaml else
                        (json.dumps(value, ensure_ascii=False, allow_nan=False, indent=2) + '\n').encode())
             changes.append((target, content))
+    changes.extend(markers)
     return changes, documents
 
 
@@ -258,14 +203,25 @@ def initialize_provider_files(policy_root):
             atomic_bytes(target, template.read_bytes(), overwrite=False)
 
 
-def write_updates(root, changes):
+def write_updates(root, changes, *, source_directories=()):
     root = Path(root).resolve()
+    from policy_migrations import digest
+    expected = getattr(changes, 'expected_hashes', {})
+    def check(path):
+        if any(p.is_symlink() for p in path.parents):
+            raise ValueError(f'{path}: symlink configuration destination')
+        if path in expected and digest(path) != expected[path]:
+            raise ValueError(f'{path}: configuration changed after migration was prepared')
+    for path in expected:
+        check(path)
     changes = [(Path(path), content) for path, content in changes
-               if not Path(path).exists() or Path(path).read_bytes() != content]
+               if (Path(path).read_bytes() if Path(path).exists() else None) != content]
     if not changes:
         return
+    sources = [Path(p) for p in source_directories]
     for path, _ in changes:
-        if path.is_symlink() or not path.resolve().is_relative_to(root):
+        if ('..' in path.parts or path.is_symlink() or any(p.is_symlink() for p in path.parents)
+                or not any(path.is_relative_to(p) for p in [root, *sources])):
             raise ValueError(f'{path}: invalid configuration destination')
     existing = [(path, path.read_bytes()) for path, _ in changes if path.exists()]
     if existing:
@@ -274,11 +230,19 @@ def write_updates(root, changes):
         _private_directory(root / '.setup/backups')
         _private_directory(backup)
         for path, content in existing:
-            target = backup / path.relative_to(root)
+            if path.is_relative_to(root):
+                target = backup / path.relative_to(root)
+            else:
+                owner = next(p for p in sources if path.is_relative_to(p))
+                target = backup / 'external' / owner.name / path.relative_to(owner)
             _private_directory(target.parent)
             atomic_bytes(target, content)
     for path, content in changes:
-        atomic_bytes(path, content)
+        check(path)
+        if content is None:
+            path.unlink()
+        else:
+            atomic_bytes(path, content)
 
 
 def parse_env(content):

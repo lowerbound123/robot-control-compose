@@ -117,7 +117,7 @@ def test_pi05_defaults_preserve_selected_robot_gripper_rules(running):
 @pytest.mark.parametrize('source',['pi05','pi05_lift2'])
 def test_setup_upgrades_existing_hot_whitelist_and_preserves_signed_values(tmp_path,source):
     import json
-    from config_files import configuration_updates
+    from policy_migration_helpers import migration_updates as configuration_updates
     folder=tmp_path/'policy'/source;folder.mkdir(parents=True)
     template=read_config(ROOT/'policy'/source/'policy.yaml.example')
     rules={'gripper_upper_threshold':5.,'gripper_upper_value':5.,
@@ -134,15 +134,16 @@ def test_setup_upgrades_existing_hot_whitelist_and_preserves_signed_values(tmp_p
     new=documents[f'policy/{source}/policy.yaml']
     assert new['params']==old['params']
     assert set(template['hot_reloadable'])<=set(new['hot_reloadable'])
-    assert len(changes)==1
-    changes[0][0].write_bytes(changes[0][1])
+    assert {path.name for path, _ in changes} == {'policy.yaml', 'config-state.json'}
+    from config_files import write_updates
+    write_updates(tmp_path, changes)
     assert configuration_updates(tmp_path)[0]==[]
 
 
 @pytest.mark.parametrize('source',['pi05','pi05_lift2'])
 def test_setup_installs_task_command_into_pre_feature_manifests(tmp_path,source):
     import json
-    from config_files import configuration_updates
+    from policy_migration_helpers import migration_updates as configuration_updates
     folder=tmp_path/'policy'/source;folder.mkdir(parents=True)
     template=read_config(ROOT/'policy'/source/'policy.yaml.example')
     previous=copy.deepcopy(template)
@@ -166,4 +167,4 @@ def test_setup_installs_task_command_into_pre_feature_manifests(tmp_path,source)
     assert updated['tui_commands']['switch-task']['effect']=='update_config'
     assert 'params.task' in updated['hot_reloadable']
     assert updated['params']['gripper_upper_value']==(5. if source=='pi05' else 4.9)
-    assert len(changes)==1
+    assert {path.name for path, _ in changes} == {'policy.yaml', 'config-state.json'}

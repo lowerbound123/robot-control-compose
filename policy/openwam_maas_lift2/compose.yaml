@@ -1,10 +1,12 @@
 services:
   policy:
-    image: robot-control-compose-openwam-maas:local
+    image: robot-control-compose-openwam-maas-lift2:local
     build:
-      context: ../..
-      dockerfile: policy/openwam_maas_lift2/Dockerfile
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
       additional_contexts:
+        sdk-wheels: ${RC_SDK_WHEELS:?Run setup.sh first}
         policy-deps: ./dependencies
     restart: "no"
     networks: [openwam]

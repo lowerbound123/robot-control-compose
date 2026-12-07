@@ -1,0 +1,82 @@
+name: Internal core candidate
+on:
+  workflow_dispatch:
+    inputs:
+      webui:
+        description: Run the optional WebUI build and one offline API test
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Prepare the internal core candidate
+        run: |
+          python -m pip install pytest ruamel.yaml==0.19.1
+          python scripts/release/build_release.py --profile core --output "$RUNNER_TEMP/candidate"
+          mkdir "$RUNNER_TEMP/evidence"
+      - name: Run the installed wheels and complete images without a checkout mount
+        env:
+          RC_TEST_CANDIDATE: ${{ runner.temp }}/candidate/manifest.json
+        run: |
+          python scripts/release/render_verification.py --manifest "$RC_TEST_CANDIDATE" --directory "$RUNNER_TEMP/evidence" run \
+            --gate core-images --junit "$RUNNER_TEMP/core.xml" -- python -m pytest --noconftest -q \
+            -c policy-contract-tests/pytest.ini policy-contract-tests/test_candidate_images.py --junitxml="$RUNNER_TEMP/core.xml"
+      - name: Exercise whole-directory and partial source overrides and restored baseline
+        if: success() || failure()
+        run: |
+          manifest="$RUNNER_TEMP/candidate/manifest.json"
+          test -f "$manifest"
+          RC_TEST_EXAMPLE_IMAGE="$(python -c 'import json,sys; print(next(c["image_digest"] for c in json.load(open(sys.argv[1]))["components"] if c["name"]=="policy/example"))' "$manifest")"
+          export RC_TEST_EXAMPLE_IMAGE
+          python scripts/release/render_verification.py --manifest "$manifest" --directory "$RUNNER_TEMP/evidence" run \
+            --gate development-overrides --junit "$RUNNER_TEMP/dev.xml" -- python -m pytest --noconftest -q \
+            -c policy-contract-tests/pytest.ini tests/test_deployment_image.py --junitxml="$RUNNER_TEMP/dev.xml"
+      - name: Set up the optional WebUI environment
+        if: inputs.webui
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check the optional WebUI profile
+        if: inputs.webui
+        working-directory: webui
+        run: |
+          python ../scripts/release/render_verification.py --manifest "$RUNNER_TEMP/candidate/manifest.json" --directory "$RUNNER_TEMP/evidence" run \
+            --gate webui -- sh -ec 'npm ci --no-audit --no-fund && npm run build && npm test -- tests/mcp-gateway.test.ts'
+      - name: Summarize this candidate and unexecuted profiles
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/candidate/manifest.json"; then
+            python scripts/release/render_verification.py --manifest "$RUNNER_TEMP/candidate/manifest.json" --directory "$RUNNER_TEMP/evidence" render
+            cat "$RUNNER_TEMP/evidence/REPORT.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Core candidate build failed before a manifest was produced.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Retain pass, failure and skip evidence in the private repository
+        if: always() && github.event.repository.private
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidence-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Retain the candidate in the private repository
+        if: success() && github.event.repository.private
+        uses: actions/upload-artifact@v4
+        with:
+          name: internal-core-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate
+          retention-days: 7
+          compression-level: 0
+          include-hidden-files: true

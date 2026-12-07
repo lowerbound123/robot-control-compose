@@ -31,19 +31,22 @@ def read_descriptor(directory):
         raise ValueError(f'{path}: invalid policy schema') from None
     config['id'] = identity
     if config.get('kind') != 'chain':
-        for name in ('main.py', 'compose.yaml'):
-            if not (directory / name).is_file():
-                raise ValueError(f'{identity}: missing {name}')
+        from .image_catalog import validate_source_entry
+        validate_source_entry(directory, 'policy')
+        if not (directory / 'compose.yaml').is_file():
+            raise ValueError(f'{identity}: missing compose.yaml')
     return dict(id=identity, directory=str(directory), config=config,
                 digest=hashlib.sha256(raw).hexdigest(), socket=socket_path(identity))
 
 
-def discover(root):
+def discover(root, *, sources=None):
     root = Path(root)
     rows = []
-    if not root.is_dir():
-        return rows
-    for folder in sorted(root.iterdir()):
+    if sources is None:
+        from .policy_sources import resolve_policy_sources
+        sources = resolve_policy_sources(root, {}, {})
+    for source in sources.values():
+        folder = source.client_directory
         if not folder.is_dir() or not any((folder / name).is_file() for name in ('policy.yaml', 'policy.yaml.example', 'policy.yml', 'policy.yml.example', 'policy.json', 'policy.json.example')):
             continue
         row = dict(id=folder.name, directory=str(folder), valid=False)
@@ -59,7 +62,9 @@ def discover(root):
                     from .chain_config import chain_instance_ids
                     chain_instance_ids(config['policies'])
                     for member in dict.fromkeys(config['policies']):
-                        child = read_descriptor(root / member)
+                        if member not in sources:
+                            raise ValueError(f"{member}: unknown chain member")
+                        child = read_descriptor(sources[member].client_directory)
                         if child['config'].get('kind') == 'chain':
                             raise ValueError('nested native chains are not supported')
                 row.update(valid=True, state='discovered', kind=config.get('kind', 'python'),

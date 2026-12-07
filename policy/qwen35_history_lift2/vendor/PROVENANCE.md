@@ -1,65 +1,14 @@
-# Qwen3.5 context-video action inference subset
+# Public source inventory
 
-Extracted on 2026-11-06 from the user-designated checkout at
-`10.6.3.69:/home/pjlab/caijh/qwen3_5_vqa/lerobot_lab`, commit
-`314c3fcbcfeedc95b2899145dba5c34e4292eda4`.
-`deploy/acone/infer_a2.py` was untracked there: its SHA-256 is
-`90eb883e86a4a2d9840c52fecd90bdd0b8c5674314539c0c80464a9acbced321`.
-The runtime never imports that checkout or the existing Qwen policy's vendor tree.
+The inference code uses Shanghai AI Laboratory’s SageVLA-A2 source from the fixed revision below. The inventory gives the original Git path, SHA-256 of upstream bytes and SHA-256 of the shipped file. RC adapters expose the legacy checkpoint module names, serialized fields and callbacks. Empty package initializers have no upstream dependency.
 
-`SOURCE_MANIFEST.json` records source and resulting hashes. Existing repository
-inference-only checkpoint loaders, schema and small utilities are independently
-snapshotted where recorded as `vendor/qwen35/...`; their earlier origin remains
-documented in that directory. They are not runtime dependencies of this copy.
+| Component | Deployment changes |
+|---|---|
+| LeRobot configuration, policy loading, transforms and robot schemas | Select the public modules used by inference. Both robot mappings use the published joint and camera order. |
+| SageVLA-A2 model, processor and vocabulary | Support the legacy qwen3_5_context_video_ki type. Preserve prompt metadata position, current cameras, sample timestamps, optional language generation, float32 action projections and tied weights. |
+| Flow sampling and prefix graphs | Extract the published static KV buffers, Euler loop and graph capture. Reject nonfinite calibration differences. |
+| Transformers patch | Use the published Qwen 3.5 patch for Transformers 5.2.0 with applicable project changes below. |
 
-## Adaptations
+[SageVLA-A2 model](https://github.com/Sage-PhysicalAI/SageVLA-A-series/blob/3a6b7a46aa479dd0b6a3af6a59ada366b3e34dd8/src/lerobot/policies/sagevla_a2/modeling_sagevla_a2.py) · [Public graph source](https://github.com/Sage-PhysicalAI/SageVLA-A-series/blob/3a6b7a46aa479dd0b6a3af6a59ada366b3e34dd8/deploy/infer_sagevla_a2.py) · [Upstream license](https://github.com/Sage-PhysicalAI/SageVLA-A-series/blob/3a6b7a46aa479dd0b6a3af6a59ada366b3e34dd8/LICENSE) · [Inventory](SOURCE_MANIFEST.json)
 
-- Preserve checkpoint dataclass fields, token/marker IDs, prompt construction,
-  resize/normalization/reorder numerics, image/video embedding, state projections,
-  prefix cache, action expert and Euler inference.
-- Exclude training datasets/optimizers, loss computation, FAST decoding
-  and IBQ model implementation. Retain IBQ token geometry and
-  vocabulary layout because existing checkpoint weights and prompt headers need
-  them even on the action-first route. Unsupported execution paths raise errors.
-- Extract only the required normalization/resize/reorder transforms. Parse the
-  saved dataset statistics and processor parameters without TrainPipelineConfig.
-- Snapshot minimal package initializers to avoid registering unrelated policies.
-- Import `packaging.version` explicitly in the checkpoint loader, avoiding an
-  import-order dependency when validating the safetensors version. Deferred
-  device moves retain the source behavior.
-- `rc_qwen35_history/graphs.py` extracts the denoise and prefix graph helpers from
-  infer_a2.py; robot control, ROS, input(), image dumps and the original scheduler
-  are replaced by the project's existing callback/lifecycle boundary.
-- Reject nonfinite prefix graph/reference differences, as well as differences
-  above the original 0.05 threshold.
-- The new Qwen3.5 Transformers patch is mounted read-only and checked against
-  Transformers 5.2.0 before model import. Three delta-rule fallback zero buffers
-  allocate directly on the input device, preserving dtype and recurrence while
-  avoiding host allocation during CUDA graph capture. This does not alter the
-  patch used by the two existing Qwen policies.
-
-## Licenses and assets
-
-LICENSE preserves the source repository license (Shanghai AI Laboratory
-proprietary terms); original per-file Apache notices and LICENSE-APACHE-2.0 are
-retained. This subset grants no additional rights and is not wholly Apache-licensed.
-No weights, tokenizer assets, camera frames or training data are included.
-
-Target: independent Python 3.11 Linux container, Torch2.10+CUDA12.8,
-torchvision0.25, Transformers5.2.0. Dependencies are pinned and hashed in the
-policy directory. The shared runtime installs pinned FLA and causal-conv1d kernels. Latency and
-CUDA graph support require separate target-GPU validation.
-
-
-This snapshot is owned by `policy/qwen35_history_lift2/vendor`. Historical `source` paths in SOURCE_MANIFEST.json record the original snapshot provenance; they are not runtime imports or mounts. Derived implementation paths point to this policy's own `src/rc_qwen35_history_lift2`.
-
-## Optional language generation (2026-11-13)
-
-Restored the action-first language segment helpers from the same designated
-reference checkout's `src/lerobot/policies/qwen3_5_context_video_ki/modeling_qwen3_5_context_video_ki.py`.
-The reference file SHA-256 is `a8ac4c33b59ca77aab6f7a426e2d41430cf324f932851c0771dad9af781639ad`.
-Only text-logit projection, greedy segment decoding, one-token cache continuation,
-text decoding, and the closed language segment before action prefill are retained.
-Future-image and FAST generation remain unsupported in this deployment subset.
-Language requests use eager prefix execution; the action denoise graph remains available.
-The runtime uses this directory's source only and does not import the reference checkout.
+Project commit 1e6cde3 introduced device-local zero allocation. Files with Apache-2.0 headers retain their notices. Weights, tokenizers, caches and credentials are separate deployment inputs. [Apache-2.0](LICENSE-APACHE-2.0)

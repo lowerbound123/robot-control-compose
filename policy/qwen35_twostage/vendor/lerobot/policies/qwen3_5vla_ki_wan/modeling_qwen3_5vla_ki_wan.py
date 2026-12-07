@@ -1,15 +1,35 @@
-# Adapted for inference-only robot-control deployment; see PROVENANCE.md.
+# Copyright 2025 Physical Intelligence and The HuggingFace Inc. team. All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 from collections import deque
 import torch
+import torch.nn.functional as F
 from torch import Tensor
 from lerobot.policies.pretrained import PreTrainedPolicy
-from lerobot.policies.qwen3_5vla_ki.modeling_qwen3_5vla_ki import pad_vector
 from lerobot.policies.qwen3_5vla_ki_wan.configuration_qwen3_5vla_ki_wan import Qwen3_5VLAKIWanConfig
-from lerobot.utils.constants import ACTION, OBS_PREFIX, OBS_STATE
+from lerobot.utils.constants import ACTION, OBS_STATE, OBS_PREFIX
 from lerobot.utils.utils import format_big_number
 
+
+def pad_vector(vector, new_dim):
+    if vector.shape[-1] >= new_dim:
+        return vector
+    return F.pad(vector, (0, new_dim - vector.shape[-1]))
+
+
 class Qwen3_5VLAKIWanPolicy(PreTrainedPolicy):
-    """Qwen3.5 VLA-KI policy with WAN video auxiliary supervision."""
+    """Qwen3.5 VLA policy with WAN video auxiliary supervision."""
 
     config_class = Qwen3_5VLAKIWanConfig
     name = "qwen3_5vla_ki_wan"
@@ -27,7 +47,7 @@ class Qwen3_5VLAKIWanPolicy(PreTrainedPolicy):
 
             self.model = Qwen3_5VLAKIWanFast(config)
         else:
-            raise ValueError("Only optimized inference is included in this runtime")
+            raise ValueError("this bundle requires optimized inference")
 
         if config.gradient_checkpointing:
             self.model.gradient_checkpointing_enable()
@@ -62,8 +82,8 @@ class Qwen3_5VLAKIWanPolicy(PreTrainedPolicy):
     def to(self, *args, **kwargs):
         super().to(*args, **kwargs)
         self.model.action_out_proj.to(torch.float32)
-        if hasattr(self.model, "_cast_action_expert_to_fp32"):
-            self.model._cast_action_expert_to_fp32()
+        if hasattr(self.model, "_cast_action_path_to_fp32"):
+            self.model._cast_action_path_to_fp32()
         return self
 
     def state_dict(self, *args, **kwargs):
@@ -119,6 +139,5 @@ class Qwen3_5VLAKIWanPolicy(PreTrainedPolicy):
         return actions[:, :, :original_action_dim]
 
 
-    def forward(self, batch: dict[str, Tensor]) -> tuple[Tensor, dict]:
-        raise NotImplementedError("Training is not included in this inference runtime")
-
+    def forward(self, *args, **kwargs):
+        raise NotImplementedError("inference-only policy")

@@ -136,3 +136,19 @@ python3 scripts/test_scope.py --policy internvla_maas
 新镜像的 test target 可验证 Python 3.11/Linux 协议与调度。测试参考编解码器冻结成功诊断脚本的四个函数，独立于生产实现，不依赖下载目录。`tests/internvla_maas_docker_smoke.py --evidence-dir <目录>` 使用隔离部署，验证 RC Python 3.10 到策略 Python 3.11、正式 Compose、冷切换、故障停止和手动恢复。其 `RC_TEST_RC_IMAGE` 须包含 RC 测试依赖及测试服务所需的 websockets、msgpack；这些附加依赖不进入正式 RC 镜像。还应运行 `tests/example_docker_smoke.py` 覆盖 example 自链。
 
 真实服务连通性、实际训练单位/机位以及真机动作单独验收；本地替身和容器通过不代表这些项目已通过。
+
+## 独立构建与离线回调
+
+本目录构建的镜像包含策略代码和已安装的 `rc-policy-sdk==0.19.0`。运行资源及外部服务见 `bundle.json` 的 `assets` 和本目录的 Compose 声明。
+
+在本目录运行以下命令，`RC_SDK_WHEELS` 指向发行包的 SDK wheel 目录。
+
+```sh
+export RC_HOST_POLICY_DIR="$PWD"
+export RC_SDK_WHEELS=/path/to/release/wheels
+docker compose build policy
+```
+
+RC 按实例启动与关闭策略。开发时在 setup 加入 `--policy-dev internvla_maas` 可启用整目录覆盖。也可将覆盖文件中的 bind 改为所需的模块或子目录。单文件 bind 经宿主侧原子替换后，需重建该实例才能读取新 inode。
+
+在已安装该版本 SDK 的 test extra 与本策略测试依赖的环境中，从独立目录执行 `python -m pytest -q tests`。这些用例使用离线测试输入。

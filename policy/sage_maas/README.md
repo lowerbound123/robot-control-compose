@@ -59,3 +59,19 @@ policy sage_maas config set params.trunk_mode tail
 ```
 
 异步调度使 RC 等待推理期间仍能发布旧目标；队列耗尽时保持。启用融合后，支持延迟融合的调用返回整个新块和 SDK 的 `TrajectoryAddTransition`，RC 在回包安装时对仍可替换的旧目标融合，保留已提交和部分执行的目标。同步或未协商延迟融合时，在策略回调内使用同一算法。`tail` 匹配旧尾点，`close` 匹配两段全局最近点。`trunk_smoothing`、`max_smoothing_steps`、`exponential_factor` 和 `exponential_smoothing` 沿用 A2 配置。RC 外层推理期限应覆盖策略的 `inference_timeout_s` 及 IPC 开销。
+
+## 独立构建与离线回调
+
+本目录构建的镜像包含策略代码和已安装的 `rc-policy-sdk==0.19.0`。运行资源及外部服务见 `bundle.json` 的 `assets` 和本目录的 Compose 声明。
+
+在本目录运行以下命令，`RC_SDK_WHEELS` 指向发行包的 SDK wheel 目录。
+
+```sh
+export RC_HOST_POLICY_DIR="$PWD"
+export RC_SDK_WHEELS=/path/to/release/wheels
+docker compose build policy
+```
+
+RC 按实例启动与关闭策略。开发时在 setup 加入 `--policy-dev sage_maas` 可启用整目录覆盖。也可将覆盖文件中的 bind 改为所需的模块或子目录。单文件 bind 经宿主侧原子替换后，需重建该实例才能读取新 inode。
+
+在已安装该版本 SDK 的 test extra 与本策略测试依赖的环境中，从独立目录执行 `python -m pytest -q tests`。这些用例使用离线测试输入。

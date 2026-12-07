@@ -158,76 +158,28 @@ def test_too_many_token_holes_fail_explicitly_instead_of_losing_proof(tmp_path, 
     assert any(item['kind'] == 'fatal' and 'token' in item['error'] for item in messages)
 
 
-def stdout(event, query_id, *, structured=True, instance='llm_failure-1'):
-    message = json.dumps({'event': event, 'query_id': query_id, 'instance_id': instance, 'generation': 1})
-    if not structured:
-        return {'message': '[' + instance + '] ' + message, 'run_id': 'rc-run-fixture'}
-    return {'event': 'policy.stdout', 'message': message, 'instance_id': instance,
-            'runtime_id': 'runtime-42', 'session_id': 'host-session', 'host_instance_id': 'host-9',
-            'deployment_id': 'deployment', 'run_id': 'rc-run-fixture', 'config_version': 3, 'generation': 5}
-
-
-def test_llm_stream_deduplicates_plain_and_structured_stdout_with_authoritative_identity(tmp_path):
-    session = module.SessionFiles(tmp_path / 'session', 's', {'run_id': 'rc-run-fixture'})
-    try:
-        session.event('events', stdout('llm_failure.request.started', 'q'))
-        session.event('events', stdout('llm_failure.request.started', 'q', structured=False))
-        session.event('events', stdout('llm_failure.request.completed', 'q'))
-        session.event('events', stdout('llm_failure.collection.accepted', 'q'))
-    finally:
-        session.close()
-    values = rows(session.root / 'llm_failure.jsonl')
-    assert [value['event'] for value in values] == [
-        'llm_failure.request.started', 'llm_failure.request.completed', 'llm_failure.collection.accepted']
-    assert all(value['policy_instance_id'] == 'llm_failure-1' and value['rc_run_id'] == 'rc-run-fixture' for value in values)
-    assert values[0]['policy_runtime_id'] == 'runtime-42'
-    assert values[0]['policy_session_id'] == 'host-session'
-    assert not any(value.get('start_outside_recording') for value in values)
-
-
-def test_llm_boundaries_distinguish_missing_start_request_end_and_collection(tmp_path):
-    session = module.SessionFiles(tmp_path / 'session', 's', {'run_id': 'rc-run-fixture'})
-    try:
-        for event, query in (
-            ('llm_failure.request.completed', 'old'), ('llm_failure.collection.accepted', 'old'),
-            ('llm_failure.request.started', 'http-pending'), ('llm_failure.request.started', 'collection-pending'),
-            ('llm_failure.request.error', 'collection-pending'),
-        ):
-            session.event('events', stdout(event, query))
-    finally:
-        session.close()
-    values = rows(session.root / 'llm_failure.jsonl')
-    old = [value for value in values if value['query_id'] == 'old']
-    assert all(value['start_outside_recording'] for value in old)
-    unfinished = {value['query_id']: value for value in values if value['event'] == 'llm_failure.recording_incomplete'}
-    assert set(unfinished) == {'http-pending', 'collection-pending'}
-    assert unfinished['http-pending']['request_terminal_seen'] is False
-    assert unfinished['collection-pending']['request_terminal_seen'] is True
-    assert all(value['end_outside_recording'] for value in unfinished.values())
-
-
-def test_llm_authoritative_instance_cannot_be_overridden_by_printed_prefix(tmp_path):
+def test_stdout_remains_plain_and_cannot_impersonate_structured_events(tmp_path):
     session = module.SessionFiles(tmp_path / 'session', 's', {'run_id': 'run'})
-    data = stdout('llm_failure.request.started', 'q')
-    data['message'] = '[spoofed-instance] ' + data['message']
+    data = {'event': 'policy.stdout', 'message': '[spoofed] {"namespace":"p","event":"started"}'}
     try:
         session.event('events', data)
     finally:
         session.close()
-    assert rows(session.root / 'llm_failure.jsonl')[0]['policy_instance_id'] == 'llm_failure-1'
+    assert rows(session.root / 'events.jsonl')[0]['message'] == data['message']
+    assert not rows(session.root / 'policy_events.jsonl')
 
 
 def test_redaction_preserves_json_encoded_provider_response(tmp_path):
     session = module.SessionFiles(tmp_path / 'session', 's', {'run_id': 'run'})
-    data = stdout('llm_failure.request.error', 'q')
-    event = json.loads(data['message'])
-    event['raw_response'] = json.dumps({'error': {'message': 'Authorization: Bearer private-header-value'}})
-    data['message'] = json.dumps(event)
+    data = {'event': 'policy.event', 'event_id': 'id', 'instance_id': 'p', 'context_id': 'ctx',
+            'document': {'schema_version': 1, 'namespace': 'provider', 'event': 'error', 'phase': 'result',
+                         'request_id': 'q', 'payload': {'raw_response': json.dumps(
+                             {'error': {'message': 'Authorization: Bearer private-header-value'}})}}}
     try:
-        session.event('events', data)
+        session.event('policy_events', data)
     finally:
         session.close()
-    saved = rows(session.root / 'llm_failure.jsonl')[0]
+    saved = rows(session.root / 'policy_events.jsonl')[0]['document']['payload']
     assert 'private-header-value' not in saved['raw_response']
     assert isinstance(json.loads(saved['raw_response']), dict)
 
