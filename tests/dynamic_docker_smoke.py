@@ -1,6 +1,5 @@
 """Host launcher for isolated live Docker acceptance; no hardware or provider access."""
 from config_helpers import read_config
-from source_helpers import configure_connector
 import json
 import os
 from pathlib import Path
@@ -10,7 +9,9 @@ import tempfile
 import time
 import uuid
 
-from source_helpers import copy_runtime_sources, anchor_override
+from source_helpers import (
+    anchor_override, configure_connector, copy_runtime_sources, smoke_evidence_directory,
+)
 
 ROOT=Path(__file__).resolve().parents[1]
 POLICY='''import sys,time
@@ -35,9 +36,10 @@ def monitor(context):return {'identity':context['identity'],'marker':context['ma
 
 def main():
     token=uuid.uuid4().hex[:12]
-    directory=Path(tempfile.mkdtemp(prefix='rc dynamic '+token+' ',dir='/private/tmp'))
+    project = 'rc-dynamic-test-' + token
+    evidence = smoke_evidence_directory('RC_DYNAMIC_EVIDENCE', project)
+    directory=Path(tempfile.mkdtemp(prefix='rc dynamic '+token+' ')).resolve()
     copy_runtime_sources(directory)
-    project='rc-dynamic-test-'+token
     endpoint=json.loads(subprocess.check_output(['docker','context','inspect']))[0]['Endpoints']['docker']['Host'][7:]
     endpoint=str(Path(endpoint).resolve())
     for name in ('configs','.setup','outputs','snapshot','policy'):(directory/name).mkdir()
@@ -75,8 +77,6 @@ def main():
         RC_DOCKER_GID=str(context['docker_gid']),RC_DOCKER_SOCKET=endpoint,RC_MCP_PORT='0')
     compose=['docker','compose','--env-file','/dev/null','--project-directory',str(directory),'-p',project,
         '-f',str(ROOT/'compose.yaml'),'-f',str(directory/'override.json')]
-    evidence=Path(os.environ.get('RC_DYNAMIC_EVIDENCE','/private/tmp/rc-dynamic-runtime-20261027'))
-    evidence.mkdir(parents=True,exist_ok=True)
     try:
         subprocess.run(compose+['up','-d','--no-build'],env=env,check=True)
         cid=subprocess.check_output(compose+['ps','-aq','robot-control'],env=env,text=True).strip()

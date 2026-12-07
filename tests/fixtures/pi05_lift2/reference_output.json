@@ -654,6 +654,6 @@
       ]
     ]
   ],
-  "reference": "qwen3_5_dev/postrain4internvla/lerobot_pi05_runtime/src/lerobot/policies/pi05/modeling_pi05.py",
+  "reference": "lerobot/policies/pi05/modeling_pi05.py",
   "source_sha256": "bf2215dcb9983bc8e917cdeba80070ecdf07c59d092dae6b251ef79ba6202946"
 }

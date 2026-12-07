@@ -7,6 +7,13 @@ import shutil
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def smoke_evidence_directory(env_name, project):
+    """Use the caller's evidence directory or keep output with this run's project ID."""
+    directory = Path(os.environ.get(env_name, ROOT / 'dist' / 'verification' / project))
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory
+
+
 def copy_runtime_sources(destination):
     # No configs, credentials, output files or host bytecode enter the fixture.
     for name in ('src', 'packages', 'docker', 'ros_ws/src/robot_control_test_sim'):

@@ -1,6 +1,5 @@
 """Mounted-source RC 3.14t + workers 3.11/3.14; task-owned mock deployment only."""
 from config_helpers import read_config
-from source_helpers import configure_connector
 import json
 import os
 from pathlib import Path
@@ -11,7 +10,9 @@ import tempfile
 import time
 import uuid
 
-from source_helpers import copy_runtime_sources, source_report, anchor_override
+from source_helpers import (
+    anchor_override, configure_connector, copy_runtime_sources, smoke_evidence_directory, source_report,
+)
 
 RC_IMAGE = os.environ.get('RC_TEST_RC_IMAGE', 'robot-control-compose-global-tests:local')
 IMAGES = {'a': os.environ.get('RC_TEST_WORKER314_IMAGE', 'robot-control-compose-global-worker314:local'),
@@ -152,16 +153,15 @@ def container():
 
 def host():
     root = Path(__file__).resolve().parents[1]
-    evidence = Path(os.environ.get('RC_GLOBAL_EVIDENCE', '/private/tmp/rc-global-state-20261029'))
-    evidence.mkdir(parents=True, exist_ok=True)
     token = uuid.uuid4().hex[:12]
     project = 'rc-global-' + token
+    evidence = smoke_evidence_directory('RC_GLOBAL_EVIDENCE', project)
     endpoint = json.loads(subprocess.check_output(['docker', 'context', 'inspect']))[0]['Endpoints']['docker']['Host'][7:]
     endpoint = str(Path(endpoint).resolve())
     gid = subprocess.check_output(['docker', 'run', '--rm', '--network', 'none', '--entrypoint', 'stat',
         '--mount', f'type=bind,source={endpoint},target=/socket', IMAGES['a'], '-c', '%g', '/socket'], text=True).strip()
-    with tempfile.TemporaryDirectory(prefix='rc-global-', dir='/private/tmp') as temporary:
-        directory = Path(temporary)
+    with tempfile.TemporaryDirectory(prefix='rc-global-') as temporary:
+        directory = Path(temporary).resolve()
         copy_runtime_sources(directory)
         for folder in ('configs', '.setup', 'outputs', 'snapshot', 'policy'):
             (directory / folder).mkdir()
@@ -192,7 +192,7 @@ def host():
         (directory / 'override.json').write_text(json.dumps(override))
         env = dict(os.environ, RC_BASE_PROJECT=project, RC_UID=str(os.getuid()), RC_GID=str(os.getgid()),
                    RC_RPC_VOLUME=context['rpc_volume'], RC_CONNECTOR_RPC_VOLUME=context['connector_rpc_volume'], RC_DOCKER_GID=gid, RC_DOCKER_SOCKET=endpoint, RC_MCP_PORT='0')
-        compose = ['docker', 'compose', '--env-file', '/dev/null', '--project-directory', temporary, '-p', project,
+        compose = ['docker', 'compose', '--env-file', '/dev/null', '--project-directory', str(directory), '-p', project,
                    '-f', str(root / 'compose.yaml'), '-f', str(directory / 'override.json')]
         try:
             subprocess.run(compose + ['up', '-d', '--no-build'], env=env, check=True)

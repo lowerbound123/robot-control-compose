@@ -75,12 +75,12 @@
     "dependencies/requirements.lock": {
       "source": "policy/qwen35_history/dependencies/requirements.lock",
       "source_sha256": "4476576be38a0be36dfe990024f766f8e3d4eb7fcc3fb7ecbd323fb9df69d6ad",
-      "sha256": "4476576be38a0be36dfe990024f766f8e3d4eb7fcc3fb7ecbd323fb9df69d6ad"
+      "sha256": "291045ad9ace34599a1d4af1791985d200a20065f4d50532e307ad35605f492e"
     },
     "dependencies/test-requirements.lock": {
       "source": "policy/qwen35_history/dependencies/test-requirements.lock",
       "source_sha256": "8a9331751f02587d28f79a97e6da0f8b5cb25a3370ae5450a3602fc07db4e3ba",
-      "sha256": "8a9331751f02587d28f79a97e6da0f8b5cb25a3370ae5450a3602fc07db4e3ba"
+      "sha256": "faa148f80e8c7453462ff21868d26cd956ffd7ac983b6d07df425564ed39ec93"
     },
     "kernels/kernels.lock": {
       "source": "policy/qwen35_history/kernels/kernels.lock",

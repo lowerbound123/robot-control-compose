@@ -4,7 +4,6 @@ Build policy/llm_failure/Dockerfile (runtime), docker/rc.Dockerfile (test), and
 policy/hold/Dockerfile using the image names below. No live provider or hardware.
 """
 from config_helpers import read_config
-from source_helpers import configure_connector
 import json
 import os
 from pathlib import Path
@@ -16,12 +15,13 @@ import threading
 import time
 import uuid
 
-from source_helpers import copy_runtime_sources, source_report, anchor_override
+from source_helpers import (
+    anchor_override, configure_connector, copy_runtime_sources, smoke_evidence_directory, source_report,
+)
 
 RC_IMAGE = os.environ.get('RC_TEST_RC_IMAGE', 'robot-control-compose-policy-result-tests:local')
 PRODUCER_IMAGE = os.environ.get('RC_TEST_WORKER314_IMAGE', 'robot-control-compose-policy-result-worker:local')
 FAILURE_IMAGE = os.environ.get('RC_TEST_LLM_FAILURE_IMAGE', 'robot-control-compose-llm-failure:local')
-EVIDENCE = Path(os.environ.get('RC_LLM_EVIDENCE', '/private/tmp/rc-llm-failure-20261028'))
 
 
 def wait(predicate, timeout=40):
@@ -161,13 +161,13 @@ def host():
     root = Path(__file__).resolve().parents[1]
     token = uuid.uuid4().hex[:12]
     project = 'rc-llm-failure-' + token
-    EVIDENCE.mkdir(exist_ok=True)
+    evidence = smoke_evidence_directory('RC_LLM_EVIDENCE', project)
     endpoint = json.loads(subprocess.check_output(['docker', 'context', 'inspect']))[0]['Endpoints']['docker']['Host'][7:]
     endpoint = str(Path(endpoint).resolve())
     gid = subprocess.check_output(['docker', 'run', '--rm', '--network', 'none', '--entrypoint', 'stat',
         '--mount', f'type=bind,source={endpoint},target=/socket', PRODUCER_IMAGE, '-c', '%g', '/socket'], text=True).strip()
-    with tempfile.TemporaryDirectory(prefix='rc-llm-failure-', dir='/private/tmp') as temporary:
-        directory = Path(temporary)
+    with tempfile.TemporaryDirectory(prefix='rc-llm-failure-') as temporary:
+        directory = Path(temporary).resolve()
         copy_runtime_sources(directory)
         for folder in ('configs', '.setup', 'outputs', 'snapshot', 'policy'):
             (directory / folder).mkdir()
@@ -215,18 +215,18 @@ def release(context): pass
         (directory / 'override.json').write_text(json.dumps(override))
         env = dict(os.environ, RC_BASE_PROJECT=project, RC_UID=str(os.getuid()), RC_GID=str(os.getgid()),
                    RC_RPC_VOLUME=context['rpc_volume'], RC_CONNECTOR_RPC_VOLUME=context['connector_rpc_volume'], RC_DOCKER_GID=gid, RC_DOCKER_SOCKET=endpoint, RC_MCP_PORT='0')
-        compose = ['docker', 'compose', '--env-file', '/dev/null', '--project-directory', temporary, '-p', project,
+        compose = ['docker', 'compose', '--env-file', '/dev/null', '--project-directory', str(directory), '-p', project,
                    '-f', str(root / 'compose.yaml'), '-f', str(directory / 'override.json')]
         try:
             subprocess.run(compose+['up', '-d', '--no-build'], env=env, check=True)
             cid = subprocess.check_output(compose+['ps', '-aq', 'robot-control'], env=env, text=True).strip()
             code = subprocess.check_output(['docker', 'wait', cid], timeout=240, text=True).strip()
             logs = subprocess.check_output(['docker', 'logs', cid], text=True, stderr=subprocess.STDOUT)
-            (EVIDENCE / 'cross-container.log').write_text(logs)
+            (evidence / 'cross-container.log').write_text(logs)
             assert code == '0', logs[-8000:]
             report = read_config(directory / 'outputs/result.json')
             assert len(report['outcomes']) == 3 and report['exit_code'] == 0
-            (EVIDENCE / 'cross-container.json').write_text(json.dumps(report, ensure_ascii=False, indent=2))
+            (evidence / 'cross-container.json').write_text(json.dumps(report, ensure_ascii=False, indent=2))
             print(json.dumps(report, ensure_ascii=False, indent=2))
         finally:
             ids = subprocess.check_output(['docker', 'ps', '-aq', '--filter',

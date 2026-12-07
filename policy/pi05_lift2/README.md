@@ -46,15 +46,15 @@ models/paligemma-3b-pt-224/
 3. checkpoint 指向 `pi05_zero`；tokenizer_path 指向 `/tokenizer`，不能仍指向仅有模型权重的 `pi05_zero`。
 4. 在 `deployment.env` 加入 `TOKENIZER_DIR`，指向主机已有 PaliGemma 目录。该目录只读挂载；不用复制其中的大模型文件。
 
-服务器上已核实的路径可配置为：
+下面的 `deployment.env` 示例假设宿主机将权重和 tokenizer 放在 `/srv/robot/models` 下。
 
 ```text
-MODELS_DIR=/home/pjlab/zhouyuxiang/robot-control-compose/models
-TOKENIZER_DIR=/home/pjlab/hongrui_workspace/paligemma-3b-pt-224
+MODELS_DIR=/srv/robot/models
+TOKENIZER_DIR=/srv/robot/models/paligemma-3b-pt-224
 GPU_DEVICE=0
 ```
 
-这是部署示例，本轮代码修改不自动改写服务器配置或加载策略。
+按实际挂载位置填写这两个宿主机路径。
 
 ## 运行时切换任务
 
