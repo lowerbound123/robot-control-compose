@@ -27,7 +27,7 @@ class PolicyResultSupport:
                 raise RuntimeError('busy: robot connection or lifecycle operation')
             worker = self._worker
             if (self._retry_candidate is not None or worker is None or worker in self._command_faults
-                    or not getattr(worker, 'runnable', worker.alive)):
+                    or not worker.runnable):
                 raise RuntimeError('no runnable policy; switch a policy first')
             identity = self.operations.create('return_and_wait', observer=self._mcp_operation_logger('return_and_wait'))
             # Existing return callers must still receive a handoff receipt,
@@ -63,7 +63,7 @@ class PolicyResultSupport:
             self._settle_policy_wait('cancelled', reason='人工接管')
             return
         if (self._worker in self._command_faults
-                or not getattr(self._worker, 'runnable', self._worker.alive)):
+                or not self._worker.runnable):
             raise RuntimeError('no runnable policy; switch a policy first')
         self.operations.update(wait['operation_id'], 'running')
         try:

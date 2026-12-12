@@ -2,11 +2,11 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { McpGateway } from '@/lib/mcp'
 import { PlanExecutor, type Payload, type RcStatus } from '@/lib/commands'
-import { readConfig, type ApiConfig } from '@/lib/translator'
+import { readConfig, type ApiConfig } from '@/lib/client-config'
 import { useCommandPresentation } from '@/lib/command-presentation'
-import { backgroundLiveTools } from '@/lib/live-background'
+import type { backgroundLiveTools } from '@/lib/live-background'
+import type { LiveTool } from '@/lib/live-tools'
 import { useAgentActivity, activityReceipt, type Activity } from '@/lib/agent-activity'
-import { runAgent } from '@/lib/agent'
 import { audit, SessionLog, type AuditSink } from '@/lib/session-log'
 import type { CameraId } from '@/lib/camera/types'
 import { downloadBlob, fileTime } from '@/lib/download'
@@ -194,10 +194,14 @@ export const useControlStore = defineStore('control', () => {
         if (token === serial) { message.value = '命令批次已执行'; presentation.finish('success', message.value) }
         return
       }
+      const turn = presentation.entry()
+      if (turn) turn.runId = original.run_id
       const active = () => token === serial && !request.signal.aborted
-      const result = await runAgent({ config: config.value, input: text, gateway, executor, signal: request.signal,
+      const { runAgent } = await import('@/lib/agent')
+      if (!active()) throw Error('已取消生成，未发送后续指令。')
+      const result = await runAgent({ config: config.value, input: text, gateway, executor, initialStatus: original, signal: request.signal,
         audit: requestAudit, readFrames: (cameras, signal) => captureFrames('文字', cameras, signal),
-        history: history.value.map(entry => ({ input: entry.input, message: entry.finalAnswer ?? entry.status,
+        history: history.value.map(entry => ({ runId: entry.runId, input: entry.input, message: entry.finalAnswer ?? entry.status,
           status: entry.status, outcome: entry.outcome, facts: entry.facts })),
         onRound: round => { if (active()) { auditScope = sessionLog.scope({ requestId: token, roundId: round }); presentation.beginRound(round) } },
         onPhase: phase => {
@@ -279,7 +283,7 @@ export const useControlStore = defineStore('control', () => {
   }
   function createLiveSession() {
     const observer = sessionLog.scope({ liveCallId: ++liveCallCount })
-    const run = backgroundLiveTools({ gateway, executor, activity, observer, persist,
+    const options: Parameters<typeof backgroundLiveTools>[0] = { gateway, executor, activity, observer, persist,
       lockWrite() {
         if (busy.value || exportingLog.value || executor.unresolvedOperation || executor.uncertainSubmission)
           throw Error('已有控制操作正在执行或等待确认。')
@@ -287,7 +291,13 @@ export const useControlStore = defineStore('control', () => {
       },
       releaseWrite() { busy.value = false },
       feedback(text, isError) { message.value = text; failed.value = isError },
-    })
+    }
+    let tools: LiveTool | undefined
+    const run: LiveTool = async (...args) => {
+      const { backgroundLiveTools } = await import('@/lib/live-background')
+      tools ??= backgroundLiveTools(options)
+      return tools(...args)
+    }
     function beginReasoning() {
       const row = activity.begin('语音', 'backend_response')
       return (state: 'succeeded' | 'failed' | 'cancelled') => { row.state = state }

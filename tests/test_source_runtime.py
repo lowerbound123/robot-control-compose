@@ -4,8 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
-
-from test_setup_dynamic import ROOT, read_compose
+from setup_helpers import ROOT, read_compose
 
 
 @pytest.mark.parametrize('path', [ROOT / 'docker/rc.Dockerfile', ROOT / 'docker/ipc-anchor.Dockerfile',
@@ -78,7 +77,7 @@ def test_source_validation_rejects_missing_or_shadowed_module(tmp_path, monkeypa
 
 
 def test_manager_injects_sdk_and_keeps_custom_pythonpath(tmp_path):
-    from test_runtime_manager import manager
+    from runtime_helpers import manager
     from robot_control.config import PolicyRecord
     import time
     runtime, _ = manager(tmp_path)
@@ -104,7 +103,7 @@ def test_manager_injects_sdk_and_keeps_custom_pythonpath(tmp_path):
     ('/custom/src', [('/custom/src', True), ('/custom/src/../src/my_policy/main.py', False)]),
 ])
 def test_manager_rejects_writable_source_overrides_and_path_traversal(tmp_path, source_root, mounts):
-    from test_runtime_manager import manager
+    from runtime_helpers import manager
     from robot_control.config import PolicyRecord
     import time
     runtime, _ = manager(tmp_path)
@@ -122,7 +121,7 @@ def test_manager_rejects_writable_source_overrides_and_path_traversal(tmp_path, 
 @pytest.mark.parametrize('target', ['/workspace/packages/policy-sdk/src/rc_policy_sdk/runtime.py',
                                   '/workspace/policy/custom/main.py'])
 def test_manager_rejects_writable_overrides_of_injected_sources(tmp_path, target):
-    from test_runtime_manager import manager
+    from runtime_helpers import manager
     from robot_control.config import PolicyRecord
     import time
     runtime, _ = manager(tmp_path)

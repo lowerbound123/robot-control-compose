@@ -6,7 +6,6 @@ This test starts an independent simulator process; no fake ROS binding is used.
 import importlib.util
 import json
 import os
-import signal
 import subprocess
 import sys
 import time
@@ -14,18 +13,8 @@ import uuid
 
 import numpy as np
 import pytest
-
 from connector_helpers import ACOneRobot
-
-
-def _stop_simulator(process):
-    if process.poll() is None:
-        os.killpg(process.pid, signal.SIGTERM)
-        try:
-            process.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
-            process.wait(timeout=2)
+from ros_helpers import _stop_simulator
 
 
 def test_actual_ros_closed_loop_cameras_staleness_and_shutdown(tmp_path, monkeypatch):

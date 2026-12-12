@@ -1,11 +1,8 @@
 import asyncio
 
 import pytest
-
-from test_controller import setup_controller as setup_controller, until
-from test_mcp import client
-from test_mcp_local import local_service as local_service, local_call
-from test_policy_results import report
+from controller_helpers import report, until
+from mcp_helpers import client, local_call, local_service as local_service
 
 
 def test_local_wait_keeps_service_responsive_and_query_is_repeatable(local_service):

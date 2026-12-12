@@ -65,7 +65,7 @@ def configuration_updates(root, *, sources=None, migration_runner=None, migratio
     from robot_control.yaml_config import load_yaml_config, render_yaml_config, strict_equal
     from rc_policy_sdk.catalog import migrate_connector_switch_settings, validate_connector_switch_settings
     root = Path(root).resolve()
-    from policy_migrations import config_document_path, managed_files, prepare_migration
+    from policy_migrations import config_document_path, digest, managed_files, prepare_migration
     mains = main_config_targets(root, include_policies=sources is None)  # Reject legacy main files before preparing any changes.
     profile_dir = root / 'configs/robots'
     profiles = {p.with_suffix('') if p.name.endswith('.example') else p
@@ -128,6 +128,8 @@ def configuration_updates(root, *, sources=None, migration_runner=None, migratio
             continue
         yaml = target.suffix in ('.yaml', '.yml')
         read = load_yaml_config if yaml else read_json
+        if target.name == 'policy.yaml' and target not in changes.expected_hashes:
+            changes.expected_hashes[target] = digest(target)
         current = read(target) if target.exists() else None
         template = template if template is not None and template.is_file() else None
         default = read(template) if template is not None else None

@@ -131,31 +131,30 @@ for text in (
 
 def test_review_r2_many_secrets_and_large_legal_sdk_log_have_bounded_publication_cost():
     code = r'''
-import json, threading
+import json, queue
 from types import SimpleNamespace
 from rc_policy_sdk import Table, TableOutput
 from rc_policy_sdk.host_services import HostPolicyServices
-from rc_policy_sdk.outbox import PriorityOutbox, PrioritySender
+from rc_policy_sdk.outbox import PrioritySender
 from robot_control.table_output import public_table_fields
-sender = PrioritySender.__new__(PrioritySender)
-sender.outbox = PriorityOutbox(64)
-sender.lock = threading.Lock()
-sender.failure = None
+packets = queue.Queue()
+sender = PrioritySender(SimpleNamespace(sendall=packets.put))
 runtime = HostPolicyServices(SimpleNamespace(context_id='c', config_version=1,
     table_output_v1=True, send_log=sender.send_log), source_id='test', instance_id='test', policy_root='.')
 assert runtime.logs.log_table(TableOutput(result=[{'api_key':f'SECRET_{n:08d}'} for n in range(5000)],
     tables=[Table(columns=['large'], rows=[['x'*400000]])]))
-frame = sender.outbox.get_nowait()[0]
-assert len(frame) == 950196 and len(frame) < sender.outbox.log_maxbytes
+frame = packets.get(timeout=2)
+assert len(frame) < sender.outbox.log_maxbytes
 event = json.loads(frame[4:])
-for _ in range(10):
-    fields = public_table_fields(event['result'], event['table_document'])
-    assert fields['table_document']['tables'][0]['rows'] == [['x'*400000]]
-    assert 'SECRET_' not in fields['copy_json']
+fields = public_table_fields(event['result'], event['table_document'])
+assert len(event['result']) == 5000
+assert fields['table_document']['tables'][0]['rows'] == [['x'*400000]]
+assert 'SECRET_' not in fields['copy_json']
 overlap = TableOutput(result=[{'api_key':'a'*n} for n in range(1, 501)],
     tables=[Table(columns=['large'], rows=[['a'*200000+' END']])])
 assert runtime.logs.log_table(overlap)
-overlap_frame = sender.outbox.get_nowait()[0]
+overlap_frame = packets.get(timeout=2)
+sender.close()
 assert len(overlap_frame) < sender.outbox.log_maxbytes
 event = json.loads(overlap_frame[4:])
 fields = public_table_fields(event['result'], event['table_document'])

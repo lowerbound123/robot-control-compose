@@ -9,7 +9,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from release import upgrade_sources
 from robot_control.release_state import write_json, sha256
-from test_deployment_modes import bundle
+from release_helpers import bundle
 
 
 def config(folder):
@@ -34,7 +34,7 @@ def fixture(tmp_path):
     config(external)
     write_json(app / '.setup/runtime.json', dict(uid=1000, gid=1000, policy_sources={'remote':
                {'host_directory': str(external), 'client_directory':'/workspace/policy-sources/remote'}}))
-    manifest = dict(artifacts={}, capabilities=['configure'], components=[{'name':'rc-policy-sdk','version':'0.19.0'},
+    manifest = dict(artifacts={}, capabilities=['configure'], components=[{'name':'rc-policy-sdk','version':'0.20.0'},
                     {'name':'policy/demo', 'image_digest':'sha256:'+'a'*64}])
     return app, candidate, folder, external, manifest
 
@@ -94,3 +94,38 @@ def test_setup_refuses_to_change_sources_during_upgrade(tmp_path):
         with pytest.raises(RuntimeError, match='upgrade_in_progress'):
             setup(tmp_path, config_only=True)
     assert not (tmp_path / '.setup').exists()
+
+
+@pytest.mark.parametrize('allow_external', [False, True])
+@pytest.mark.parametrize('return_policy', [False, True])
+def test_upgrade_journals_retired_switch_with_and_without_source_migration(tmp_path, monkeypatch, allow_external, return_policy):
+    from robot_control.yaml_config import load_yaml_config
+    root, candidate, folder, external, manifest = fixture(tmp_path)
+    originals = {}
+    for directory in (folder, external):
+        path = directory / 'policy.yaml'
+        value = load_yaml_config(path)
+        value['execution']['on_backend_switch'] = 'reinitialize_policy'
+        value['hot_reloadable'] = ['execution.on_backend_switch']
+        write_json(path, value)
+        originals[path] = path.read_bytes()
+    monkeypatch.setattr(upgrade_sources, '_assets', lambda *a: [])
+
+    def migrate(directory, spec, request, image):
+        config = request.documents['policy.yaml']
+        assert 'on_backend_switch' not in config['execution']
+        config['params']['value'] = 17
+        return dict(config_schema_version=1, documents={'policy.yaml': config} if return_policy else {}, removed_paths=[])
+
+    monkeypatch.setattr('policy_migrations.run_image', migrate)
+    requested = ['demo', 'remote'] if allow_external else ['demo']
+    changes, _ = upgrade_sources.prepare_sources(root, candidate, manifest, requested)
+    for path, original in originals.items():
+        if path.parent == external and not allow_external:
+            assert not any(p.is_relative_to(external) for p in changes)
+            assert path.read_bytes() == original
+            continue
+        expected, content = changes[path]
+        assert path.read_bytes() == original and sha256(path) == expected
+        assert b'on_backend_switch' not in content
+        assert (b'17' in content) == (path.parent == folder and return_policy)

@@ -1,11 +1,9 @@
-from config_helpers import read_config
 import json
-import time
 
 import pytest
-
-from test_controller import setup_controller, FakeProcess, until
-from test_runtime_manager import manager
+from config_helpers import read_config
+from controller_helpers import FakeProcess, until
+from runtime_helpers import manager
 
 
 class RuntimeWorker(FakeProcess):
@@ -22,10 +20,11 @@ class RuntimeWorker(FakeProcess):
         super().start(cancel_event)
         if self.config['params'].get('init_fail'):
             raise RuntimeError('initialize failed')
-    def accept_exit_proof(self, proof):
+    def accept_exit_proof(self, proof, *, deadline=None):
         assert proof.authority is self.kwargs['exit_authority']
         assert proof.container_id == self.kwargs['endpoint'].container_id
         self.alive=False
+        self.closed=True
 
 
 @pytest.fixture

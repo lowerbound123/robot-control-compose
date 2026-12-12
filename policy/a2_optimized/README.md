@@ -64,7 +64,7 @@ policy a2_optimized config set execution.mode async
 resume
 ```
 
-模板继承 history 的 sync 调度默认值。模型权重、图像处理、去噪 CUDA Graph、动作融合和夹爪规则沿用 [qwen35_history](../qwen35_history/README.md)。模型适配、vendor 与锁文件均位于本策略目录。镜像从本目录构建，每个实例独立运行。修改 `model_config.inference.generate_language` 可以选择语言字段，空列表会关闭刷新，并允许使用原有前缀 CUDA Graph。
+模板默认使用 sync 调度。夹爪处理使用来源配置中的上下限规则，详见[夹爪输出规则](../../docs/history-policy-configuration.md#夹爪输出规则)。模型适配、vendor 与锁文件均位于本策略目录。镜像从本目录构建，每个实例独立运行。修改 `model_config.inference.generate_language` 可以选择语言字段，空列表会关闭刷新，并允许使用原有前缀 CUDA Graph。
 
 A2 从基础 Qwen 目录读取配置和 tokenizer，并直接从 A2 checkpoint 将权重装入目标设备。Monitor 的 `checkpoint_load_path=single_checkpoint` 表示启用了这条路径。`legacy` 表示使用兼容加载，例如旧 checkpoint 同时保存了输入和输出词表的独立权重。
 

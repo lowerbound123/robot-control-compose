@@ -172,8 +172,8 @@ def test_public_auto_syntax_normalizes_without_legacy_aliases(text):
     assert execution_line(parsed)==text
 
 
-from test_controller import setup_controller,ready,until
-from test_recording_controller import operation
+from controller_helpers import ready, until
+from recording_helpers import operation
 
 
 def test_controller_auto_starts_rotates_after_success_and_keeps_metadata(setup_controller):

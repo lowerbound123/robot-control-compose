@@ -1,55 +1,7 @@
 """A2 checkpoint loading uses the real model with a small hidden size."""
-import importlib
-
 import pytest
 
-from test_a2_runtime import entrypoint
-
-
-@pytest.fixture
-def checkpoint(tmp_path, monkeypatch, request):
-    torch = pytest.importorskip('torch')
-    from safetensors.torch import save_model
-    from transformers import AutoModelForImageTextToText, Qwen3_5Config
-    from lerobot.policies.qwen3_5_context_video_ki import modeling_qwen3_5_context_video_ki as model
-
-    heads = getattr(request, 'param', 1)
-    vlm = tmp_path / 'vlm'
-    qwen_config = Qwen3_5Config(
-        tie_word_embeddings=True,
-        text_config=dict(vocab_size=model.IBQ_TOKEN_START, hidden_size=8 * heads, intermediate_size=16,
-                         num_hidden_layers=2, num_attention_heads=heads, num_key_value_heads=1,
-                         head_dim=8, layer_types=['linear_attention', 'full_attention'],
-                         linear_num_key_heads=1, linear_num_value_heads=1, linear_key_head_dim=32,
-                         linear_value_head_dim=32),
-        vision_config=dict(depth=1, hidden_size=8, intermediate_size=16, num_heads=2,
-                           out_hidden_size=8, num_position_embeddings=16),
-    )
-    qwen_config.save_pretrained(vlm)
-    config = model.Qwen3_5ContextVideoKIConfig(
-        dtype='bfloat16', device='cpu', vlm_model_name_or_path=str(vlm),
-        attn_implementation='sdpa', gradient_checkpointing=False,
-        action_expert_hidden_size=8 * heads, action_expert_intermediate_size=16,
-    )
-    config.device = None
-    tokenizer = object()
-    tokens = model.UnifiedSpecialTokenIds(*range(model.CONTROL_TOKEN_START, model.CONTROL_TOKEN_END))
-    monkeypatch.setattr(model.Qwen3_5Tokenizer, 'from_pretrained', lambda *a, **kw: tokenizer)
-    from lerobot.policies.sagevla_a2 import modeling_sagevla_a2
-    monkeypatch.setattr(modeling_sagevla_a2, 'ensure_unified_special_tokens', lambda t: tokens)
-    backbone = AutoModelForImageTextToText.from_config(qwen_config, dtype=torch.bfloat16, attn_implementation='sdpa')
-    backbone.save_pretrained(vlm)
-    policy_type = model.Qwen3_5ContextVideoKIPolicy
-    save_model(policy_type(config, qwen=backbone, tokenizer=tokenizer, special_tokens=tokens),
-               tmp_path / 'model.safetensors')
-    reference = policy_type.from_pretrained(tmp_path, config=config, local_files_only=True)
-    for path in vlm.glob('*.safetensors'):
-        path.unlink()
-    entrypoint()
-    backend_type = importlib.import_module('_a2_test.backend').OptimizedBackend
-    backend = backend_type({'model': {'checkpoint': str(tmp_path)}})
-    backend.device = torch.device('cpu')
-    return backend, config, policy_type, reference
+from model_fixtures import checkpoint as checkpoint
 
 
 @pytest.mark.usefixtures('isolated_vendor')

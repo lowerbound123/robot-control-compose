@@ -62,8 +62,16 @@ def test_discarded_prefix_and_replaced_predictions_never_contribute_to_counts():
     assert buffer.clip_stats(owner)['clipped_actions'] == 1
 
 
+def test_chunk_cannot_lose_imaginary_components_during_conversion():
+    with pytest.raises(ValueError, match="real numbers"):
+        normalize_actions(ActionChunk(np.full((1, 14), 1 + 2j), ('qpos',)))
+
+
 def test_action_annotations_roundtrip_is_owned_and_old_results_remain_valid():
     chunk = ActionChunk(np.zeros((2, 14)), ('qpos',)*2, np.ones((2, 14), bool))
+    detached = normalize_actions(chunk, 'qpos')
+    chunk.actions[0, 0] = 3
+    assert detached.actions[0, 0] == 0 and not detached.actions.flags.writeable
     response = {**chunk.payload(), **chunk.annotations()}
     restored = normalize_result(response, 'qpos')
     response['action_annotations']['clipped'][0][0] = False

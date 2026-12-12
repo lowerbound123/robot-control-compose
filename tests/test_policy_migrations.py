@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from config_files import configuration_updates, write_updates
 from robot_control.policy_sources import resolve_policy_sources
 from robot_control.yaml_config import load_yaml_config
-from test_deployment_modes import bundle
+from release_helpers import bundle
 
 
 def setup_source(tmp_path):

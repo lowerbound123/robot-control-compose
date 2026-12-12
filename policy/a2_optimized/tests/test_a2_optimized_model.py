@@ -6,9 +6,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from test_a2_runtime import entrypoint
-from test_a2_optimized_load import checkpoint
-from model_fixtures import tiny_language_model
+from model_fixtures import checkpoint as checkpoint, tiny_language_model
 from fixtures_history import config, step
 
 
@@ -17,9 +15,9 @@ from fixtures_history import config, step
 @pytest.mark.parametrize('fields', [('Memory', 'Scene', 'Subtask'), ('Subtask',)])
 def test_refresh_reuses_visual_features_and_actions_receive_exact_cached_tokens(has_history, fields, monkeypatch, request):
     torch = pytest.importorskip('torch')
-    entry = entrypoint()
+    from rc_a2_optimized.a2.backend import OptimizedBackend
+    from rc_a2_optimized.a2.runtime import OptimizedPolicy
     module = importlib.import_module('lerobot.policies.qwen3_5_context_video_ki.modeling_qwen3_5_context_video_ki')
-    backend_cls = importlib.import_module('_a2_test.backend').OptimizedBackend
     model, _, calls = tiny_language_model(module)
     # Restore the production semantic-prefix extraction and multimodal embedding.
     del model._prepare_generation_prefix, model.embed_prefix
@@ -64,12 +62,12 @@ def test_refresh_reuses_visual_features_and_actions_receive_exact_cached_tokens(
         backend.finalize_actions = lambda actions, qpos: actions
 
     from rc_a2_optimized.backend import HistoryBackend
-    monkeypatch.setattr(backend_cls, 'load', load)
+    monkeypatch.setattr(OptimizedBackend, 'load', load)
     monkeypatch.setattr(HistoryBackend, 'warmup', lambda b: b.eager_prefix(b.build_input(None, {}, 'warmup', ())))
-    monkeypatch.setattr(backend_cls, '_warm_language', lambda *args: None)
+    monkeypatch.setattr(OptimizedBackend, '_warm_language', lambda *args: None)
     monkeypatch.setattr(torch.cuda, 'synchronize', lambda *args: None)
     settings = {**config(timeout=10), 'model': {'checkpoint': '/unused'}, 'inference': {'generate_language': fields}}
-    policy = entry.OptimizedPolicy(settings)
+    policy = OptimizedPolicy(settings)
     request.addfinalizer(policy.close)
     backend = policy.backend
     assert headers == [()] and not backend.language_ids

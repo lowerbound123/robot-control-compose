@@ -42,7 +42,7 @@ def test_mode_validation_and_legacy_projection():
 
 
 def test_control_mode_is_cold_even_when_listed_hot():
-    from test_config_buffer import manifest
+    from config_helpers import manifest
 
     config = manifest()
     config["execution"]["control_mode"] = "mixed"

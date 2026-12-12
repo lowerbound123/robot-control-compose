@@ -2,12 +2,11 @@
 import json
 
 import pytest
-
 from config_helpers import read_config
+from controller_helpers import until
+from example_helpers import ROOT, command
+from mcp_helpers import tool
 from project_templates import copy_templates
-from test_controller import until
-from test_example_controller import ROOT, command, example_rc, example_mcp
-from test_mcp_management import tool
 
 
 def activate(rc, mode):

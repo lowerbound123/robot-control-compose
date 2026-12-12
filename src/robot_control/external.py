@@ -3,14 +3,17 @@ import json
 from contextlib import contextmanager
 import threading
 import time
+import weakref
+from http.client import HTTPException
 from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
 
 from .config import atomic_json
+from .lifecycle_service import deadline_lock
 
 
 class ExternalResources:
-    def __init__(self, pool, recovery_path, *, start=False, deployment_id=None, anchor_id=None, anchor_epoch=None):
+    def __init__(self, pool, recovery_path, *, start=False, deployment_id=None, anchor_id=None, anchor_epoch=None, on_log=None):
         self.pool = pool
         self.deployment_id = deployment_id
         self.anchor_id = anchor_id
@@ -18,7 +21,11 @@ class ExternalResources:
         self.recovery_path = recovery_path
         self._lock = threading.RLock()
         self._records = {}
-        self._closing_workers = set()
+        # A closed session must reject late registrations for as long as it
+        # exists. Only registrations with live resources should keep it alive.
+        self._closing_workers = weakref.WeakSet()
+        self._write_pending = False
+        self._on_log = on_log
         self._suspended_readers = set()
         self._stop = threading.Event()
         self._thread = None
@@ -40,13 +47,38 @@ class ExternalResources:
         else:
             self.recovery_path.unlink(missing_ok=True)
 
+    def _journal_log(self, message, level):
+        if self._on_log is not None:
+            try:
+                self._on_log(message, level)
+            except Exception:
+                # A diagnostic sink cannot veto rollback or finalise a lease.
+                pass
+
+    def _flush(self):
+        # Called with _lock held. Retry the current state, never a stale snapshot.
+        try:
+            self._persist()
+        except OSError as exc:
+            first_failure = not self._write_pending
+            self._write_pending = True
+            if first_failure:
+                self._journal_log(f'外部图像恢复记录写入失败，暂停新增租约：{exc}', 'error')
+            return False
+        if self._write_pending:
+            self._journal_log('外部图像恢复记录已同步，允许新增租约', 'info')
+        self._write_pending = False
+        return True
+
     def handle(self, worker, message):
         method, rid = message['method'], message['remote_id']
         with self._lock:
             context_id = getattr(worker, 'context_id', None)
             if getattr(worker, '_context_enabled', True) is False or (context_id is not None and message.get('context_id') != context_id):
                 raise RuntimeError('stale policy context')
-            if worker in self._closing_workers and method in ('register','retain'):
+            if self._write_pending and method in ('register', 'retain'):
+                raise RuntimeError('external recovery journal pending; new leases suspended')
+            if (self._stop.is_set() or worker in self._closing_workers) and method in ('register','retain'):
                 raise RuntimeError('RC is closing this policy; no new external work is accepted')
             if worker in self._suspended_readers and method == 'retain':
                 raise RuntimeError('chain is paused for member reload')
@@ -64,6 +96,7 @@ class ExternalResources:
                 if record['worker'] is not worker:
                     raise ValueError('remote registration belongs to another worker')
                 if method == 'generation':
+                    previous = record['generation']
                     record['generation'] = message['generation']
                 elif method == 'retain':
                     request = message['request_id']
@@ -76,7 +109,15 @@ class ExternalResources:
                         lease.release()
                 else:
                     raise ValueError('unknown external resource method')
-            self._persist()
+            if not self._flush() and method != 'released':
+                # Only a successful ACK authorises the client to use a new pin.
+                if method == 'retain':
+                    record['leases'].pop(request).release()
+                elif method == 'register':
+                    del self._records[rid]
+                else:
+                    record['generation'] = previous
+                raise RuntimeError('external recovery journal write failed')
         return {'retained':True}
 
     @contextmanager
@@ -107,11 +148,13 @@ class ExternalResources:
             self._closing_workers.add(worker)
             records=[r for r in self._records.values() if r['worker'] is worker]
         for record in records:
+            if deadline is not None and time.monotonic() >= deadline:
+                break
             try:
                 self._http(record,'/v1/models/unload',{'owner_id':record['owner_id'],
                                                      'expected_instance_id':record['instance_id']},
                            timeout=min(1.,max(.001,deadline-time.monotonic())) if deadline else 1.)
-            except Exception:
+            except (OSError, HTTPException, ValueError):
                 pass  # Final close must confirm exit; failure never releases pins.
 
     @staticmethod
@@ -123,23 +166,33 @@ class ExternalResources:
 
     def _poll(self):
         while not self._stop.wait(.2):
+            self._poll_once()
+
+    def _poll_once(self):
+        with self._lock:
+            if self._write_pending:
+                self._flush()
+            pending = [(rid, record, request, lease)
+                       for rid, record in self._records.items()
+                       for request, lease in record['leases'].items()]
+        for rid, record, request, lease in pending:
+            if self._stop.is_set():
+                return
+            try:
+                ack = self._http(record, '/v1/requests/' + quote(request, safe=''))
+            except (OSError, HTTPException, ValueError):
+                continue  # Unreachable or malformed replies never prove release.
+            # Older endpoints bind the request by URL. Reject conflicting
+            # identifiers whenever an endpoint supplies them.
+            if (not isinstance(ack, dict) or ack.get('images_released') is not True
+                    or ack.get('request_id', request) != request
+                    or any(ack.get(key, record[key]) != record[key] for key in ('owner_id', 'instance_id'))):
+                continue
             with self._lock:
-                leases = [(rid,record,request) for rid,record in self._records.items() for request in record['leases']]
-            for rid, record, request in leases:
-                if self._stop.is_set():
-                    return
-                try:
-                    ack = self._http(record,'/v1/requests/'+quote(request,safe=''))
-                    if ack.get('images_released') is True:
-                        with self._lock:
-                            if self._records.get(rid) is record:
-                                lease=record['leases'].pop(request,None)
-                                if lease:
-                                    lease.release()
-                                    self._persist()
-                except Exception:
-                    # 404, connection failure and timeout never acknowledge release.
-                    pass
+                if self._records.get(rid) is record and record['leases'].get(request) is lease:
+                    del record['leases'][request]
+                    lease.release()
+                    self._flush()
 
     @staticmethod
     def _release_remote(record, deadline, http=None):
@@ -180,12 +233,10 @@ class ExternalResources:
                     for lease in record['leases'].values():
                         lease.release()
                     self._records.pop(rid,None)
-                    self._persist()
+                    self._flush()
             except Exception as exc:
                 errors.append(str(exc))
         if errors:
-            with self._lock:
-                self._persist()
             raise RuntimeError(f'remote model/image cleanup unconfirmed; retained {self.recovery_path}: ' + '; '.join(errors))
         return forced
 
@@ -286,9 +337,13 @@ class ExternalResources:
                 raise RuntimeError('external namespace cleanup lacks anchor removal proof')
             path.unlink()
 
-    def close(self):
+    def close(self, *, deadline=None):
         self._stop.set()
+        deadline = time.monotonic() + 3 if deadline is None else deadline
         if self._thread:
-            self._thread.join(3)
+            self._thread.join(max(0., deadline - time.monotonic()))
             if self._thread.is_alive():
                 raise RuntimeError('external lease monitor did not exit')
+        with deadline_lock(self._lock, deadline):
+            if self._write_pending and (time.monotonic() >= deadline or not self._flush()):
+                raise RuntimeError('external recovery journal is still pending')

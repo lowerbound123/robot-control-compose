@@ -2,7 +2,7 @@
 
 RC 与 Policy SDK `0.20.0` 使用 **Policy Python API v2** 与 **bundle v2**。每个可执行来源提供一个可安装的 `BasePolicy` 子类，在线 Worker、受管离线 Session、普通脚本和 Notebook 使用同一公开类。旧四函数入口、导出的单例和 bundle v1 均拒绝加载。配置继续使用 schema 3，wire 与图像协议不变。
 
-- **按目标跳转**：最小完整实现见 [hold](../policy/hold/README.md)；服务、观测、命令及控制结果示例见 [example](../policy/example/README.md)；裸类调用与受管 Session 见 [离线执行与 Notebook](policy-offline.md)；旧接口迁移对照见 [0.20.0 迁移说明](releases/0.20.0.md)；18 个内置来源的公开类清单见 [外部策略与公开类](policy-sources.md#可安装的公开类)。
+- **按目标跳转**：最小完整实现见 [hold](../policy/hold/README.md)；服务、观测、命令及控制结果示例见 [example](../policy/example/README.md)；裸类调用与受管 Session 见 [离线执行与 Notebook](policy-offline.md)；旧接口迁移对照见 [0.20.0 迁移说明](releases/0.20.0.md)；16 个内置来源的公开类清单见 [外部策略与公开类](policy-sources.md#可安装的公开类)。
 
 ## 核心概念与术语
 
@@ -73,6 +73,8 @@ class MyPolicy(BasePolicy):
 ```
 
 构造器必须可无参数调用，只保存轻量字段或注入依赖，不联网、不加载模型、不开线程。`initialize` 调用基类并返回 `None`；`self.policy_config` 保存 SDK 持有的活动配置引用，`self.services` 保存当前绑定。业务状态由对象自身持有，不能返回独立 context。
+
+在线 worker、受管离线 session 和 SDK 组合链的实际执行对象可通过 `self.get_initialization_cache()` 在启动预检与初始化之间复用已解析的数据。字典只属于本次启动的这个对象，成功或失败后 SDK 都会清空它。独立预检和运行中的配置校验得到 `None`，应按当前输入重新校验。
 
 `reset()` 清理任务状态但保留资源；`resume()` 默认调用 reset。`close()` 必须幂等并能处理未完成初始化的对象。session 在初始化前持有对象，初始化失败也会调用一次 close。已关闭对象不能再初始化；重初始化创建新对象，保留原执行进程和已导入模块。
 
@@ -177,6 +179,8 @@ SDK `PolicyChain([ClassA, ClassB])` 在同进程组合独立类／工厂，每�
 每个环节获得独立 call 副本，前一 `result.chunk` 成为下一环节输入。pause 优先；无 pause 时保留最早 finish，但后续环节仍必须成功。后续异常、非法动作、失效绑定或图像未释放使整轮失败。
 
 用 `python3 scripts/release/check_policy.py --path <来源> --level direct --python <环境解释器>` 在仓库外隔离验证同一公开类（`--level static` 仅做静态 bundle 与 AST 检查，不导入业务代码）；`--level ipc` 单独验证 POSIX 共享内存借用，需安装 `rc-policy-sdk[host]`。普通脚本、真实模型、IPC、Docker、ROS 与硬件分开记录。默认仅运行本次改动的定向检查；完整矩阵需本轮明确授权，见 [测试指南](testing.md)。
+
+来源需要复用直接调用断言时，可在自己的 `tests/test_direct_contract.py` 中继承 `rc_policy_sdk.testing_direct.DirectPolicyChecks` 或 `ChunkPolicyChecks`，设置类属性 `root` 指向来源根目录。前者检查独立实例、初始化失败和裁剪标记，后者检查连续动作块、后端关闭和配置预检。按实际能力选用，机型专属断言和 `tests/contract_case.py` 继续归来源维护。参见 [A2 MaaS](../policy/a2_maas/tests/test_direct_contract.py) 与 [Pi05](../policy/pi05/tests/test_direct_contract.py)。这些辅助类仅用于测试。
 
 ## 静态帮助元数据（0.17）
 

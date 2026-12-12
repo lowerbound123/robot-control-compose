@@ -3,7 +3,6 @@ from rc_policy_sdk.commands import command_specs, command_usage
 from rc_policy_sdk.argument_hints import normalize_config_hints
 from rc_policy_sdk.help_metadata import normalize_help_details
 
-from .policy_catalog import read_descriptor
 from .secret_config import public_value
 from .help_document import document, help_payload, help_text
 
@@ -95,65 +94,79 @@ def policy_help_document(capabilities, *, detailed=True, command=None):
 
 
 class PolicyCapabilities:
-    def policy_capabilities(self, policy_id=None, command=None):
+    def _active_capability_snapshot(self):
+        # A published active record is installed before the identity under the
+        # same lock. Config commits replace records, so captured configs stay valid.
         with self._lock:
-            active = self.registry.get(self._identity) if self._identity is not None else None
+            active = self.registry.cached_record(self._identity)
             members = (active.members if active.is_chain else (active,)) if active else ()
             workers = (self._worker.member_workers() if hasattr(self._worker, 'member_workers')
                        else {self._identity: self._worker} if self._worker is not None else {})
-            rows = []
+            states = []
             for member in members:
                 worker = workers.get(member.instance_id)
-                rows.append(self._describe_commands(member.source_id, member.instance_id, member.config,
-                    loaded=worker is not None and worker.alive,
-                    runnable=worker is not None and getattr(worker, 'runnable', worker.alive), chain=active.is_chain))
-            sources = {member.source_id for member in members}
-            errors, chains = [], []
-            if active is not None and active.is_chain:
-                chains.append({'source_id': active.source_id, 'policies': active.config['policies'],
-                    'help': active.config.get('help', ''), 'help_details': normalize_help_details(active.config.get('help_details', {}))})
-            for row in self.registry.list():
-                if row['id'] in sources or active is not None and active.is_chain and row['id'] == active.source_id:
-                    continue
-                if not row['valid']:
-                    errors.append({'policy_id': row['id'], 'error': row.get('error', row.get('state'))})
-                    continue
-                descriptor = read_descriptor(row['directory'])
-                config = descriptor['config']
-                if config.get('kind') == 'chain':
-                    chains.append({'source_id': row['id'], 'policies': config['policies'],
-                        'help': config.get('help', ''), 'help_details': normalize_help_details(config.get('help_details', {}))})
-                else:
-                    rows.append(self._describe_commands(row['id'], None, config))
-            if policy_id is not None:
-                selected_chain = next((item for item in chains if item['source_id'] == policy_id), None)
+                loaded = worker is not None and worker.alive
+                runnable = worker is not None and worker.runnable
+                states.append((member, loaded, runnable))
+            return active, states
+
+    def policy_capabilities(self, policy_id=None, command=None):
+        catalog, descriptors = self.registry.catalog_snapshot(policy_id)
+        # Sample the current group after disk I/O, including any switch or
+        # configuration commit that completed while manifests were being read.
+        active, states = self._active_capability_snapshot()
+        sources = {member.source_id for member, _, _ in states}
+        active_chain = active.source_id if active is not None and active.is_chain else None
+        rows = [self._describe_commands(member.source_id, member.instance_id, member.config,
+                    loaded=loaded, runnable=runnable, chain=active.is_chain)
+                for member, loaded, runnable in states]
+        errors, chains = [], []
+
+        def add_chain(source, config):
+            chains.append({'source_id': source, 'policies': config['policies'],
+                'help': config.get('help', ''), 'help_details': normalize_help_details(config.get('help_details', {}))})
+
+        if active_chain is not None:
+            add_chain(active_chain, active.config)
+        for row in catalog:
+            source = row['id']
+            if source in sources or source == active_chain:
+                continue
+            if not row['valid']:
+                errors.append({'policy_id': source, 'error': row.get('error', row.get('state'))})
+                continue
+            config = descriptors[source]['config']
+            if config.get('kind') == 'chain':
+                add_chain(source, config)
+            else:
+                rows.append(self._describe_commands(source, None, config))
+        if policy_id is not None:
+            selected_chain = next((item for item in chains if item['source_id'] == policy_id), None)
+            if selected_chain is None:
                 exact = [row for row in rows if row['instance_id'] == policy_id]
                 rows = exact or [row for row in rows if row['source_id'] == policy_id]
-                if active is not None and active.is_chain and policy_id == active.config['id']:
-                    rows = [self._describe_commands(m.source_id, m.instance_id, m.config,
-                        loaded=m.instance_id in workers and workers[m.instance_id].alive,
-                        runnable=m.instance_id in workers and workers[m.instance_id].runnable, chain=True) for m in members]
-                elif selected_chain is not None:
-                    from .chain_config import chain_instance_ids
-                    rows = [{**self._describe_commands(source, None, read_descriptor(self.registry.source(source).client_directory)['config']),
-                             'planned_instance_id': instance}
-                            for source, instance in zip(selected_chain['policies'], chain_instance_ids(selected_chain['policies']))]
-                chains = [selected_chain] if selected_chain is not None else []
-                if not rows:
-                    error = next((row['error'] for row in errors if row['policy_id'] == policy_id), None)
-                    raise ValueError(error or f'unknown policy or instance: {policy_id}')
-            if command == 'config':
-                rows = [{**row, 'commands': []} for row in rows]
-            elif command is not None:
-                selected = []
-                for row in rows:
-                    commands = [spec for spec in row['commands'] if command in (spec['name'], spec['alias'])]
-                    if commands:
-                        selected.append({**row, 'commands': commands})
-                if not selected:
-                    raise ValueError(f'unknown policy command: {command}')
-                rows = selected
-            return public_value({'policies': rows, 'chains': chains, 'errors': errors if policy_id is None else []})
+            elif policy_id != active_chain:
+                from .chain_config import chain_instance_ids
+                policies = selected_chain['policies']
+                rows = [{**self._describe_commands(source, None, descriptors[source]['config']),
+                         'planned_instance_id': instance}
+                        for source, instance in zip(policies, chain_instance_ids(policies))]
+            chains = [selected_chain] if selected_chain is not None else []
+            if not rows:
+                error = next((row['error'] for row in errors if row['policy_id'] == policy_id), None)
+                raise ValueError(error or f'unknown policy or instance: {policy_id}')
+        if command == 'config':
+            rows = [{**row, 'commands': []} for row in rows]
+        elif command is not None:
+            selected = []
+            for row in rows:
+                commands = [spec for spec in row['commands'] if command in (spec['name'], spec['alias'])]
+                if commands:
+                    selected.append({**row, 'commands': commands})
+            if not selected:
+                raise ValueError(f'unknown policy command: {command}')
+            rows = selected
+        return public_value({'policies': rows, 'chains': chains, 'errors': errors if policy_id is None else []})
 
     @staticmethod
     def _describe_commands(source, instance, config, *, loaded=False, runnable=False, chain=False):

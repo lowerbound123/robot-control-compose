@@ -51,6 +51,22 @@ class ConnectorRuntime:
             if mount['type'] == 'bind': mount['bind'] = {'create_host_path': False}
         service['environment'] = dict(service.get('environment', {}), PYTHONPATH=sdk,
                                       HOME='/tmp', PYTHONPYCACHEPREFIX='/tmp/connector-pycache')
+        if directory.name in ('mujoco', 'isaacsim'):
+            if image_mode:
+                raise ValueError('simulation connectors require a source deployment')
+            common = '/workspace/packages/simulation-common/src'
+            service['volumes'].append(dict(type='bind', source=self.context['host_root'] + '/packages/simulation-common/src',
+                target=common, read_only=True, bind={'create_host_path': False}))
+            env = service['environment']
+            env['PYTHONPATH'] = common + ':' + sdk
+            # Scene packs and the external UDS are under the read-only source mount.
+            if directory.name == 'isaacsim' and config['simulation']['mode'] == 'managed':
+                if config['simulation'].get('accept_eula') is not True:
+                    raise ValueError('NVIDIA EULA acceptance required')
+                env.update(ACCEPT_EULA='Y', NVIDIA_DRIVER_CAPABILITIES='all', RC_SIM_PYTHON='/isaac-sim/python.sh',
+                           XDG_CACHE_HOME='/runtime/kit-cache', HOME='/runtime')
+                env['PYTHONPATH'] += ':/opt/rc-kit'
+                service['gpus'] = 'all'
         if image_mode:
             service['environment'].pop('PYTHONPATH', None)
             service['environment'].pop('RC_SOURCE_MODULES', None)

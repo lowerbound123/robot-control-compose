@@ -1,6 +1,7 @@
-from test_release_upgrade import staged
-from robot_control.release_state import sha256, active_state
 import pytest
+from release_helpers import staged
+
+from robot_control.release_state import active_state, sha256
 
 
 def test_rollback_requires_quiescence_and_preserves_concurrent_edit(tmp_path):

@@ -580,6 +580,23 @@ class SessionFiles:
         return failure
 
 
+def _close_failed_session(session, error, credentials, *, deadline=None, cancel=False):
+    # Always attempt to close files even when video cancellation itself fails.
+    failures = []
+    if cancel:
+        try:
+            session.videos.cancel()
+        except Exception as exc:
+            failures.append(str(exc))
+    try:
+        session.close(error, deadline=deadline)
+    except Exception as exc:
+        failures.append(str(exc))
+    if failures:
+        return error + ' / cleanup: ' + clean(' / '.join(failures), credentials.secrets)
+    return error
+
+
 def writer_main(receiver, responder, directory, run_id):
     """Only this process opens log files. Parent may terminate it on a deadline."""
     base = session = None
@@ -629,10 +646,11 @@ def writer_main(receiver, responder, directory, run_id):
                     elif kind == 'abort':
                         if session is not None and session.identity == packet['session']:
                             closing, session = session, None
-                            closing.videos.cancel()
-                            try: closing.close(packet['error'], deadline=packet.get('deadline', time.monotonic()+1))
-                            except Exception: pass  # Abort already reports the explicit recording failure.
-                        responder.send({'kind':'aborted','session':packet['session'],'error':packet['error']})
+                            error = _close_failed_session(closing, packet['error'], credentials, cancel=True,
+                                                          deadline=packet.get('deadline', time.monotonic()+1))
+                        else:
+                            error = packet['error']
+                        responder.send({'kind':'aborted','session':packet['session'],'error':error})
                     elif kind == 'gap':
                         data = {'event':'diagnostic_gap', 'count':packet['count'],
                                 'record_session_id':packet.get('session'), 'rc_run_id':run_id}
@@ -667,13 +685,10 @@ def writer_main(receiver, responder, directory, run_id):
                 except Exception as exc:
                     error = clean(f'{type(exc).__name__}: {exc}', credentials.secrets)
                     if session is not None:
-                        failed = session.identity
                         closing, session = session, None
-                        try:
-                            closing.videos.cancel()
-                            closing.close(error, deadline=time.monotonic()+1)
-                        except Exception: pass
-                        responder.send({'kind':'failed','session':failed,'error':error})
+                        error = _close_failed_session(closing, error, credentials, cancel=True,
+                                                      deadline=time.monotonic()+1)
+                        responder.send({'kind':'failed','session':closing.identity,'error':error})
                     if kind == 'start':
                         responder.send({'kind':'request_error','request':packet['request'],'error':error})
                     elif kind in ('stop', 'shutdown'):
@@ -689,10 +704,8 @@ def writer_main(receiver, responder, directory, run_id):
                 except Exception as exc:
                     error = clean(f'{type(exc).__name__}: {exc}', credentials.secrets)
                     closing, session = session, None
-                    try:
-                        closing.videos.cancel()
-                        closing.close(error, deadline=time.monotonic()+1)
-                    except Exception: pass
+                    error = _close_failed_session(closing, error, credentials, cancel=True,
+                                                  deadline=time.monotonic()+1)
                     responder.send({'kind':'failed','session':closing.identity,'error':error})
             for ack_token, futures in list(pending_acks.items()):
                 if all(future.done() for future in futures):
@@ -750,8 +763,7 @@ def writer_main(receiver, responder, directory, run_id):
                     failed = session.identity
                     closing, session = session, None
                     error = clean(str(exc), credentials.secrets)
-                    try: closing.close(error)
-                    except Exception: pass
+                    error = _close_failed_session(closing, error, credentials)
                     responder.send({'kind':'failed','session':failed,'error':error})
                 last_flush = time.monotonic()
     except (EOFError, BrokenPipeError):

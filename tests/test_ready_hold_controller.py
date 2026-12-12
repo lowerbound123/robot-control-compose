@@ -10,8 +10,8 @@ from config_helpers import read_config, connector_config
 from project_templates import copy_templates
 from host_helpers import LocalPolicyProcess
 from robot_control.controller import RobotController
-from test_controller import until
-from test_example_controller import ROOT, command
+from controller_helpers import until
+from example_helpers import ROOT, command
 
 
 @pytest.mark.parametrize('mode,chained', [('sync',False),('sync',True),('async',False),('async',True)])

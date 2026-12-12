@@ -1,30 +1,17 @@
-from policy_v2_helpers import initialize_policy, step_actions
-import importlib
 import json
+import sys
 import threading
 import time
-import sys
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
-
-from internvla_maas_helpers import PACKAGE, configured, images, model_server, settings, wait
+from internvla_maas_helpers import configured, images, model_server, policy, settings, wait
+from policy_v2_helpers import step_actions
 
 pytest.importorskip('websockets')
 pytest.importorskip('msgpack')
 pytestmark = pytest.mark.skipif(sys.version_info < (3, 11), reason='MaaS policy image uses Python 3.11')
-
-
-def policy(config, root):
-    assert (PACKAGE / 'rc_internvla_maas/runtime.py').is_file(), 'MaaS scheduling adapter missing'
-    from rc_policy_sdk.testing import example_config
-    manifest = example_config(PACKAGE.parent)
-    path = root / 'model.json'
-    path.write_text(json.dumps(config))
-    manifest['params']['model_config_path'] = str(path)
-    public = importlib.import_module('rc_internvla_maas').InternVLAPolicy
-    return initialize_policy(public(), manifest, source_id='internvla_maas', policy_root=root)
 
 
 def step(context, chunk, count, *, epoch=1, frames=None):

@@ -6,19 +6,23 @@ from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
-
 from config_helpers import read_config
+from controller_helpers import until
+from example_helpers import ROOT, command
+from example_policy_helpers import (
+    config as config,
+    example as example,
+    images as images,
+    initialize,
+    runtime as runtime,
+)
 from host_helpers import LocalPolicyProcess
 from project_templates import copy_templates
-from rc_policy_sdk import TableOutput
+from rc_policy_sdk import PolicyCall, TableOutput
 from rc_policy_sdk.commands import command_specs
-from rc_policy_sdk.tables import normalize_table_output, table_document_text
-from test_controller import until
-from test_example_controller import ROOT, command, example_rc, example_mcp
-from test_example_policy import example, config, images, initialize, runtime
-from rc_policy_sdk import PolicyCall
 from rc_policy_sdk.offline import LocalPolicyServices
-from test_example_worker import command_result
+from rc_policy_sdk.tables import normalize_table_output, table_document_text
+from worker_helpers import command_result
 
 
 def table_events(rc, *, after=0, command_id=None, event=None):
@@ -304,7 +308,7 @@ class Policy(_Base):
 
 @pytest.mark.asyncio
 async def test_table_stats_http_mcp_keeps_json_result_and_event_copy(example_rc, example_mcp):
-    from test_mcp import client
+    from mcp_helpers import client
     rc = example_rc
     async with client(example_mcp.url) as session:
         assert not (await session.call_tool('take', {'wait': True})).is_error
@@ -325,7 +329,7 @@ async def test_table_stats_http_mcp_keeps_json_result_and_event_copy(example_rc,
 def test_docker_table_group_with_real_local_example_chain(example_rc, example_mcp):
     """Validate the new smoke group itself without launching any Docker container."""
     from example_docker_smoke import table_output_checks
-    from test_mcp import client
+    from mcp_helpers import client
     rc = example_rc
     copy_templates(ROOT / 'policy/example_chain', rc.registry.directory / 'example_chain')
     command(rc, 'policy switch example_chain')

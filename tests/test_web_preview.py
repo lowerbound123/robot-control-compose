@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from test_controller import setup_controller, ready, until
+from controller_helpers import ready, until
 
 
 class CameraSource:
@@ -125,6 +125,33 @@ async def test_stale_frames_are_not_repeated_and_camera_recovers():
         source.advance()
         assert (await asyncio.wait_for(reader.next_frame(), 2)).sequence == 2
         assert preview.status()['cameras']['head']['state'] == 'live'
+    finally:
+        reader.close()
+        assert preview.close(time.monotonic() + 1)
+
+
+@pytest.mark.asyncio
+async def test_invalid_camera_cache_is_not_streamed_to_a_new_reader():
+    from robot_control.web_preview import WebPreview
+    source = CameraSource()
+    frames = source()
+    preview = WebPreview(lambda: frames, encoder=lambda pixels: b'jpeg')
+    reader = preview.subscribe('head')
+    try:
+        assert (await asyncio.wait_for(reader.next_frame(), 2)).sequence == 1
+        frames = {'head': dict(frames['head'], valid=False, error='missing camera frame')}
+        await asyncio.to_thread(until, lambda: preview.status()['cameras']['head']['state'] == 'error')
+        assert preview.status()['cameras']['head']['error'] == 'missing camera frame'
+        second = preview.subscribe('head')
+        try:
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(second.next_frame(), .05)
+            source.advance()
+            frames = source()
+            assert (await asyncio.wait_for(second.next_frame(), 2)).sequence == 2
+            assert preview.status()['cameras']['head']['state'] == 'live'
+        finally:
+            second.close()
     finally:
         reader.close()
         assert preview.close(time.monotonic() + 1)

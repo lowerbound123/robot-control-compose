@@ -9,7 +9,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 from robot_control.mcp_server import MCPService
-from test_controller import setup_controller, ready, until
+from controller_helpers import ready, until
 
 
 @pytest.fixture

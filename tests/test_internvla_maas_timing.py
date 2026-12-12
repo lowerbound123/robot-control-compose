@@ -1,5 +1,3 @@
-from policy_v2_helpers import step_actions
-from test_internvla_maas_runtime import policy
 """Known-clock phase measurements on the production MaaS request path."""
 import importlib
 import sys
@@ -8,7 +6,8 @@ import threading
 import numpy as np
 import pytest
 
-from internvla_maas_helpers import configured, images, model_server, settings, wait
+from internvla_maas_helpers import configured, images, model_server, policy, settings, wait
+from policy_v2_helpers import step_actions
 
 pytest.importorskip('msgpack')
 pytest.importorskip('websockets')

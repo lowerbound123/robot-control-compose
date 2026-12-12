@@ -3,7 +3,7 @@ import asyncio
 import pytest
 from robot_control.log_tui import StructuredLog
 
-from test_controller import setup_controller as setup_controller, ready, until
+from controller_helpers import ready, until
 
 
 @pytest.mark.parametrize("name", ["camera", "monitor", "record", "mcp", "snapshot", "manage"])

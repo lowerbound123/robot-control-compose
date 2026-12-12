@@ -3,8 +3,13 @@ import threading
 import time
 
 import pytest
-
-from test_recording_hooks import remote_worker, inference_request, receive_result, build_chain, recording_frames
+from recording_worker_helpers import (
+    build_chain,
+    inference_request,
+    receive_result,
+    recording_frames as recording_frames,
+    remote_worker,
+)
 
 
 @pytest.mark.parametrize('kind', ['result', 'error', 'observed', 'observation_error', 'failure'])

@@ -1,18 +1,14 @@
-from config_helpers import read_config
 import copy
 import json
 from pathlib import Path
 
 import numpy as np
 import pytest
+from config_helpers import manifest, read_config
 
-from robot_control.config import PolicyRegistry, validate_policy, changed_config
 from robot_control.buffer import ActionBuffer
+from robot_control.config import PolicyRegistry, changed_config, validate_policy
 from robot_control.safety import SlewLimiter
-
-
-def manifest():
-    return {"schema_version": 3, "id": "hold",  "execution": {"mode": "async", "call_every_actions": 2, "control_mode": "qpos"}, "params": {"nested": {"value": 1}}, "hot_reloadable": ["params.nested.value"]}
 
 
 def test_nested_hot_exact_and_original_not_mutated():

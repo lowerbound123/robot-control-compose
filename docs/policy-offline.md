@@ -10,7 +10,7 @@
 | **受管调用（`OfflinePolicySession`）** | Notebook 交互调试、离线回放、测试配置事务 / `command` / `reinitialize` | SDK 托管初始化、版本与结果校验、串行调用、暂停状态机及 `with` 清理 | 见下方 [受管调用](#受管调用) |
 | **裸类直接调用** | 自定义评测脚本、极简单元测试、精细控制调用时序 | 调用方自行管理 `LocalPolicyServices`（context 绑定）、每轮 `PolicyCall`、并发边界与 `close()` | 见下方 [裸类调用](#裸类调用) |
 
-公共生命周期、能力声明、动作校验与控制结果规则统一见 [策略作者规范](policy-authoring.md)；18 个内置来源的公开类导入路径与配置目录见 [外部策略与公开类清单](policy-sources.md#可安装的公开类)。
+公共生命周期、能力声明、动作校验与控制结果规则统一见 [策略作者规范](policy-authoring.md)；16 个内置来源的公开类导入路径与配置目录见 [外部策略与公开类清单](policy-sources.md#可安装的公开类)。
 
 ## 安装与环境
 
@@ -125,5 +125,7 @@ python3 scripts/release/check_policy.py --path policy/example --level ipc --pyth
 ```
 
 解释器需安装 `rc-policy-sdk[test]`（`ipc` 路径还需 `rc-policy-sdk[host]`）及该来源必要依赖。直接合同不依赖 `ImagePool`；IPC 路径需要允许创建 POSIX 共享内存的环境。报告保存到本机 `dist/verification/`。
+
+复用 `rc_policy_sdk.testing_direct` 的来源需先安装包含该模块的本次 SDK wheel。要单独验证来源的直接调用序列，可在该来源的独立副本根目录运行 `PYTHONPATH="$PWD/src:$PWD/vendor" python3 -m pytest --confcutdir="$PWD" -q tests/test_direct_contract.py`。此步骤和 IPC 各自保留结果。
 
 Notebook 中卡住的 GPU／网络线程只能合作式停止。需要硬超时的评测应在独立子进程中执行同一个公开类，并由外层结束进程、标记失败；进程内 session 不提供强杀线程保证。

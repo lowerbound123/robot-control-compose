@@ -7,11 +7,7 @@ import time
 
 import numpy as np
 import pytest
-
-
-def frame(value, shape=(7, 9, 3)):
-    pixels = np.full(shape, value, np.uint8)
-    return {'image': pixels, 'valid': True, 'sequence': value, 'timestamp': float(value)}
+from recording_data_helpers import frame
 
 
 def decode(path, width=9, height=7):
@@ -84,7 +80,7 @@ def test_missing_frames_black_then_hold_and_observation_pixel_identity(tmp_path)
 def test_video_pipe_block_does_not_block_text_or_release_credit(tmp_path, monkeypatch):
     from robot_control.recording_media import VideoStream
     from robot_control.recording_writer import SessionFiles
-    from test_recording_writer import sample, rows
+    from recording_data_helpers import sample, rows
     entered, release = threading.Event(), threading.Event()
     original = VideoStream._write_pixels
 

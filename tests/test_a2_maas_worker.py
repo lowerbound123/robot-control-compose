@@ -1,20 +1,21 @@
 """Exercise the shipped policy through the SDK host, shared images and RC buffer."""
-from contextlib import ExitStack, contextmanager
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import threading
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
 
 import numpy as np
 import pytest
-
 from config_helpers import read_config
 from host_helpers import LocalPolicyProcess
 from project_templates import copy_templates
-from qwen_helpers import ROOT, wait
 from rc_policy_sdk.images import ImagePool
+from worker_helpers import wait
+
+ROOT = Path(__file__).resolve().parents[1]
 
 msgpack = pytest.importorskip("msgpack")
 server = pytest.importorskip("websockets.sync.server")
@@ -157,7 +158,7 @@ def held_prediction():
 
 def test_async_worker_fuses_against_remaining_actions_at_reply(tmp_path, monkeypatch):
     from robot_control.controller import RobotController
-    from test_qwen35_worker import ThreeCameraRobot, completed
+    from camera_robot_helpers import ThreeCameraRobot, completed
 
     with held_prediction() as (url, pending, release):
         directory, manifest = policy_directory(tmp_path / "policy", url, pipelined=True, trunk_mode="tail")

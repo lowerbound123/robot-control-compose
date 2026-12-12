@@ -4,7 +4,7 @@
 | --- | --- |
 | RC `0.20.0` | Linux、自由线程 CPython 3.14.10t、NumPy 2、补丁版 Textual 8.2.8 |
 | `rc-policy-sdk` `0.20.0` | Python ≥3.10，core 仅依赖 NumPy；`host` extra 增加 `posix-ipc`（`test` extra 供合同检查）。Policy API v2 / bundle v2 声明 SDK 约束（`>=0.20.0,<0.21`）及所需能力 |
-| 内置 18 个策略来源包 `0.2.0` | 全部导出 `BasePolicy` 子类，`bundle_version: 2`、`policy_api_version: 2`，详见 [公开类清单](policy-sources.md#可安装的公开类) |
+| 内置 16 个策略来源包 `0.2.0` | 全部导出 `BasePolicy` 子类，`bundle_version: 2`、`policy_api_version: 2`，详见 [公开类清单](policy-sources.md#可安装的公开类) |
 | `rc-connector-sdk` `0.1.1` | Python ≥3.10，运行依赖 NumPy、`posix-ipc` |
 | `example`、`hold`、自链、`mock` | 同 Docker daemon、同 IPC anchor；按宿主架构构建候选 |
 | WebUI、provider、GPU、ROS、硬件 | 按 profile 独立验证，见支持矩阵 |

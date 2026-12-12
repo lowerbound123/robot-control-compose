@@ -1,14 +1,13 @@
 """Record Auto with real example workers, chains and connector lifecycles."""
-from concurrent.futures import Future
 import json
-from pathlib import Path
 import threading
+from concurrent.futures import Future
+from pathlib import Path
 
 import pytest
-
-from test_example_controller import example_rc,command,ROOT
-from test_controller import until
-from test_connector_switch import profile
+from connector_control_helpers import profile
+from controller_helpers import until
+from example_helpers import ROOT, command
 from project_templates import copy_templates
 
 

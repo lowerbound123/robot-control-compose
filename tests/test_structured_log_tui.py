@@ -7,22 +7,10 @@ import pytest
 from textual import events
 from textual.geometry import Offset
 from textual.widgets._input import Selection
+from tui_helpers import FakeController, point, settled
 
 from robot_control.log_tui import StructuredLog
 from robot_control.tui import CommandInput, RobotControlApp
-from test_tui import FakeController
-
-
-async def settled(log, pilot):
-    for _ in range(200):
-        await pilot.pause(.01)
-        if not log._dirty and not log._inflight:
-            return
-    raise AssertionError('background log formatter did not settle')
-
-
-def point(log, x=3, y=0):
-    return (log.gutter.left + x, log.gutter.top + y)
 
 
 @pytest.mark.asyncio

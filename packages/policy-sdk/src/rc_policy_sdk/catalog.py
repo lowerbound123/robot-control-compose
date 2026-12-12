@@ -12,23 +12,32 @@ IDENTITY = re.compile(r'[a-z0-9][a-z0-9_-]{0,47}')
 INSTANCE_IDENTITY = re.compile(r'[a-z0-9][a-z0-9_-]{0,63}')
 
 
+_RETIRED_SWITCH_KEYS = ('on_backend_switch', 'on_connector_switch')
+
+
 def migrate_connector_switch_settings(config):
     """Read a schema 3 file that still advertises the old per-instance choice."""
     if not isinstance(config, dict) or config.get('kind') == 'chain':
         return config
     config = copy.deepcopy(config)
     execution = config.get('execution')
-    if isinstance(execution, dict) and 'on_connector_switch' in execution:
-        if execution.pop('on_connector_switch') not in ('reset', 'reinitialize_policy'):
-            raise ValueError('invalid legacy execution.on_connector_switch')
-    path = 'execution.on_connector_switch'
     paths = config.get('hot_reloadable')
-    if isinstance(paths, list):
-        config['hot_reloadable'] = [item for item in paths if item != path]
     hints = config.get('config_hints')
-    if isinstance(hints, dict) and isinstance(hints.get('settings'), dict):
-        hints['settings'].pop(path, None)
+    settings = hints.get('settings') if isinstance(hints, dict) else None
+    for key in _RETIRED_SWITCH_KEYS:
+        path = 'execution.' + key
+        if isinstance(execution, dict) and key in execution:
+            if execution.pop(key) not in ('reset', 'reinitialize_policy'):
+                raise ValueError(f'invalid legacy {path}')
+        if isinstance(paths, list):
+            paths[:] = [item for item in paths if item != path]
+        if isinstance(settings, dict):
+            settings.pop(path, None)
     return config
+
+
+class RetiredSwitchSetting(ValueError):
+    """Safe to surface during discovery without exposing configuration values."""
 
 
 def validate_connector_switch_settings(config):
@@ -42,12 +51,12 @@ def validate_connector_switch_settings(config):
     candidates = list(paths) if isinstance(paths, list) else []
     if isinstance(settings, dict):
         candidates.extend(settings)
-    for key in ('on_backend_switch', 'on_connector_switch'):
+    for key in _RETIRED_SWITCH_KEYS:
         path = 'execution.' + key
         if ((isinstance(execution, dict) and key in execution)
                 or any(isinstance(item, str) and (item == path or item.startswith(path + '.'))
                        for item in candidates)):
-            raise ValueError(path + ' is no longer configurable; connector switches reset the existing context')
+            raise RetiredSwitchSetting(path + ' is no longer configurable; connector switches reset the existing context')
 
 
 def policy_id(value):

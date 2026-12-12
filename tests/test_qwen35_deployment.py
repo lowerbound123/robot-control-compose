@@ -2,13 +2,14 @@
 import json
 
 import pytest
+from runtime_helpers import manager
+from setup_helpers import ROOT, read_compose
+from source_helpers import policy_case
 
 from robot_control.config import PolicyRecord
-from test_runtime_manager import manager
-from test_setup_dynamic import ROOT, read_compose
 
 
-@pytest.mark.parametrize('identity', ['qwen35_single', 'qwen35_twostage'])
+@pytest.mark.parametrize('identity', [policy_case('qwen35_single'), policy_case('qwen35_twostage')])
 def test_qwen_compose_declares_host_user_environment(tmp_path, identity):
     import time
     model = read_compose(ROOT / 'policy' / identity / 'compose.yaml')
@@ -24,8 +25,8 @@ def test_qwen_compose_declares_host_user_environment(tmp_path, identity):
 
 
 @pytest.mark.parametrize('identity', [
-    'qwen35_single', 'qwen35_twostage', 'qwen35_history', 'qwen35_history_lift2',
-    'a2_optimized', 'a2_optimized_lift2',
+    policy_case('qwen35_single'), policy_case('qwen35_twostage'),
+    policy_case('a2_optimized'), policy_case('a2_optimized_lift2'),
 ])
 def test_qwen_runtime_installs_locked_kernels_after_torch(identity):
     folder = ROOT / 'policy' / identity

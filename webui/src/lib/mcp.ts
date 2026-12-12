@@ -1,6 +1,6 @@
 import type { Client } from '@modelcontextprotocol/client'
-import { isStatus, ToolRejectedError, type Payload, type RcGateway, type RcStatus } from './commands'
-import { object, type ToolCatalog } from './agent-capabilities'
+import { isPayload, isStatus, ToolRejectedError, type Payload, type RcGateway, type RcStatus } from './commands'
+import type { ToolCatalog } from './agent-capabilities'
 import { audit, type AuditSink } from './session-log'
 import type { CameraFrame } from './camera-request'
 import type { CameraId } from './camera/types'
@@ -34,7 +34,7 @@ export class McpGateway implements RcGateway {
     const client = await this.connection()
     signal?.throwIfAborted()
     const result = await client.callTool({ name: 'state', arguments: { include_images: true, cameras, image_quality: 65 } }, { signal, timeout: 12_000 })
-    const metadata = object(result.structuredContent) ? result.structuredContent.images : null
+    const metadata = isPayload(result.structuredContent) ? result.structuredContent.images : null
     if (result.isError || !Array.isArray(metadata)) throw Error('RC 未返回相机快照。')
     return cameras.map(camera => {
       const row = metadata.find(item => item?.camera === camera)

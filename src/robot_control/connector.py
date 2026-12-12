@@ -1,9 +1,11 @@
 """RC-side device proxy. Sensor snapshots are local; only RC submits motion."""
 from collections import deque
+import hashlib
 import copy
 import json
 import math
 import os
+import re
 import signal
 from pathlib import Path
 import subprocess
@@ -23,11 +25,51 @@ from .safety_config import device_reset_qpos, safety_settings
 
 
 class ImagesPending(RuntimeError):
-    """A demand arrived after idle; the RC sampler is obtaining a new snapshot."""
+    """Skip this observation while waiting for fresh images or a free pool slot."""
 
 
 class ConnectorUnavailable(RuntimeError):
     """The active device cannot provide feedback, images or a publication."""
+
+
+def prepare_simulation(source, config):
+    """Freeze the local asset revision without importing either engine in RC."""
+    sim = config.get('simulation')
+    if not isinstance(sim, dict) or sim.get('mode') not in ('managed', 'external'):
+        raise ValueError('simulation.mode must be managed or external')
+    hz, camera = sim.get('physics_hz'), sim.get('camera_hz')
+    if (any(type(x) not in (float, int) for x in (hz, camera)) or not 0 < camera <= hz <= 2000):
+        raise ValueError('invalid simulation rates')
+    if source.name == 'isaacsim' and sim['mode'] == 'managed' and sim.get('accept_eula') is not True:
+        raise ValueError('Isaac Sim requires explicit acceptance of the NVIDIA EULA')
+    cache = source / '.cache'
+    if cache.is_symlink() or (cache / 'ACTIVE').is_symlink():
+        raise ValueError('unsafe simulation cache')
+    digest = (cache / 'ACTIVE').read_text().strip()
+    if not re.fullmatch('[a-f0-9]{64}', digest):
+        raise ValueError('invalid simulation digest')
+    folder = cache / digest
+    if folder.is_symlink() or (folder / 'manifest.json').is_symlink():
+        raise ValueError('unsafe simulation manifest')
+    manifest = json.loads((folder / 'manifest.json').read_text())
+    if (hashlib.sha256(json.dumps(manifest, sort_keys=True, allow_nan=False).encode()).hexdigest() != digest
+            or manifest.get('engine') != source.name
+            or manifest.get('scene') != ('scene.xml' if source.name == 'mujoco' else 'scene.usda')
+            or not (folder / manifest['scene']).is_file()
+            or set(manifest.get('cameras', {})) != {'head', 'left_wrist', 'right_wrist'}):
+        raise ValueError('simulation assets missing or inconsistent')
+    files = manifest.get('files', {})
+    if (manifest['scene'] not in files or any(p.is_symlink() for p in folder.rglob('*'))
+            or {str(p.relative_to(folder)): hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in folder.rglob('*') if p.is_file() and p != folder/'manifest.json'} != files):
+        raise ValueError('simulation asset integrity check failed')
+    if 'verification' in sim:
+        raise ValueError('verification is reserved for the isolated verifier')
+    if sim['mode'] == 'external':
+        endpoint = cache / 'bridge.sock'
+        if not endpoint.is_socket() or endpoint.is_symlink():
+            raise ValueError('start the matching external simulation bridge first')
+    sim['digest'] = digest
 
 
 class ConnectorRobot:
@@ -56,7 +98,9 @@ class ConnectorRobot:
         self._state = None
         self._state_error = 'connector has not connected'
         self._state_received = 0.
+        self._state_query_s = 0.
         self._frames = {}
+        self._image_errors = {}
         self._images_generation = 0
         self._required_image_generation = None
         self._feedback_errors = {}
@@ -71,6 +115,10 @@ class ConnectorRobot:
         self.performance = None
         # Bounded inspection history, also used by recording/integration tests.
         self._commands, self._command_modes = deque(maxlen=4096), deque(maxlen=4096)
+
+    @property
+    def target_rejection_v1(self):
+        return self.client is not None and self.client.info.get('target_rejection_v1') is True
 
     @property
     def commands(self):
@@ -93,6 +141,8 @@ class ConnectorRobot:
         config = load_yaml_config(self.config_path)
         if not isinstance(config, dict):
             raise ValueError('connector device config must be an object')
+        if self.spec['source'] in ('mujoco', 'isaacsim'):
+            prepare_simulation(self.directory, config)
         device_reset_qpos(config)
         safety = safety_settings(config.get('safety', {}), fallback=self.rc_config.get('safety', {}))
         for key in ('connect_timeout_s', 'close_timeout_s', 'feedback_timeout_s', 'camera_timeout_s'):
@@ -145,7 +195,10 @@ class ConnectorRobot:
             self._temporary = tempfile.TemporaryDirectory(prefix='rc-connector-', dir='/tmp')
             endpoint = self._temporary.name + '/io'
             sdk = Path(__file__).resolve().parents[2] / 'packages/connector-sdk/src'
-            env = dict(os.environ, PYTHONPATH=os.pathsep.join(filter(None, (str(sdk), os.environ.get('PYTHONPATH')))))
+            paths = [str(sdk), os.environ.get('PYTHONPATH')]
+            if self.spec['source'] in ('mujoco', 'isaacsim'):
+                paths.insert(0, str(sdk.parents[1] / 'simulation-common/src'))
+            env = dict(os.environ, PYTHONPATH=os.pathsep.join(filter(None, paths)))
             self.process = subprocess.Popen([sys.executable, '-m', 'rc_connector_sdk',
                 '--source', str(self.directory / 'main.py'), '--socket', endpoint,
                 '--instance-id', self.instance_id, '--config-json', json.dumps(self.config),
@@ -188,6 +241,7 @@ class ConnectorRobot:
             since = {arm: rows[-1]['seq'] if rows else 0 for arm, rows in self._history.items()}
             images = self._image_requested
             self._image_requested = False
+        requested = time.monotonic()
         state = self.client.get_state(since, deadline=deadline, cancel_event=cancel_event)
         received = time.monotonic()
         self._check_startup(deadline, cancel_event)
@@ -200,7 +254,9 @@ class ConnectorRobot:
                 copied = {}
                 if result['images']:
                     with map_images(result['images']) as frames:
-                        for name in frames:
+                        for name in cameras:
+                            if name not in frames:
+                                continue
                             self._check_startup(deadline, cancel_event)
                             pixels = frames[name].copy()
                             pixels.flags.writeable = False
@@ -213,12 +269,24 @@ class ConnectorRobot:
         with self._lock:
             self._check_startup(deadline, cancel_event)
             self._state, self._state_error, self._state_received = state['state'], state['state_error'], received
+            self._state_query_s = received - requested
             self._feedback_errors = state.get('feedback_errors', {})
             for arm, rows in state.get('history', {}).items():
                 if state.get('gaps', {}).get(arm): self._history[arm].clear()
                 self._history[arm].extend(rows)
             if copied is not None:
-                self._frames.update(copied)
+                # A missing descriptor invalidates even a recent cached frame.
+                # Keep its original pixels and receive time for preview only.
+                errors = {}
+                for name in cameras:
+                    error = result.get('errors', {}).get(name)
+                    if name not in copied:
+                        error = error or 'missing camera frame'
+                        if name in self._frames:
+                            copied[name] = self._frames[name]
+                    if error:
+                        errors[name] = error
+                self._frames, self._image_errors = copied, errors
                 self._images_generation += 1
 
     def _collect(self):
@@ -235,10 +303,16 @@ class ConnectorRobot:
             if self.client is not None and self.client.failure:
                 raise ConnectorUnavailable(self.client.failure)
             state = copy.deepcopy(self._state)
-            elapsed = time.monotonic() - self._state_received
+            # The remote age was sampled during get_state. Count the entire
+            # query as a conservative bound without comparing process clocks.
+            cached = time.monotonic() - self._state_received
+            elapsed = self._state_query_s + cached
             ages = {arm: value + elapsed for arm, value in state.get('feedback_age_s', {}).items()}
-            if elapsed > self.config.get('feedback_timeout_s', 2) or any(v > self.config.get('feedback_timeout_s', 2) for v in ages.values()):
-                raise ConnectorUnavailable('stale connector feedback')
+            timeout = self.config.get('feedback_timeout_s', 2)
+            if elapsed > timeout or any(v > timeout for v in ages.values()):
+                raise ConnectorUnavailable(
+                    f'stale connector feedback (age={max(ages.values(), default=elapsed):.3f}s, '
+                    f'query={self._state_query_s:.3f}s, cached={cached:.3f}s, limit={timeout:g}s)')
             state['feedback_age_s'] = ages
             return state
 
@@ -246,31 +320,37 @@ class ConnectorRobot:
         with self._lock:
             self._image_requested = True
             now = time.monotonic()
-            return {name: {**frame, 'valid': bool(frame.get('valid', True) and not self.closed and
-                        now - frame['received'] <= self.config.get('camera_timeout_s', 2)),
-                        'error': frame.get('error') or ('stale camera frame' if self.closed or
-                            now - frame['received'] > self.config.get('camera_timeout_s', 2) else None)}
-                    for name, frame in self._frames.items()}
+            frames, errors = {}, dict(self._image_errors)
+            for name, frame in self._frames.items():
+                error = errors.get(name) or frame.get('error')
+                if self.closed or now - frame['received'] > self.config.get('camera_timeout_s', 2):
+                    error = error or 'stale camera frame'
+                if not frame.get('valid', True):
+                    error = error or 'invalid camera frame'
+                if error:
+                    errors[name] = error
+                frames[name] = {**frame, 'valid': not error, 'error': error}
+            return frames, errors
 
     def image_snapshot(self):
-        frames = self._frame_snapshot()
-        return ({name: (frame['image'], frame['timestamp']) for name, frame in frames.items() if frame['valid']},
-                {name: frame['error'] for name, frame in frames.items() if not frame['valid']})
+        frames, errors = self._frame_snapshot()
+        return {name: (frame['image'], frame['timestamp']) for name, frame in frames.items() if frame['valid']}, errors
 
     def read_images(self):
-        if self.config is None or self.closed: raise ConnectorUnavailable('connector is not connected')
-        images, errors = self.image_snapshot()
-        expected = set(self.config.get('camera_topics', {'head': '', 'left_wrist': '', 'right_wrist': ''}))
-        if errors or expected - set(images):
-            with self._lock:
+        # Check the refresh generation and its camera results atomically.
+        with self._lock:
+            if self.config is None or self.closed: raise ConnectorUnavailable('connector is not connected')
+            images, errors = self.image_snapshot()
+            expected = set(self.config.get('camera_topics', {'head': '', 'left_wrist': '', 'right_wrist': ''}))
+            if errors or expected - set(images):
                 if self._state_error: raise ConnectorUnavailable(self._state_error)
                 if self._required_image_generation is None:
                     self._required_image_generation = self._images_generation + 1
                 if self._images_generation < self._required_image_generation:
-                    raise ImagesPending('waiting for requested image snapshot')
-            raise ConnectorUnavailable(f'missing or stale camera images: {errors or expected-set(images)}')
-        with self._lock: self._required_image_generation = None
-        return images
+                    raise ImagesPending(f'waiting for requested image snapshot: {errors or expected-set(images)}')
+                raise ConnectorUnavailable(f'missing or stale camera images: {errors or expected-set(images)}')
+            self._required_image_generation = None
+            return images
 
     def wait_images(self, timeout=2.):
         deadline = time.monotonic() + timeout
@@ -280,10 +360,10 @@ class ConnectorRobot:
                 if self._stop.is_set() or time.monotonic() >= deadline: raise
                 time.sleep(.005)
 
-    def camera_preview_snapshot(self): return self._frame_snapshot()
+    def camera_preview_snapshot(self): return self._frame_snapshot()[0]
 
     def recording_snapshot(self):
-        frames = self._frame_snapshot()
+        frames, _ = self._frame_snapshot()
         try: state, error = self.read_state(), None
         except RuntimeError as exc:
             with self._lock: state = copy.deepcopy(self._state)

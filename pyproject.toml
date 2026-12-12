@@ -34,5 +34,6 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src", "packages/policy-sdk/src", "packages/connector-sdk/src"]
+markers = ["policy_source(name): restrict a shared test to this exact source"]
+pythonpath = ["src", "packages/policy-sdk/src", "packages/connector-sdk/src", "packages/simulation-common/src", "scripts"]
 asyncio_mode = "auto"

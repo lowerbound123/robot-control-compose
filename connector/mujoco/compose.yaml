@@ -1,0 +1,8 @@
+services:
+  connector:
+    image: robot-control-compose-mujoco-connector:local
+    build:
+      context: ../..
+      dockerfile: connector/mujoco/Dockerfile
+      target: runtime
+    restart: "no"

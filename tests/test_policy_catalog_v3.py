@@ -1,22 +1,13 @@
-from config_helpers import read_config
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
 import pytest
+from config_helpers import read_config
+from setup_helpers import plugin
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
-
-
-def plugin(root, name='fifth-policy', **extra):
-    folder = root / name
-    folder.mkdir(parents=True)
-    config = dict(schema_version=3, execution=dict(mode='sync', call_every_actions=1, control_mode='qpos'), params={}, **extra)
-    (folder / 'policy.yaml').write_text(json.dumps(config))
-    (folder / 'main.py').write_text('raise RuntimeError("discovery must not import")\ntype Modern = int\n')
-    (folder / 'compose.yaml').write_text('services:\n  policy:\n    image: fixture:local\n')
-    return folder
 
 
 def test_catalog_discovers_formal_manifest_without_template_or_import(tmp_path):

@@ -4,7 +4,7 @@ import copy
 import numpy as np
 import pytest
 
-from rc_policy_sdk import BasePolicy, PolicyCapabilities, PolicyChain, PolicyImages, Table, TableOutput
+from rc_policy_sdk import BasePolicy, PolicyChain, PolicyImages, Table, TableOutput
 from rc_policy_sdk.offline import LocalPolicyServices, OfflinePolicySession
 
 
@@ -41,6 +41,28 @@ def test_offline_commands_validate_the_same_json_result_contract(tmp_path, value
             session.command('custom')
 
 
+def test_managed_chain_keeps_each_actual_startup_preflight_separate(tmp_path):
+    prepared = []
+    actual = []
+
+    class Child(Minimal):
+        def validate_config(self, candidate, *, policy_root):
+            prepared.append(self)
+            if self.get_initialization_cache() is not None:
+                self.get_initialization_cache()['owner'] = self
+
+        def initialize(self, config, *, services):
+            assert self.get_initialization_cache()['owner'] is self
+            actual.append(self)
+            super().initialize(config, services=services)
+
+    with OfflinePolicySession(lambda: PolicyChain([Child, Child]), config=config(),
+                              source_id='review', policy_root=tmp_path):
+        assert len(prepared) == len(set(prepared)) == 4
+        assert actual == prepared[-2:]
+        assert all(policy.get_initialization_cache() is None for policy in prepared)
+
+
 def test_chain_validates_all_actual_instances_before_initializing_any(tmp_path):
     constructed, validated, initialized = [], [], []
     class Child(Minimal):
@@ -63,23 +85,7 @@ def test_chain_validates_all_actual_instances_before_initializing_any(tmp_path):
         services.close()
 
 
-def test_chain_rejects_nonboolean_observation_requirement(tmp_path):
-    class Child(Minimal):
-        capabilities = PolicyCapabilities(observe=True)
-        def wants_observations(self): return 1
-        def observe(self, state, images, *, call): pass
-    services = LocalPolicyServices(source_id='review', instance_id='review', policy_root=tmp_path)
-    chain = PolicyChain([Child])
-    try:
-        chain.initialize(config(), services=services)
-        with pytest.raises((TypeError, ValueError)):
-            chain.wants_observations()
-    finally:
-        chain.close()
-        services.close()
-
-
-@pytest.mark.parametrize('dtype', ['U1', 'S1', 'complex64', 'datetime64[ns]'])
+@pytest.mark.parametrize('dtype', ['U1', 'S1', 'complex64', 'datetime64[ns]', 'object'])
 def test_array_images_reject_nonimage_dtypes(dtype):
     with pytest.raises((TypeError, ValueError)):
         PolicyImages.from_arrays({'head': np.zeros((2, 2), dtype=dtype)}, timestamps={'head': 0.})

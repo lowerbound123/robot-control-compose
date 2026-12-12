@@ -2,9 +2,8 @@
 import json
 
 import pytest
-
-from test_chain_controller import native_controller as native_controller, operation
-from test_controller import until
+from chain_controller_helpers import native_controller as native_controller, operation
+from controller_helpers import until
 
 
 @pytest.mark.parametrize('waiting', [False, True])

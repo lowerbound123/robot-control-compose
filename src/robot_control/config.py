@@ -45,7 +45,7 @@ def dotted_set(config: dict, path: str, value: Any) -> None:
 
 
 from rc_policy_sdk.catalog import validate_policy
-from .policy_catalog import read_descriptor, discover, load_policy_config
+from .policy_catalog import read_descriptor, catalog_snapshot, load_policy_config
 from .policy_sources import PolicySource, checked_directory, configured_paths, resolve_policy_sources
 from .config_paths import rc_config_path, policy_config_path
 from .yaml_config import load_yaml_config, save_yaml_config
@@ -172,11 +172,18 @@ class PolicyRegistry:
             raise ValueError(f'{identity}: policy source directory was replaced; restart to register it again')
         return source
 
-    def list(self) -> list[dict]:
+    def catalog_snapshot(self, identity=None):
         sources = resolve_policy_sources(self.directory, {}, {})
         for name in self.external_sources:
             sources[name] = self.source(name)
-        return discover(self.directory, sources=sources)
+        return catalog_snapshot(self.directory, sources=sources, identity=identity, check_member=self.source)
+
+    def list(self) -> list[dict]:
+        return self.catalog_snapshot()[0]
+
+    def cached_record(self, identity):
+        """Return an installed record without loading or resolving any source."""
+        return self._records.get(identity)
 
     def get(self, identity: str, *, refresh=False) -> PolicyRecord:
         if refresh:

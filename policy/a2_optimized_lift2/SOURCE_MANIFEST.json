@@ -89,7 +89,7 @@
     },
     "src/rc_a2_optimized_lift2/policy.py": {
       "origin": "robot-control-compose",
-      "sha256": "12d77be229bee9f9f39fe00adaae3e1b6f8eaa6d23d3a609a336a933d511325e"
+      "sha256": "4fea9bf2226a2d52b9bb7aaf58c20a9246b7a65b4211e3bfa3aeea246b835494"
     }
   },
   "vendor_inventory": "vendor/SOURCE_MANIFEST.json"

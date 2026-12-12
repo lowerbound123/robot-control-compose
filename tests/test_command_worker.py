@@ -3,80 +3,9 @@ import time
 
 import numpy as np
 import pytest
-from rc_policy_sdk.images import ImagePool
-
+from command_helpers import SOURCE, wait_commands, worker_config
 from host_helpers import LocalPolicyProcess as PolicyProcess
-
-SOURCE = '''
-import json
-import threading
-import time
-from pathlib import Path
-
-from rc_policy_sdk import BasePolicy, PolicyCapabilities
-
-class Policy(BasePolicy):
-    capabilities = PolicyCapabilities(configure=True)
-    def configure(self, candidate, key, value, callback):
-        parts = key.split('.')
-        node = candidate
-        for part in parts[:-1]: node = node[part]
-        if parts[-1] not in node: raise ValueError("unknown config field")
-        node[parts[-1]] = json.loads(value)
-
-    def initialize(self, config, *, services):
-        super().initialize(config, services=services)
-        self.barrier = threading.Barrier(3)
-        self.root = Path(config["params"]["root"])
-    def step(self, state, action_chunk, images, *, call):
-        self.barrier.wait(3)
-        return self.make_result([[0] * 14])
-    def meet(self, value):
-        self.barrier.wait(3)
-        return value
-
-    def delay(self, label, seconds):
-        (self.root / (label + ".start")).touch()
-        time.sleep(seconds)
-        (self.root / (label + ".end")).touch()
-        return label
-
-    def ping(self): return "pong"
-    def duplicate(self): return {1: "integer", "1": "string"}
-    def huge_error(self): raise ValueError("x" * (4 * 1024 * 1024 + 100))
-    def surrogate_error(self): raise ValueError(chr(0xd800))
-    def broken_error(self):
-        class Broken(Exception):
-            def __str__(self): raise RuntimeError("broken __str__")
-        raise Broken()
-    def die(self):
-        import os
-        os._exit(17)
-    def bad(self): raise ValueError("intentional failure")
-    def invalid(self): return float("nan")
-    def reset(self):
-        assert not (self.root / "active.start").exists() or (self.root / "active.end").exists()
-        (self.root / "reset").touch()
-    def close(self):
-        if hasattr(self, "root"): (self.root / "release").touch()
-'''
-
-
-def worker_config(root, workers=4):
-    return {"id": "commands",  "params": {"root": str(root)},
-            "execution": {"control_mode": "qpos", "tui_command_workers": workers},
-            "tui_commands": {
-                "meet": {"handler": "meet", "args": ["str"]},
-                "delay": {"handler": "delay", "args": ["str", "float"], "timeout_s": .15},
-                "unlimited": {"handler": "delay", "args": ["str", "float"]},
-                "bad": {"handler": "bad", "args": []},
-                "die": {"handler": "die", "args": []},
-                "direct": {"handler": "ping", "args": []},
-                "duplicate": {"handler": "duplicate", "args": []},
-                "huge_error": {"handler": "huge_error", "args": []},
-                "surrogate_error": {"handler": "surrogate_error", "args": []},
-                "broken_error": {"handler": "broken_error", "args": []},
-                "invalid": {"handler": "invalid", "args": []}}}
+from rc_policy_sdk.images import ImagePool
 
 
 @pytest.fixture
@@ -95,18 +24,6 @@ def make_worker(tmp_path):
     yield make
     for worker in made:
         worker.close()
-
-
-def wait_commands(worker, count, timeout=4):
-    results = {}
-    deadline = time.monotonic() + timeout
-    while len(results) < count and time.monotonic() < deadline:
-        message = worker.poll_command()
-        if message and message["type"] != "command_started":
-            results[message["command_id"]] = message
-        time.sleep(.005)
-    assert len(results) == count, results
-    return results
 
 
 def test_commands_overlap_inference_and_each_other(make_worker, tmp_path):

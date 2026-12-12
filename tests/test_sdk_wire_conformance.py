@@ -17,7 +17,7 @@ def test_wire_golden_frames(wire):
     payload = '{"x":"中"}'.encode()
     assert wire.encode_message({'x':'中'}) == struct.pack('!I',len(payload)) + payload
     assert wire.receive_message(Fragmented(wire.encode_message({'x': '中'}))) == {'x': '中'}
-    for data in (b'{"x":1,"x":2}', b'{"x":1e999}', b'{"x":NaN}', b'[]'):
+    for data in (b'{"x":1,"x":2}', b'{"x":1e999}', b'{"x":NaN}', b'{"x":Infinity}', b'[]'):
         with pytest.raises(wire.ProtocolError):
             wire.receive_message(Fragmented(struct.pack('!I', len(data)) + data))
     for size in (0, wire.MAX_MESSAGE_BYTES + 1):

@@ -1,9 +1,20 @@
 """One-shot, deadline-bound stage exchanges with the single control writer."""
 from concurrent.futures import Future, TimeoutError as FutureTimeout
+from contextlib import contextmanager
 import time
 import uuid
 
 from .lifecycle_types import Stage
+
+
+@contextmanager
+def deadline_lock(lock, deadline):
+    if not lock.acquire(timeout=max(0., deadline - time.monotonic())):
+        raise TimeoutError('lock acquisition deadline exceeded')
+    try:
+        yield
+    finally:
+        lock.release()
 
 
 class StagePort:

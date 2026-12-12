@@ -1,6 +1,5 @@
-from concurrent.futures import Future
-
 import pytest
+from tui_helpers import DeferredService, RecordingController
 
 
 @pytest.mark.parametrize(("line", "expected"), [
@@ -43,37 +42,6 @@ def test_router_rejects_invalid_mcp_argument_forms(line):
         assert service.calls == []
     finally:
         router.close()
-
-
-class RecordingController:
-    def __init__(self):
-        self.lines = []
-        self.logs = []
-        self.help_documents = []
-
-    def submit(self, line):
-        self.lines.append(line)
-        return "ordinary-operation"
-
-    def _emit_command(self, message, level="info", **metadata):
-        self.logs.append((level, message))
-        if 'help_document' in metadata:
-            self.help_documents.append(metadata['help_document'])
-
-
-class DeferredService:
-    tools = ({"name": "send_command", "description": "Move arms.", "input_schema": {
-        "properties": {"commands": {"type": "string"}, "wait": {"type": "boolean", "default": False}},
-        "required": ["commands"],
-    }},)
-
-    def __init__(self):
-        self.calls = []
-        self.future = Future()
-
-    def submit_tool(self, name, arguments):
-        self.calls.append((name, arguments))
-        return self.future
 
 
 def test_router_reports_receipt_without_dumping_image_content():

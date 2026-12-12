@@ -7,7 +7,7 @@ export type StateFrame = {
     timestamps: Record<Arm, number>; feedback_age_s: Record<Arm, number> }
 }
 export type Point = { at: number; value: number; breakBefore: boolean }
-export type PoseStatus = { count: number; first: number | null; latest: number | null;
+export type PoseStatus = { runId: string; count: number; first: number | null; latest: number | null;
   values: { joints: number[]; eef: number[] } | null; error: string; connected: boolean }
 
 const CHUNK = 2048, STRIDE = 30
@@ -103,7 +103,7 @@ export class PoseHistory {
     return points
   }
   status(connected: boolean): PoseStatus {
-    return { count: this.count, first: this.first, latest: this.latest, values: this.values, error: this.error, connected }
+    return { runId: this.run, count: this.count, first: this.first, latest: this.latest, values: this.values, error: this.error, connected }
   }
 }
 

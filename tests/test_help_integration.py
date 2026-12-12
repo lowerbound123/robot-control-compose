@@ -4,14 +4,14 @@ import io
 import json
 
 import pytest
-
 from config_helpers import read_config
+from controller_helpers import ready, until
+from example_helpers import ROOT, command
+from mcp_helpers import client
 from project_templates import copy_templates
+
 from robot_control.help_document import help_text
 from robot_control.terminal_commands import TerminalCommandRouter
-from test_controller import setup_controller, ready, until
-from test_example_controller import ROOT, command, example_rc, example_mcp
-from test_mcp import client
 
 
 def test_unloaded_source_and_chain_help_never_import_or_start_policy(setup_controller):

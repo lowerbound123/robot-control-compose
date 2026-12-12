@@ -2,12 +2,11 @@ import json
 
 import numpy as np
 import pytest
-
-from test_connector_safety import proxy
-from test_connector_switch_integration import connector_profile
-from test_controller import ready, setup_controller
-from test_example_controller import command, example_mcp, example_rc
-from test_mcp_management import query
+from connector_control_helpers import connector_profile
+from connector_proxy_helpers import safety_proxy as proxy
+from controller_helpers import ready
+from example_helpers import command
+from mcp_helpers import query
 
 
 def test_initial_connector_owns_reset_including_both_grippers(setup_controller):

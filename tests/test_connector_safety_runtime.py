@@ -4,11 +4,11 @@ import json
 
 import numpy as np
 import pytest
+from controller_helpers import ready
+from example_helpers import command
+from mcp_helpers import query
 
 from robot_control.connector import ConnectorRobot
-from test_controller import ready, setup_controller
-from test_example_controller import command, example_rc, example_mcp
-from test_mcp_management import query
 
 
 def device_profile(rc, name, safety=None, position=.2):

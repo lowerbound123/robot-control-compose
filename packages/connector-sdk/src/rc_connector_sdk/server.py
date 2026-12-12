@@ -8,7 +8,7 @@ import threading
 import time
 import uuid
 
-from .actions import validate_arm_targets
+from .actions import TargetRejected, validate_arm_targets
 from .images import ImagePool
 from .wire import receive_message, send_message
 from .performance import FeedbackTimings, mark
@@ -32,6 +32,7 @@ class ConnectorServer:
         self._bound_paths = []
         self._shutdown_deadline = None
         self._feedback_timing = None
+        self.target_rejection_v1 = getattr(driver, 'target_rejection_v1', False) is True
         if debug_timing and hasattr(driver, 'set_feedback_observer'):
             self._feedback_timing = FeedbackTimings()
             driver.set_feedback_observer(self._feedback_timing.received)
@@ -58,11 +59,17 @@ class ConnectorServer:
             targets, self._events = message.get('params'), []
             error = None
             valid = False
+            rejection = None
             try:
                 targets = validate_arm_targets(targets)
                 valid = True
                 mark(message, 'connector.driver_begin')
                 self.driver.execute_arms(targets)
+            except TargetRejected as exc:
+                error = str(exc)
+                if (self.target_rejection_v1 and valid and not self._events
+                        and exc.detail['arm'] in targets):
+                    rejection = exc.detail
             except Exception as exc: error = str(exc)
             mark(message, 'connector.driver_end', success=error is None)
             published = {e['arm'] for e in self._events}
@@ -73,6 +80,8 @@ class ConnectorServer:
             except Exception: watermarks = {}
             response = {'id': message['id'], 'success': error is None, 'error': error, 'arms': arms,
                         'events': self._events, 'feedback_watermarks': watermarks}
+            if rejection:
+                response.update(rejection=rejection, arms={arm: 'not_published' for arm in targets})
             if '_performance' in message:
                 response['_performance'] = message['_performance']
                 mark(response, 'connector.receipt_ready')
@@ -132,10 +141,13 @@ class ConnectorServer:
         if not isinstance(cameras, list) or not cameras or len(set(cameras)) != len(cameras):
             raise ValueError('unique camera names required')
         with self._images_lock:
-            snapshot = self.driver.recording_snapshot()
+            for camera in cameras:
+                if camera not in self.pool._slots:
+                    raise ValueError(f'unknown camera: {camera}')
+            acquire = getattr(self.driver, 'requested_snapshot', None)
+            snapshot = acquire(cameras) if acquire is not None else self.driver.recording_snapshot()
             descriptors, metadata, errors = {}, {}, {}
             for camera in cameras:
-                if camera not in self.pool._slots: raise ValueError(f'unknown camera: {camera}')
                 frame = snapshot['frames'].get(camera)
                 if frame is None:
                     errors[camera] = 'missing camera frame'
@@ -155,6 +167,7 @@ class ConnectorServer:
     def _query(self, method, params):
         if method == 'describe':
             return {'protocol_version': 1, 'instance_id': self.instance_id, 'runtime_id': self.runtime_id,
+                    **({'target_rejection_v1': True} if self.target_rejection_v1 else {}),
                     'pool_id': self.pool.pool_id, 'image_bytes': self.pool._bytes, 'leases': len(self.leases)}
         if method == 'get_state':
             result = self._state(params.get('since'))
@@ -332,7 +345,7 @@ class ConnectorServer:
             self.pool = ImagePool(cameras=cameras or ('head',))
             self._record_pool()
             if command_process is None:
-                worker = self._start_commands(self._bind('.command'))
+                worker = self._start_commands(self._bind('.command'), getattr(self.driver, 'publication_watermarks', None))
             else:
                 command_process.wait_ready(self.stop)
             self._start_accepting(self._bind('.query'), self._query_connection)
@@ -362,7 +375,8 @@ class ConnectorServer:
                             self.journal.replace(self.journal.with_suffix('.closed'))
                 finally:
                     try:
-                        if command_process is None: self.driver.close()
+                        if command_process is None and not getattr(self.driver, 'close_with_deadline', False):
+                            self.driver.close()
                         else: self.driver.close(deadline=deadline)
                     except Exception: self.exit_code = 1
         return self.exit_code

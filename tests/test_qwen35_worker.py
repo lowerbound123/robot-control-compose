@@ -1,26 +1,20 @@
 """Real RC, UDS host, production Qwen entry and scheduler; CUDA is substituted."""
-from config_helpers import read_config
-from project_templates import template_path, copy_templates
 import json
 import os
-import time
 from pathlib import Path
 
 import pytest
+from camera_robot_helpers import ThreeCameraRobot, completed
+from config_helpers import read_config
+from project_templates import copy_templates, template_path
+from qwen_helpers import ROOT, events, prepare_policies, set_controls
+from source_helpers import policy_case
+from worker_helpers import wait
 
 from robot_control.controller import RobotController
-from connector_helpers import MockRobot
-from qwen_helpers import ROOT, events, prepare_policies, set_controls, wait
 
 
-class ThreeCameraRobot(MockRobot):
-    def read_images(self):
-        import numpy as np
-        return {name: (np.full((8, 8, 3), i, np.uint8), time.monotonic())
-                for i, name in enumerate(('head', 'left_wrist', 'right_wrist'), 1)}
-
-
-@pytest.fixture(params=('qwen35_single', 'qwen35_twostage'))
+@pytest.fixture(params=(policy_case('qwen35_single'), policy_case('qwen35_twostage')))
 def qwen_controller(tmp_path, monkeypatch, request):
     package = str(ROOT / 'policy' / request.param / 'src')
     monkeypatch.setenv('PYTHONPATH', package + os.pathsep + os.environ.get('PYTHONPATH', ''))
@@ -42,14 +36,6 @@ def qwen_controller(tmp_path, monkeypatch, request):
     finally:
         controller.submit('exit')
         assert controller.done.wait(15), controller.read_events()
-
-
-def completed(controller, command):
-    identity = controller.submit(command)
-    def poll():
-        receipt = controller.get_operation(identity)
-        return receipt if receipt and receipt['status'] in ('succeeded', 'failed', 'cancelled') else None
-    return wait(poll)
 
 
 def test_qwen_entry_runs_and_reloads_with_real_worker(qwen_controller):

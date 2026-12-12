@@ -1,10 +1,6 @@
 """Local interpreter integration: deferred pause across native chain workers."""
 import pytest
-
-from test_native_chain_process import (
-    SOURCE, frames as frames, rows, setup_chain as setup_chain, wait_for,
-)
-
+from chain_worker_helpers import SOURCE, frames as frames, rows, setup_chain as setup_chain, wait_for
 
 PAUSE_SOURCE = SOURCE.replace("        event(config, 'policy')", """
         if self.calls in config['params'].get('pause_calls', []):

@@ -7,8 +7,8 @@ import pytest
 
 from robot_control.connector import ConnectorRobot
 from project_templates import copy_templates
-from test_controller import until
-from test_example_controller import ROOT, command, example_rc
+from controller_helpers import until
+from example_helpers import ROOT, command
 
 
 @pytest.mark.parametrize('limit,failures,mcp', [(3, 1, False), (2, 2, True), (0, 0, False)])
@@ -107,7 +107,7 @@ def test_robot_restart_reanchors_hold_and_keeps_both_chain_workers(example_rc, m
 @pytest.mark.parametrize('key,value', [('reconnect_attempts', -1), ('reconnect_attempts', True),
                                        ('reconnect_interval_s', 0), ('reconnect_interval_s', float('inf'))])
 def test_invalid_reconnect_settings_fail_preflight(tmp_path, key, value):
-    from test_connector_close_retry import proxy
+    from connector_proxy_helpers import proxy
     robot = proxy(tmp_path)
     robot.config_path = tmp_path / 'device.yaml'
     robot.config_path.write_text(f'{key}: {str(value).lower()}\n')
@@ -117,7 +117,7 @@ def test_invalid_reconnect_settings_fail_preflight(tmp_path, key, value):
 
 @pytest.mark.parametrize('change', [{'runtime_id': 'previous'}, {'pool_id': 'other'}, {'leases': ['unreleased']}])
 def test_lost_close_rpc_requires_matching_empty_pool_receipt(tmp_path, change):
-    from test_connector_close_retry import proxy
+    from connector_proxy_helpers import proxy
     robot = proxy(tmp_path)
     info = {'instance_id': 'body', 'runtime_id': 'active', 'pool_id': 'pool'}
     robot.client = SimpleNamespace(info=info, closed=True, disconnect=lambda **kwargs: None)

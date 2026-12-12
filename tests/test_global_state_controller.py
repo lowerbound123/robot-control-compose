@@ -6,7 +6,7 @@ import os
 import pytest
 
 from robot_control.global_state_file import read_state
-from test_controller import setup_controller, ready, until
+from controller_helpers import ready, until
 
 
 def command(controller, line, origin='tui', status='succeeded'):

@@ -1,42 +1,9 @@
-"""Visual history survives resume and clears on an explicit completed reset."""
-import importlib
+"""Controller receipts and control ownership during reset and resume."""
 import threading
 
 import pytest
 
-from test_controller import setup_controller, ready, until
-from test_qwen35_history_runtime import Backend, config, frames, step
-from test_qwen35_history_worker import running, completed, events
-from test_qwen35_history_lift2 import running_lift2
-from qwen_helpers import wait
-
-
-@pytest.mark.parametrize('package', ['rc_qwen35_history', 'rc_qwen35_history_lift2'])
-def test_resume_preserves_visual_history_but_reset_clears_it(package):
-    cls = importlib.import_module(package + '.runtime').HistoryPolicy
-    backend = Backend()
-    policy = cls(config(), backend=backend)
-    try:
-        step(policy, [], 0)
-        step(policy, [], 16, image=frames(7))
-        saved = tuple(policy.history.frames)
-        assert saved
-        resets = sum(name == 'reset' for name, _ in backend.events)
-        policy.resume()
-        assert tuple(policy.history.frames) == saved
-        assert policy.history.tick == 16
-        assert len(policy.canonical) == 0
-        step(policy, [], 16, epoch=2)
-        assert backend.calls[-1][3]
-        assert sum(name == 'reset' for name, _ in backend.events) == resets
-        policy.reset()
-        assert not policy.history.frames and policy.history.tick == 0
-        assert policy.monitor()['history_frames'] == 0
-        step(policy, [], 16, epoch=3)
-        assert backend.calls[-1][3] == ()
-        assert sum(name == 'load' for name, _ in backend.events) == 1
-    finally:
-        policy.close()
+from controller_helpers import ready, until
 
 
 @pytest.mark.parametrize('interrupt', [None, 'pause', 'take'])
@@ -112,7 +79,7 @@ def test_mcp_owned_reset_keeps_control_and_clears_before_success(setup_controlle
 
 
 def test_explicit_reset_waits_for_full_publication_before_context_clear(setup_controller, monkeypatch):
-    from test_connector_control import delayed_robot, receipt
+    from connector_control_helpers import delayed_robot, receipt
     controller, robot, _ = setup_controller
     submitted, receipts = delayed_robot(monkeypatch, robot)
     worker = ready(controller)
@@ -146,43 +113,3 @@ def test_lifecycle_superseding_motion_cancels_reset_without_replacing_job(setup_
             assert worker.resets == 0
         finally:
             controller._operation = controller._motion = None
-
-
-def exercise_history_worker(deployment):
-    controller, directory = deployment
-    assert completed(controller, 'resume')['status'] == 'succeeded'
-    wait(lambda: controller.status()['consumed'] >= 32
-         and any(row['indices'] for row in events(directory, 'predict_end')), timeout=10)
-    assert completed(controller, 'pause')['status'] == 'succeeded'
-    wait(lambda: controller._inflight is None and controller._observe_inflight is None)
-    predictions = len(events(directory, 'predict_end'))
-    resets = len(events(directory, 'reset'))
-    assert completed(controller, 'resume')['status'] == 'succeeded'
-    wait(lambda: len(events(directory, 'predict_end')) > predictions)
-    assert events(directory, 'predict_end')[predictions]['indices']
-    assert len(events(directory, 'reset')) == resets
-    identity = controller.submit_control('take')
-    assert controller.wait_operation(identity, 5)['status'] == 'succeeded'
-    wait(lambda: controller._inflight is None and controller._observe_inflight is None)
-    predictions = len(events(directory, 'predict_end'))
-    identity = controller.submit_control('return')
-    assert controller.wait_operation(identity, 5)['status'] == 'succeeded'
-    wait(lambda: len(events(directory, 'predict_end')) > predictions)
-    assert events(directory, 'predict_end')[predictions]['indices']
-    assert len(events(directory, 'reset')) == resets
-    assert completed(controller, 'reset')['status'] == 'succeeded'
-    assert controller.status()['state'] == 'paused'
-    assert len(events(directory, 'reset')) == resets + 1
-    predictions = len(events(directory, 'predict_end'))
-    assert completed(controller, 'resume')['status'] == 'succeeded'
-    wait(lambda: len(events(directory, 'predict_end')) > predictions)
-    assert events(directory, 'predict_end')[predictions]['indices'] == []
-    assert len(events(directory, 'load')) == 1
-
-
-def test_acone_worker_preserves_history_until_explicit_reset(running):
-    exercise_history_worker(running)
-
-
-def test_lift2_worker_preserves_history_until_explicit_reset(running_lift2):
-    exercise_history_worker(running_lift2)

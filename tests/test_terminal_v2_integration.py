@@ -84,7 +84,7 @@ async def test_bare_camera_twice_opens_then_closes_the_panel():
     from robot_control.graphics import GraphicsSupport
     from robot_control.tui import RobotControlApp
     from robot_control.tui_panels import CameraPanel
-    from test_tui import FakeController
+    from tui_helpers import FakeController
 
     controller = FakeController()
     controller.robot = SimpleNamespace(camera_preview_snapshot=lambda: {})
@@ -135,7 +135,7 @@ def test_mcp_json_is_parsed_once_and_passed_as_an_object(router, monkeypatch):
 @pytest.mark.asyncio
 async def test_tui_completion_tracks_full_paths_instances_and_custom_commands():
     from robot_control.tui import CommandInput, RobotControlApp
-    from test_tui import FakeController, wait_completion
+    from tui_helpers import FakeController, wait_completion
     controller = FakeController()
     paths = ['policy hold config show', 'policy hold config set', 'policy hold config save',
              'policy hold retry', 'policy example-1 inspect']

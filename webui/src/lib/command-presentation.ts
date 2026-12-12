@@ -7,7 +7,7 @@ export type InteractionPhase = 'idle' | 'waiting' | 'thinking' | 'streaming' | '
 export type Outcome = 'running' | 'success' | 'error' | 'cancelled' | 'pending' | 'neutral'
 export type AiRound = { id: number; reasoning: string; message: string; tool?: ToolCall; status?: string }
 export type AiEntry = { id: number; input: string; reasoning: string; message: string; status: string; outcome: Outcome;
-  operationId?: string; rounds: AiRound[]; finalAnswer?: string; facts: Payload[] }
+  runId?: string; operationId?: string; rounds: AiRound[]; finalAnswer?: string; facts: Payload[] }
 
 // Presentation is deliberately separate from the executor's control/receipt state.
 export function useCommandPresentation() {

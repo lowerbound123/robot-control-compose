@@ -4,13 +4,14 @@
 
 真机部署最常见的痛点，是 ROS 1 / ROS 2、不同版本的 Python / PyTorch / CUDA 以及各类 VLA / LLM 策略无法和平共处。`robot-control-compose` 让每个策略和每种硬件连接器都运行在各自锁定的镜像与隔离进程中，把控制周期、限速、控制权、录制、监控和异常回收统一交给 RC；与此同时，每个策略本质上只是一个普通的 Python `BasePolicy` 类——**既能放进容器跑真机闭环，也能脱离 Docker 直接在本地脚本或 Jupyter Notebook 中离线调试与评测**。
 
-> 当前版本：RC / `rc-policy-sdk` `0.20.0`（Policy API v2、bundle v2、配置 schema 3），内置 **18** 个可执行策略来源与 **3** 种设备 Connector（`mock`、`acone`、`lift2`）。
+> 当前版本 RC / `rc-policy-sdk` `0.20.0`（Policy API v2、bundle v2、配置 schema 3）。内置 **16** 个可执行策略来源，支持 `mock`、`acone`、`lift2`，源码部署另提供 [MuJoCo 和 Isaac Sim 的 ACOne 仿真接入](docs/simulation.md)（实验性，部署机需单独验收）。
 
 ## 接下来可以做什么？
 
 | 你的目标 | 建议入口 | 关键依赖 / 环境 |
 | --- | --- | --- |
 | **无硬件，先跑通体验完整流程** | 用 `mock` 模拟双臂 + `hold` / `example` 启动，见 [准备与运行](#准备与运行) | 本地 Linux Docker 宿主 |
+| **本地测试 MuJoCo 或查看 ACOne 三维场景** | [原生 MuJoCo](docs/simulation.md#原生-mujoco)，从 `python3 scripts/mujoco_native.py setup` 开始 | macOS 或 Ubuntu，无需运行 RC 和 Docker |
 | **接真机或搭配 WebUI / MCP 使用** | 接入 `acone`（ROS 2）/ `lift2`（ROS 1）、启用三路监控 WebUI 或外部 Agent，见 [真机与扩展部署](#真机与扩展部署) | Linux Docker + 现场已启动的机器人驱动 |
 | **本地离线回放 / Notebook 调试策略** | 不起 Docker，直接用 `OfflinePolicySession` 或裸类调用，见 [本地离线与 Notebook 调用](#本地离线与-notebook-调用) | Python ≥ 3.10 + `rc-policy-sdk`（core 仅依赖 NumPy） |
 | **编写、迁移或接入自己的策略** | 按 bundle v2 实现 `BasePolicy` 子类并注册来源目录，见 [编写或接入自己的策略](#编写或接入自己的策略) | [策略作者规范](docs/policy-authoring.md)、[0.20.0 迁移说明](docs/releases/0.20.0.md) |
@@ -33,7 +34,7 @@ flowchart LR
   end
 
   subgraph Dynamic["由 RC 按需拉起的动态容器"]
-    Conn["Connector (mock / acone ROS 2 / lift2 ROS 1)"]
+    Conn["Connector (mock / acone ROS 2 / lift2 ROS 1 / mujoco / isaacsim)"]
     Pol["Policy Worker (单策略或原生链 a-0 → b → a-1)"]
   end
 
@@ -210,20 +211,22 @@ with OfflinePolicySession(
 
 ---
 
-## 内置策略一览（18 个来源）
+## 内置策略一览（16 个来源）
 
-每个可执行策略独立持有自己的业务代码、依赖锁文件与镜像定义；模型权重与供应商密钥均从外部挂载或保存在忽略的本机配置中，不进入仓库。各来源的 Python 导入路径与模板索引见 [外部策略与 18 来源公开类清单](docs/policy-sources.md#可安装的公开类)。
+每个可执行策略独立持有自己的业务代码、依赖锁文件与镜像定义；模型权重与供应商密钥均从外部挂载或保存在忽略的本机配置中，不进入仓库。各来源的 Python 导入路径与模板索引见 [外部策略与 16 来源公开类清单](docs/policy-sources.md#可安装的公开类)。
 
 | 类型 | 来源与说明 |
 | --- | --- |
 | **基础与范例** | [hold](policy/hold/README.md)（保持当前姿态） · [example](policy/example/README.md)（全特性范例策略，Python 3.14；附原生双实例链 `example_chain`） |
-| **本地 VLA 与视觉历史** | **Qwen**：[qwen35_single](policy/qwen35_single/README.md)（单阶段） · [qwen35_twostage](policy/qwen35_twostage/README.md)（两阶段） · [qwen35_history](policy/qwen35_history/README.md)（ACOne 视觉历史） · [qwen35_history_lift2](policy/qwen35_history_lift2/README.md)（LIFT2 视觉历史）<br>**A2 异步优化**：[a2_optimized](policy/a2_optimized/README.md)（ACOne） · [a2_optimized_lift2](policy/a2_optimized_lift2/README.md)（LIFT2）<br>**π0.5**：[pi05](policy/pi05/README.md)（ACOne） · [pi05_lift2](policy/pi05_lift2/README.md)（LIFT2） |
+| **本地 VLA 与视觉历史** | **Qwen**：[qwen35_single](policy/qwen35_single/README.md)（单阶段） · [qwen35_twostage](policy/qwen35_twostage/README.md)（两阶段）<br>**A2 异步优化**：[a2_optimized](policy/a2_optimized/README.md)（ACOne） · [a2_optimized_lift2](policy/a2_optimized_lift2/README.md)（LIFT2）<br>**π0.5**：[pi05](policy/pi05/README.md)（ACOne） · [pi05_lift2](policy/pi05_lift2/README.md)（LIFT2） |
 | **MaaS 远端模型服务** | [a2_maas](policy/a2_maas/README.md)（CPU 容器连独立 GPU 服务，多实例共享权重） · [sage_maas](policy/sage_maas/README.md) / [sage_maas_lift2](policy/sage_maas_lift2/README.md)（百工 A2） · [internvla_maas](policy/internvla_maas/README.md)（WebSocket 动作块） · [openwam_maas_acone](policy/openwam_maas_acone/README.md) / [openwam_maas_lift2](policy/openwam_maas_lift2/README.md)（OpenWAM） |
 | **LLM 决策与检测** | [llm_direction](policy/llm_direction/README.md)（LLM 离散动作策略） · [llm_failure](policy/llm_failure/README.md)（异步失败检测，原样透传动作，周期性结合历史图像检测，由后续 `step` 返回 `FinishRequest` 报告终止） |
 
 ---
 
 ## 编写或接入自己的策略
+
+> 首次开发策略，请按 [从零编写并运行一个策略](docs/build-a-policy.md) 实操教程完成模板创建、离线校验与 mock 联调。
 
 新增策略无需改动 RC 代码、setup 白名单或基础 `compose.yaml`。每个策略来源是一个独立的 bundle v2 目录（目录名即 `source_id`）：
 
@@ -281,4 +284,4 @@ python3 scripts/release/check_policy.py --path policy/example --level ipc --pyth
 | **部署与发布** | [部署与配置准备](docs/setup.md) · [Ubuntu 22.04 从零部署](docs/ubuntu22-amd64-from-scratch.md) · [发布指南](docs/release.md) · [候选兼容性](docs/compatibility.md) · [升级与回滚](docs/upgrade.md) |
 | **设备连接** | [connector 公约](docs/connectors.md) · [connector 热切换](docs/connector-switching.md) · [LIFT2 connector](docs/lift2.md) |
 | **交互、监控与录制** | [统一命令树](docs/commands.md) · [WebUI 三路监控与语音控制](docs/webui.md) · [MCP 管理与控制](docs/mcp.md) · [策略监控](docs/policy-monitor.md) · [连续录制与推理追踪](docs/recording.md) · [全局共享状态](docs/global-state.md) |
-| **策略开发与验证** | [策略作者规范（Policy API v2）](docs/policy-authoring.md) · [直接调用、离线 Session 与 Notebook](docs/policy-offline.md) · [外部策略与 18 来源公开类清单](docs/policy-sources.md) · [0.20.0 迁移说明](docs/releases/0.20.0.md) · [测试与验收](docs/testing.md) |
+| **策略开发与验证** | [策略作者规范（Policy API v2）](docs/policy-authoring.md) · [直接调用、离线 Session 与 Notebook](docs/policy-offline.md) · [外部策略与 16 来源公开类清单](docs/policy-sources.md) · [0.20.0 迁移说明](docs/releases/0.20.0.md) · [测试与验收](docs/testing.md) |

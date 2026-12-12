@@ -1,7 +1,7 @@
 """Save selection stays bound to an occurrence across queued lifecycle work."""
+from chain_controller_helpers import native_controller as native_controller, operation
 from config_helpers import read_config
-from test_chain_controller import native_controller, operation
-from test_controller import setup_controller, ready
+from controller_helpers import ready
 
 
 def test_instance_save_preserves_comments_and_only_changes_future_defaults(native_controller):

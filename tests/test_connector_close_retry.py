@@ -1,20 +1,12 @@
 """A failed close must retain the actual reader/exit proof obligation."""
 import threading
 import time
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from connector_proxy_helpers import proxy
 
 from robot_control.connector import ConnectorRobot
-
-ROOT = Path(__file__).resolve().parents[1]
-
-
-def proxy(tmp_path):
-    return ConnectorRobot({'connector_directory': str(ROOT / 'connector'),
-        'connectors': {'body': {'source': 'mock', 'config': 'devices/default.yaml.example'}},
-        'robot': {'connector': 'body'}}, tmp_path)
 
 
 def test_close_retries_reader_join_instead_of_accepting_closed_flag(tmp_path):
@@ -74,7 +66,7 @@ def test_prepare_freezes_device_configuration_before_connection(tmp_path):
 
 def test_failed_container_creation_keeps_handle_for_exit_proof(tmp_path):
     import json
-    from test_runtime_manager import manager
+    from runtime_helpers import manager
     runtime, engine = manager(tmp_path)
     runtime.context['connector_rpc_volume'] = 'connector-rpc'
     directory = tmp_path / 'connector/mock'
@@ -99,7 +91,7 @@ def test_failed_container_creation_keeps_handle_for_exit_proof(tmp_path):
 
 def test_same_connector_restart_has_distinct_deployment_generation(tmp_path):
     import json
-    from test_runtime_manager import manager
+    from runtime_helpers import manager
     runtime, engine = manager(tmp_path)
     runtime.context['connector_rpc_volume'] = 'connector-rpc'
     directory = tmp_path / 'connector/mock'

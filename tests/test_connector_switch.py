@@ -4,21 +4,10 @@ import shutil
 import time
 
 import pytest
-
 from config_helpers import read_config
-from test_example_controller import example_rc, command, ROOT
+from connector_control_helpers import profile
+from example_helpers import ROOT, command
 from project_templates import copy_templates
-from test_controller import setup_controller
-
-
-def profile(rc, name='second', position=.2, *, source='mock'):
-    folder = rc.root / rc.config.get('robot_profiles_directory', 'robots')
-    folder.mkdir(parents=True, exist_ok=True)
-    device = folder / (name + '-device.json')
-    device.write_text(json.dumps(dict(initial_qpos=[position]*14,
-                                      initial_epos=[position]*14, image_size=[12, 16])))
-    (folder / (name + '.yaml')).write_text(json.dumps(dict(connector='body', source=source, config=str(device))))
-    return name
 
 
 def test_default_switch_preserves_loaded_policy_and_version(example_rc):
@@ -41,7 +30,7 @@ def test_default_switch_preserves_loaded_policy_and_version(example_rc):
 def test_connector_switch_resets_device_state_of_existing_context(example_rc):
     rc = example_rc
     command(rc, 'resume')
-    from test_controller import until
+    from controller_helpers import until
     until(lambda: rc.status()['consumed'] > 1)
     command(rc, 'pause')
     before = command(rc, 'policy example example')
@@ -243,7 +232,7 @@ def test_connection_failure_keeps_model_and_resumes_recording_only_after_retry(e
 
 
 def test_running_old_request_cannot_supply_actions_or_images_to_new_connector(example_rc):
-    from test_controller import until
+    from controller_helpers import until
     rc = example_rc
     command(rc, 'policy example config set params.inference_delay_s 0.2')
     command(rc, 'resume')
@@ -311,7 +300,7 @@ def test_cancelled_chain_revokes_unprocessed_old_contexts(example_rc, monkeypatc
 def test_named_startup_and_empty_policy_switch_can_be_saved(tmp_path):
     from host_helpers import LocalPolicyProcess
     from robot_control.controller import RobotController
-    from test_controller import until
+    from controller_helpers import until
     config = read_config(ROOT / 'configs/rc.mock.yaml.example')
     config.update(policy_directory='policy', outputs_directory='outputs', startup_policy=None,
                   robot_profiles_directory='robots', robot={'profile': 'first'})
@@ -380,7 +369,7 @@ def test_record_on_during_initial_connect_retains_existing_recording_semantics(s
 
 def test_automatic_recording_session_has_its_own_global_state_snapshot(example_rc):
     from pathlib import Path
-    from test_controller import until
+    from controller_helpers import until
     rc = example_rc
     command(rc, 'global set connector_marker 42')
     command(rc, 'record start')

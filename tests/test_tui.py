@@ -1,62 +1,9 @@
-import asyncio
-import queue
-import threading
-
 import pytest
 from textual.widgets import Static
+from tui_helpers import FakeController, wait_completion
+
 from robot_control.log_tui import StructuredLog
-
 from robot_control.tui import CommandInput, RobotControlApp
-
-
-class FakeController:
-    def __init__(self):
-        self.events = queue.Queue()
-        self.done = threading.Event()
-        self.exit_code = 0
-        self.commands = []
-        self.completion_paths = []
-        self.starts = 0
-
-    def start(self):
-        self.starts += 1
-
-    def submit(self, line):
-        self.commands.append(line)
-
-    def completion_snapshot(self):
-        instances = {}
-        for path in self.completion_paths:
-            words = path.split()
-            if len(words) >= 3 and words[0] == 'policy':
-                entry = instances.setdefault(words[1], {'commands': {}})
-                if len(words) == 3 and words[2] not in ('config', 'retry'):
-                    entry['commands'][words[2]] = {'args': [], 'help': words[2]}
-        for name in getattr(getattr(self, 'policy_monitors', None), 'available', lambda: [])():
-            instances.setdefault(name, {'commands': {}})
-        snapshot = {'instances': instances, 'sources': list(instances), 'global_keys': getattr(self, 'global_keys', [])}
-        if hasattr(self, 'pose_root'):
-            snapshot['pose_root'] = str(self.pose_root)
-        return snapshot
-
-    def status(self):
-        return {"state": "paused", "policy": "hold", "queue_remaining": 5,
-                "in_flight": False, "generation": 2, "consumed": 3,
-                "config_version": 1, "pending_config": None, "exit_code": 0}
-
-    def _statusbar_snapshot(self):
-        return {"state": "paused", "policy": "hold", "control_owner": "policy",
-                "in_flight": False, "consumed": 3}
-
-
-async def wait_completion(pilot, field, labels):
-    deadline = asyncio.get_running_loop().time() + 3
-    while True:
-        result = field.completion_result
-        if result is not None and result.text == field.value and {item.label for item in result.items} == set(labels):
-            return
-        assert asyncio.get_running_loop().time() < deadline, 'completion catalog did not converge'
-        await pilot.pause(.03)
 
 
 @pytest.mark.asyncio

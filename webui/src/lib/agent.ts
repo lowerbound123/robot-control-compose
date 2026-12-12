@@ -1,7 +1,7 @@
 import { discoverCapabilities, object, prepareToolCall, validateDecision, type AgentGateway, type ToolCall } from './agent-capabilities'
 import { MAX_TOOL_CALLS, type AgentExchange, type ConversationTurn } from './agent-prompt'
 import { requestDecision, type ApiConfig, type TranslationProgress } from './translator'
-import { sameControl, type Payload, type PlanExecutor } from './commands'
+import { sameControl, type Payload, type PlanExecutor, type RcStatus } from './commands'
 import { audit, type AuditSink } from './session-log'
 import { requestedCameras } from './camera-request'
 import type { CameraFrame } from './camera-request'
@@ -9,7 +9,7 @@ import type { CameraId } from './camera/types'
 
 export type AgentRunOptions = {
   config: ApiConfig; input: string; gateway: AgentGateway; executor: PlanExecutor; history: ConversationTurn[];
-  signal?: AbortSignal; decide?: typeof requestDecision;
+  initialStatus?: RcStatus; signal?: AbortSignal; decide?: typeof requestDecision;
   onRound?: (round: number) => void;
   onPhase?: (phase: 'generating' | 'executing') => void;
   onProgress?: (round: number, value: TranslationProgress) => void;
@@ -24,18 +24,24 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentCompletio
   const { gateway, executor, signal } = options
   const exchanges: AgentExchange[] = [], facts: Payload[] = []
   const check = () => { if (signal?.aborted) throw Error('已取消生成，未发送后续指令。') }
-  let expected = await gateway.status()
+  let expected = options.initialStatus ?? await gateway.status()
   try {
     const cameras = requestedCameras(options.input)
     const readFrames = options.readFrames ?? gateway.cameraFrames?.bind(gateway)
     if (cameras.length && !readFrames) throw Error('当前连接无法读取相机快照。')
-    const frames = cameras.length ? await readFrames!(cameras, signal) : undefined
+    let frames: CameraFrame[] | undefined
     for (let index = 0; index <= MAX_TOOL_CALLS; index++) {
       check()
       const round = index + 1
       options.onRound?.(round)
       const snapshot = await discoverCapabilities(gateway, expected)
       check()
+      if (index === 0 && cameras.length) {
+        frames = await readFrames!(cameras, signal)
+        check()
+        if (!sameControl(snapshot.status, await gateway.status())) throw Error('读取快照期间控制代次变化，本轮未发送图像。')
+        check()
+      }
       options.onPhase?.('generating')
       const finalOnly = index === MAX_TOOL_CALLS
       const value = await (options.decide ?? requestDecision)(options.config, {

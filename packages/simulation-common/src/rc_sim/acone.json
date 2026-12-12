@@ -1,0 +1,16 @@
+{
+  "calibration": "unverified ACOne no-handle defaults; replace after measurement",
+  "left":  {"tcp": [0.145, 0, 0], "gripper": [-3.4, 0]},
+  "right": {"tcp": [0.145, 0, 0], "gripper": [-3.4, 0]},
+  "initial": [0, 1.45, 1.45, 0, 0, 0, -1.7, 0, 1.45, 1.45, 0, 0, 0, -1.7],
+  "resolution": [640, 480],
+  "cameras": {
+    "head": {"parent":"base_link", "position":[0.035,0,0.67], "look_at":[0.31,0,0], "up":[0,0,1], "fovy":70},
+    "left_wrist": {"parent":"left_link6", "position":[0.035,0,0.076], "look_at":[0.17,0,0], "up":[0,0,1], "fovy":80},
+    "right_wrist": {"parent":"right_link16", "position":[0.035,0,0.076], "look_at":[0.17,0,0], "up":[0,0,1], "fovy":80}
+  },
+  "stiffness": [500, 800, 550, 170, 140, 90, 1600, 1600],
+  "damping": [32, 45, 30, 8, 6, 4, 28, 28],
+  "table": [0.40, 0, -0.09],
+  "cube": [0.38, 0.18, 0.01]
+}

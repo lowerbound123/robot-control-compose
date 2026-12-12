@@ -1,31 +1,8 @@
-from collections import deque
 import threading
 
 import numpy as np
-
-from test_controller import setup_controller, ready, until
-
-
-def delayed_robot(monkeypatch, robot):
-    submitted, receipts = [], deque()
-    robot.asynchronous = True
-    original_close = robot.close
-    robot.close = lambda **kwargs: original_close()
-    def execute(values, mode='qpos'):
-        submitted.append((len(submitted) + 1, np.asarray(values).copy(), threading.current_thread().name))
-        return len(submitted)
-    def poll():
-        result = list(receipts)
-        receipts.clear()
-        return result
-    monkeypatch.setattr(robot, 'execute', execute)
-    robot.poll_results = poll
-    return submitted, receipts
-
-
-def receipt(identity, success=True):
-    return {'id': identity, 'success': success, 'arms': {'left': 'published', 'right': 'published' if success else 'unknown'},
-            'error': None if success else 'injected failure', 'events': [], 'feedback_watermarks': {}}
+from connector_control_helpers import delayed_robot, receipt
+from controller_helpers import ready, until
 
 
 def test_rc_submits_before_ack_and_consumes_only_after_publication(setup_controller, monkeypatch):
@@ -60,13 +37,16 @@ def test_partial_failure_never_consumes_and_stops_new_submissions(setup_controll
     controller.submit('resume')
     until(lambda: worker.requests)
     worker.finish(np.ones((12, 14)))
-    until(lambda: len(submitted) >= 2)
-    receipts.append(receipt(1, False))
-    until(lambda: controller.status()['state'] == 'fault')
-    assert controller.buffer.consumed == 0
-    count = len(submitted)
-    receipts.append(receipt(2))
-    until(lambda: not receipts)
+    # Ignore idle holds. A success following a partial failure in the same
+    # receipt batch must not consume either target or restart submissions.
+    until(lambda: sum(values[6] >= 0 for _, values, _ in submitted) >= 2)
+    with controller._lock:
+        robot.config['reconnect_attempts'] = 0
+        count = len(submitted)
+        first = next(i for i, values, _ in submitted if values[6] >= 0)
+        receipts.extend(receipt(i, i != first) for i, _, _ in submitted)
+    until(lambda: controller.connector_status()['retry_available'])
+    assert not receipts and controller.status()['state'] == 'connector_fault'
     assert len(submitted) == count and controller.buffer.consumed == 0
 
 
@@ -105,7 +85,7 @@ def test_exit_stops_new_hold_submissions_while_policy_release_is_pending(setup_c
     worker = ready(controller)
     entered, finish = threading.Event(), threading.Event()
     original = worker.close
-    def close():
+    def close(*, deadline=None):
         entered.set()
         assert finish.wait(2)
         return original()

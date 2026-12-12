@@ -4,16 +4,15 @@ import json
 import time
 
 import pytest
-
+from command_helpers import completed
 from config_helpers import connector_config
 from connector_helpers import MockRobot
+from controller_helpers import until
 from host_helpers import LocalPolicyProcess
-from robot_control.controller import RobotController
-from robot_control.cli import drain_events
-from robot_control.log_format import event_metadata
-from test_controller import until
-from test_command_controller import completed
 
+from robot_control.cli import drain_events
+from robot_control.controller import RobotController
+from robot_control.log_format import event_metadata
 
 SOURCE = '''
 import time

@@ -26,7 +26,7 @@ def test_only_acone_image_contains_ros():
     assert 'FROM ros:humble-' in acone
     assert [line.split()[1] for line in acone.splitlines() if line.startswith('COPY ') and '.lock' in line] == [
         'requirements.lock']
-    from test_setup_dynamic import read_compose
+    from setup_helpers import read_compose
     build = read_compose(ROOT / 'connector/acone/compose.yaml')['services']['connector']['build']
     assert build['context'] == '.'
     assert set(build['additional_contexts'].values()) == {
@@ -35,7 +35,7 @@ def test_only_acone_image_contains_ros():
 
 
 def test_acone_overlay_keeps_mcp_reachable_on_the_base_bridge():
-    from test_setup_dynamic import read_compose
+    from setup_helpers import read_compose
     model = read_compose(ROOT / 'compose.yaml', ROOT / 'compose.acone.yaml')
     service = model['services']['robot-control']
     assert service.get('network_mode') != 'host'

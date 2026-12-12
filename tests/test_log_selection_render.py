@@ -1,13 +1,8 @@
 import pytest
+from tui_helpers import FakeController, point, rendered_characters, settled
 
 from robot_control.log_tui import StructuredLog
 from robot_control.tui import RobotControlApp
-from test_structured_log_tui import point, settled
-from test_tui import FakeController
-
-
-def rendered_characters(log, row):
-    return [(char, segment.style) for segment in log.render_line(row) for char in segment.text]
 
 
 @pytest.mark.asyncio

@@ -1,11 +1,11 @@
-import time
 import threading
+import time
 
 import numpy as np
 import pytest
+from connector_control_helpers import delayed_robot, receipt
+from controller_helpers import call, ready, until
 
-from test_controller import setup_controller as setup_controller, ready, until
-from test_control_ownership import call
 from robot_control.direct_commands import parse_commands
 
 
@@ -153,6 +153,143 @@ def test_pause_cancels_direct_requests_not_yet_dispatched(setup_controller):
         pause = controller.submit("pause")
     assert controller.wait_operation(pause, 2)["status"] == "succeeded"
     assert controller.wait_operation(motion, 2)["status"] == "cancelled"
+
+
+def test_pause_cancels_older_queued_motion_before_success(setup_controller):
+    controller, _, _ = setup_controller
+    worker = ready(controller)
+    assert controller.wait_operation(controller.submit("pose save home"), 2)["status"] == "succeeded"
+    with controller._lock:
+        older = [controller.submit(line) for line in
+                 ("resume", "reset", "pose restore home", "policy switch second --reset")]
+        pause = controller.submit("pause")
+    assert controller.wait_operation(pause, 2)["status"] == "succeeded"
+    for identity in older:
+        result = controller.get_operation(identity)
+        assert result["status"] == "cancelled" and "pause" in result["error"]
+    assert controller.status()["state"] == "paused"
+    assert controller._worker is worker and not worker.closed and not worker.resets
+
+
+def test_pause_keeps_newer_resume_and_non_motion_requests_in_order(setup_controller):
+    controller, _, _ = setup_controller
+    worker = ready(controller)
+    with controller._lock:
+        query = controller.submit("connector list")
+        switch = controller.submit("policy switch second")
+        pause = controller.submit("pause")
+        resume = controller.submit("resume")
+    for identity in (pause, query, switch, resume):
+        result = controller.wait_operation(identity, 2)
+        assert result["status"] == "succeeded", result
+    assert worker.closed and controller.status()["policy"] == "second"
+    assert controller.status()["state"] == "running"
+
+
+def test_pause_keeps_later_switch_with_explicit_reset(setup_controller):
+    controller, robot, _ = setup_controller
+    robot.config["reset_qpos"] = [.125] * 14
+    ready(controller)
+    with controller._lock:
+        old = controller.submit("policy switch second --reset")
+        pause = controller.submit("pause")
+        new = controller.submit("policy switch second --reset")
+    assert controller.wait_operation(pause, 2)["status"] == "succeeded"
+    assert controller.get_operation(old)["status"] == "cancelled"
+    assert controller.wait_operation(new, 2)["status"] == "succeeded"
+    assert controller.status()["policy"] == "second" and controller.status()["hold_name"] == "reset"
+    np.testing.assert_array_equal(robot.commands[-1], [.125] * 14)
+
+
+def test_pause_separates_manual_requests_without_bypassing_client_guard(setup_controller):
+    controller, robot, _ = setup_controller
+    ready(controller)
+    assert call(controller, "take")["status"] == "succeeded"
+    status = controller.status()
+    guard = {key: status[key] for key in ("run_id", "control_epoch", "generation")}
+    with controller._lock:
+        old = controller.submit("reset", origin="mcp")
+        guarded = controller.submit("reset", origin="mcp", expected_control=guard)
+        pause = controller.submit("pause")
+        stale = controller.submit_direct(parse_commands("left:up:0.02@fast"), expected_control=guard)
+        new = controller.submit_direct(parse_commands("left:up:0.01@fast"))
+    assert controller.wait_operation(pause, 2)["status"] == "succeeded"
+    assert controller.get_operation(old)["status"] == controller.get_operation(guarded)["status"] == "cancelled"
+    result = controller.wait_operation(stale, 2)
+    assert result["status"] == "failed" and "control state changed" in result["error"]
+    assert controller.wait_operation(new, 2)["status"] == "succeeded"
+    assert robot.read_state()["eef"][2] == pytest.approx(.01)
+    assert controller.control_owner == "mcp"
+
+
+def test_rejected_pause_does_not_cancel_older_motion(setup_controller):
+    controller, _, _ = setup_controller
+    ready(controller)
+    assert call(controller, "take")["status"] == "succeeded"
+    status = controller.status()
+    guard = {key: status[key] for key in ("run_id", "control_epoch", "generation")}
+    with controller._lock:
+        motion = controller.submit("reset", origin="mcp")
+        pause = controller.submit("pause", origin="mcp", expected_control=guard)
+        controller.buffer.invalidate()
+    assert controller.wait_operation(pause, 2)["status"] == "failed"
+    assert controller.wait_operation(motion, 2)["status"] == "succeeded"
+
+
+def test_queued_take_does_not_let_motion_overtake_pause(setup_controller):
+    controller, _, _ = setup_controller
+    ready(controller)
+    with controller._lock:
+        take = controller.submit_control("take")
+        motion = controller.submit("reset")
+        pause = controller.submit("pause")
+    taken = controller.wait_operation(take, 2)
+    paused = controller.wait_operation(pause, 2)
+    assert taken["status"] == paused["status"] == "succeeded"
+    assert paused["completion_control"]["generation"] == taken["completion_control"]["generation"] + 1
+    assert controller.get_operation(motion)["status"] == "cancelled"
+    assert controller.control_owner == "mcp"
+
+
+def test_mcp_pause_fences_older_batch_motion_and_keeps_batch_fifo(setup_controller):
+    controller, _, _ = setup_controller
+    ready(controller)
+    assert call(controller, "take")["status"] == "succeeded"
+    with controller._lock:
+        old = controller.submit_tui_batch("status\nreset\nstatus")
+        independent = controller.submit_tui_batch("record auto off\nrecord status")
+        pause = controller.submit("pause", origin="mcp")
+        new = controller.submit_tui_batch("pause\nreset")
+    assert controller.wait_operation(pause, 2)["status"] == "succeeded"
+    older = controller.wait_operation(old, 2)
+    assert older["status"] == "cancelled"
+    assert [row["status"] for row in older["result"]["steps"]] == ["succeeded", "cancelled", "cancelled"]
+    assert "started_at" not in older["result"]["steps"][1]
+    assert controller.wait_operation(independent, 2)["status"] == "succeeded"
+    assert controller.wait_operation(new, 2)["status"] == "succeeded"
+    assert controller.control_owner == "mcp"
+
+
+def test_pause_keeps_submitted_reset_in_connector_fifo_until_ack(setup_controller, monkeypatch):
+    controller, robot, _ = setup_controller
+    submitted, replies = delayed_robot(monkeypatch, robot)
+    worker = ready(controller)
+    worker.supports_resume_context = True
+    worker.reset_motion_context = worker.reset_context
+    reset = controller.submit("reset")
+    until(lambda: controller._motion is not None and controller._motion.get("awaiting_publication"))
+    with controller._lock:
+        target = controller._motion["awaiting_publication"]
+        older = controller.submit("resume")
+        pause = controller.submit("pause")
+    assert controller.wait_operation(pause, 2)["status"] == "succeeded"
+    with controller._lock:
+        assert controller.get_operation(reset)["status"] == controller.get_operation(older)["status"] == "cancelled"
+        assert target in controller._publications
+        assert all(row["hold"] for key, row in controller._publications.items() if key > target)
+        replies.extend(receipt(identity) for identity, *_ in submitted)
+    until(lambda: target not in controller._publications)
+    assert controller.status()["state"] == "paused" and not worker.resets
 
 
 def test_full_command_queue_cannot_block_exit(setup_controller):

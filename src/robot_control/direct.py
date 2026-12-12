@@ -43,6 +43,13 @@ class DirectMotion:
         if complete:
             self.batches.pop(identity)
 
+    def reject(self, reason):
+        if self.active:
+            identity = self.active['identity']
+            self.active = None
+            self._finish_step(identity, "failed", reason)
+        self.cancel(reason)
+
     def cancel(self, reason, *, active=True):
         while self.pending:
             identity, _ = self.pending.popleft()

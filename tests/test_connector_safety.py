@@ -2,17 +2,15 @@
 import copy
 import importlib.util
 import json
-from pathlib import Path
 
 import numpy as np
 import pytest
-
 from config_helpers import read_config
+from connector_proxy_helpers import ROOT, safety_proxy as proxy
+
 from robot_control.config import _validate_rc
 from robot_control.connector import ConnectorRobot
 from robot_control.safety import ModeLimiter
-
-ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_missing_rc_safety_has_large_finite_defaults_in_both_modes():
@@ -55,15 +53,6 @@ def test_device_override_inherits_missing_fields_without_mutating_rc():
     assert (fallback, device) == before
 
 
-def proxy(tmp_path, safety):
-    device = tmp_path / 'device.yaml'
-    device.write_text(json.dumps({'image_size': [12, 16], 'safety': safety}))
-    config = read_config(ROOT / 'configs/rc.mock.yaml.example')
-    config['safety'] = {'enabled': False, 'max_delta_per_step': [.2] * 14}
-    config['connectors']['body']['config'] = str(device)
-    return ConnectorRobot(config, ROOT), device
-
-
 @pytest.mark.parametrize('safety', [None, [], {'enabled': 'false'}, {'max_delta_per_step': [0] * 14},
                                    {'max_delta_per_step': [1] * 13}, {'max_delta_per_step': [1e40] * 14},
                                    {'reference_frequency_hz': 0}, {'epos': None},
@@ -103,7 +92,7 @@ def test_setup_validates_device_motion_settings_with_the_same_rules():
 
 
 def test_setup_includes_device_safety_in_validation_without_overwriting_private_values(tmp_path):
-    from test_setup_config import helpers
+    from setup_helpers import helpers
     folder = tmp_path / 'connector/mock/devices'
     folder.mkdir(parents=True)
     template = folder / 'default.yaml.example'

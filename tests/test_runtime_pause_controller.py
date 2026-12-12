@@ -3,20 +3,8 @@ import copy
 
 import numpy as np
 import pytest
-
-from test_controller import setup_controller as setup_controller, ready, until
-from test_chain_controller import native_controller as native_controller, operation
-
-
-def finish(worker, *, pause=True, modes=None, request=None, actions=None, **extra):
-    request = request or worker.requests[-1]
-    response = {'type': 'result', 'images_released': True, **{key: request[key] for key in ('request_id', 'generation', 'config_version')},
-                'actions': actions if actions is not None else [[.8] * 14] * 8, **extra}
-    if pause:
-        response['control_requests'] = [{'type': 'pause', 'reason': 'task complete'}]
-    if modes is not None:
-        response['modes'] = modes
-    worker.responses.put(response)
+from chain_controller_helpers import native_controller as native_controller, operation
+from controller_helpers import finish, ready, until
 
 
 @pytest.mark.parametrize('scheduling', ['sync', 'async'])

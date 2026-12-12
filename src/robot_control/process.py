@@ -14,8 +14,7 @@ from rc_policy_sdk.control import RUNTIME_TOOLS, control_requests, runtime_tools
 from rc_policy_sdk.wire import encode_message
 from rc_policy_sdk.performance import KEY as PERFORMANCE_KEY, trace
 from .host_client import HostClient
-
-
+from .lifecycle_service import deadline_lock
 from .monitor_client import MonitorClient
 
 
@@ -456,13 +455,15 @@ class PolicyProcess(MonitorClient):
             self._condition.notify_all()
 
     def close_group(self, members, *, deadline=None):
-        with self._close_lock, self._launch_lock:
+        if deadline is None:
+            deadline = time.monotonic() + self.release_timeout_s + 6
+        with deadline_lock(self._close_lock, deadline), deadline_lock(self._launch_lock, deadline):
             for member in members:
                 member._trace_close()
             if self.cleanup_confirmed:
                 self._state = 'closed'
                 if self.host and all(p.cleanup_confirmed or not p._submitted_load for p in self.host.members.values()):
-                    self.host.disconnect()
+                    self.host.disconnect(deadline=deadline)
                 return self._forced
             if not self._submitted_load:
                 self.cleanup_confirmed = True; self._state = 'closed'; return self._forced
@@ -479,14 +480,14 @@ class PolicyProcess(MonitorClient):
 
     def close(self, *, deadline=None): return self.close_group([self], deadline=deadline)
 
-    def accept_exit_proof(self, proof):
+    def accept_exit_proof(self, proof, *, deadline=None):
         endpoint = self.endpoint
         if (endpoint is None or proof.authority is not self.exit_authority or not proof.removed or
                 any(getattr(proof, key) != getattr(endpoint, key) for key in
                     ('deployment_id', 'daemon_id', 'policy_id', 'run_id', 'generation', 'container_id', 'host_instance_id'))):
             raise ValueError('untrusted or stale container exit proof')
         if self.host:
-            self.host.disconnect()
+            self.host.disconnect(deadline=deadline)
         self._confirm_closed(dict(runtime_id=self.runtime_id, cleanup_confirmed=True, forced=proof.forced))
         self._state = 'closed'
 

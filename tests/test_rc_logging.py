@@ -1,49 +1,22 @@
 """RC display thresholds must not hide command replies or recording evidence."""
-from config_helpers import connector_config
 import io
 import json
-from pathlib import Path
-from types import SimpleNamespace
-import time
 import threading
+import time
+from pathlib import Path
 
 import numpy as np
 import pytest
+from command_helpers import command_controller as command_controller, completed
+from config_helpers import connector_config
+from logging_helpers import deliver_actions, rc as rc
 from textual.widgets import Static
 
 from robot_control.cli import drain_events
 from robot_control.config import load_rc
-from robot_control.controller import RobotController
-from connector_helpers import MockRobot
+from robot_control.log_tui import StructuredLog
 from robot_control.terminal_commands import TerminalCommandRouter
 from robot_control.tui import RobotControlApp
-from robot_control.log_tui import StructuredLog
-from test_command_controller import command_controller, completed
-
-
-@pytest.fixture
-def rc(tmp_path):
-    policy = tmp_path/'policy'/'hold'
-    policy.mkdir(parents=True)
-    (policy/'main.py').write_text('def policy(*args): pass\n')
-    (policy/'compose.yaml').write_text('services:\n  policy:\n    image: fixture:local\n')
-    (policy/'policy.yaml').write_text(json.dumps({'schema_version': 3, 'id': 'hold',
-        'execution': {'mode': 'sync', 'call_every_actions': 1, 'control_mode': 'qpos'},
-        'params': {}, 'hot_reloadable': []}))
-    config = {
-        'schema_version': 3, 'frequency_hz': 30,
-        'policy_directory': 'policy',
-        'startup_policy': 'hold', 'robot': {'connector': 'body'},
-        'safety': {'enabled': False, 'reference_frequency_hz': 50, 'max_delta_per_step': [.1]*14},
-        'reset_qpos': [0]*14, 'outputs_directory': 'outputs',
-    }
-    path = tmp_path / 'rc.yaml'
-    path.write_text(json.dumps(connector_config(config)))
-    controller = RobotController(path, robot=MockRobot(), process_factory=lambda *a, **k: None)
-    yield controller
-    if controller._recorder._manager is not None:
-        assert not controller._recorder.shutdown(time.monotonic()+5)
-    controller.close_unstarted()
 
 
 @pytest.mark.parametrize('level', ['TRACE', 'debug', 'Info', 'WARNING', 'error', 'CRITICAL'])
@@ -92,21 +65,6 @@ def test_threshold_is_shared_by_terminal_history_and_plain_disk(rc, level, expec
     assert not rc._recorder.shutdown(time.monotonic()+5)
     entries = [json.loads(line) for line in (rc.outputs/'logs'/f'rc_{rc.run_id}.jsonl').read_text().splitlines()]
     assert [row['message'] for row in entries] == expected
-
-
-def deliver_actions(rc, request_id, count, *, consumed=0):
-    rc._identity = 'hold'
-    record = rc.registry.get('hold')
-    token = rc.buffer.begin_request()
-    for _ in range(consumed):
-        rc.buffer.consume()
-    response = {'type': 'result', 'request_id': request_id, 'images_released': True,
-                'generation': token.generation, 'config_version': record.version,
-                'actions': np.zeros((count, 14)).tolist()}
-    rc._worker = type('Reader', (), {'poll': lambda self: response, 'alive': True, 'config_version': 1})()
-    rc._inflight = {'id': request_id, 'token': token, 'worker': rc._worker,
-                    'lease': SimpleNamespace(release=lambda: None)}
-    rc._collect_prediction()
 
 
 def test_action_result_snapshot_is_immutable_and_keeps_result_cache_count(rc):

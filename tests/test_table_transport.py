@@ -4,11 +4,8 @@ import json
 from pathlib import Path
 
 import pytest
-
-from host_helpers import LocalPolicyProcess
-from test_host_transport import wait_for
-from test_command_worker import wait_commands
-
+from command_helpers import wait_commands
+from host_helpers import LocalPolicyProcess, wait_for
 
 SOURCE = """
 from rc_policy_sdk import BasePolicy, PolicyCapabilities, Table, TableOutput
@@ -189,7 +186,7 @@ def test_missing_host_capability_rejects_wrappers_but_keeps_ordinary_json(tmp_pa
 def test_repeated_source_chain_preserves_tables_and_actual_instance_identity(tmp_path, images):
     from robot_control.config import PolicyRegistry
     from robot_control.chain_process import ChainProcess
-    from test_chain_config import add_chain, add_policy
+    from chain_helpers import add_chain, add_policy
     config = add_policy(tmp_path, 'tables', commands={name: {'handler':name,'args':[]} for name in ('ping','plain','wrapped')})
     config['params']['value'] = 1
     (tmp_path/'tables'/'policy.yaml').write_text(json.dumps(config))

@@ -1,5 +1,5 @@
 import numpy as np
-from test_controller import setup_controller, ready, until
+from controller_helpers import ready, until
 
 
 def test_failed_host_discards_cached_actions_without_waiting_for_next_request(setup_controller):

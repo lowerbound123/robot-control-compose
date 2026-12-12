@@ -1,11 +1,11 @@
 """Waiting changes target selection, not the periodic publication clock."""
-import numpy as np
-import pytest
 import queue
 import threading
 
-from test_controller import setup_controller, ready, until
-from test_connector_control import delayed_robot, receipt
+import numpy as np
+import pytest
+from connector_control_helpers import delayed_robot, receipt
+from controller_helpers import ready, until
 
 
 @pytest.mark.parametrize('mode', ['sync', 'async'])

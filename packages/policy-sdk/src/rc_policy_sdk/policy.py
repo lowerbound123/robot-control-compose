@@ -1,5 +1,6 @@
 """The class-only Policy Python API v2."""
 from abc import ABC, abstractmethod
+from contextlib import contextmanager
 from dataclasses import dataclass
 from .actions import normalize_actions
 from .results import PolicyResult
@@ -19,9 +20,25 @@ class PolicyCapabilities:
             raise TypeError('policy capability flags must be boolean')
 
 
+@contextmanager
+def _initialization_scope(policy):
+    """Only the lifecycle owner opens this scope, never a standalone preflight."""
+    cache = {}
+    policy._policy_initialization_cache = cache
+    try:
+        yield
+    finally:
+        cache.clear()
+        del policy._policy_initialization_cache
+
+
 class BasePolicy(ABC):
     API_VERSION = 2
     capabilities = PolicyCapabilities()
+
+    def get_initialization_cache(self):
+        """Scratch dictionary for this object's managed startup, otherwise None."""
+        return getattr(self, '_policy_initialization_cache', None)
 
     def initialize(self, config, *, services):
         if getattr(self, '_policy_initialized', False) or getattr(self, '_policy_closed', False):

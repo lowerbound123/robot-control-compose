@@ -136,7 +136,7 @@ def prepare_images(root, policies, context, connectors=None, *, build_base=True,
     if connectors is None:
         connectors = ('mock',) if build_base else ()
     for source in connectors:
-        if source not in ('mock', 'acone', 'lift2'):
+        if source not in ('mock', 'acone', 'lift2', 'mujoco', 'isaacsim'):
             raise ValueError(f'unknown connector source: {source}')
         path = root / 'connector' / source / 'compose.yaml'
         if path.exists():

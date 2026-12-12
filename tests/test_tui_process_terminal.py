@@ -1,20 +1,20 @@
 """Send terminal bytes through the production display child and private links."""
-from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import os
-from pathlib import Path
 import pty
 import select
 import struct
 import subprocess
 import termios
 import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from types import SimpleNamespace
+
+from mcp_helpers import local_service as local_service
 
 from robot_control import tui_process
 from robot_control.terminal_commands import TerminalCommandRouter
-from test_controller import setup_controller
-from test_mcp_local import local_service
 
 
 def test_pty_take_return_status_and_orderly_exit(local_service, monkeypatch):

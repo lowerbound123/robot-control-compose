@@ -6,10 +6,9 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
+from recording_data_helpers import frame, sample
 
 from robot_control.recording_writer import SessionFiles
-from test_recording_writer import sample
-from test_recording_media import frame
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/recording_videos.py'
 

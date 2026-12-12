@@ -1,8 +1,7 @@
 """Real host/SDK/self-chain diagnostics preserve results and image releases."""
 import pytest
-
+from chain_worker_helpers import frames as frames, setup_chain as setup_chain, wait_for
 from rc_policy_sdk.performance import Trace
-from test_native_chain_process import setup_chain, frames, wait_for
 
 
 @pytest.mark.parametrize('enabled', [False, True])

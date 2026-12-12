@@ -1,12 +1,13 @@
 """Exercise the actual catalog and Compose declaration without a model/GPU."""
-from config_helpers import read_config
 import json
-from pathlib import Path
 import shutil
 import sys
+from pathlib import Path
+
+from config_helpers import read_config
+from setup_helpers import read_compose
 
 from robot_control.policy_catalog import discover
-from test_setup_dynamic import read_compose
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))

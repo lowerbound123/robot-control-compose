@@ -1,19 +1,19 @@
 """ROS-boundary timestamps travel through the connector sockets into the RC debug log."""
-from pathlib import Path
 import tempfile
 import threading
 import time
+from pathlib import Path
 
 import pytest
-
 from connector_helpers import ACOneRobot
+from lift2_helpers import device as device, eef, joint, lift2 as lift2
 from rc_connector_sdk.client import ConnectorClient
 from rc_connector_sdk.performance import FeedbackTimings
 from rc_connector_sdk.server import ConnectorServer
+from robot_helpers import ArmState, connect_fake, fake_ros as fake_ros, robot_config, wait_until
+
 from robot_control.connector import ConnectorRobot
 from robot_control.performance import PerformanceLogger
-from test_connector_lift2 import device, eef, joint, lift2
-from test_robots import ArmState, connect_fake, fake_ros, robot_config, wait_until
 
 
 @pytest.fixture(params=['acone', 'lift2'])

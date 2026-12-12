@@ -1,53 +1,17 @@
 """RC through its public commands with only the shipped example in the catalog."""
 import asyncio
+from contextlib import ExitStack
 import json
 from pathlib import Path
+import threading
 
 import pytest
 
-from config_helpers import read_config, connector_config
-from host_helpers import LocalPolicyProcess
+from config_helpers import read_config
 from project_templates import copy_templates
-from robot_control.controller import RobotController
-from robot_control.mcp_server import MCPService
 from robot_control.terminal_commands import TerminalCommandRouter
-from test_controller import until
-
-ROOT = Path(__file__).resolve().parents[1]
-
-
-@pytest.fixture
-def example_rc(tmp_path, monkeypatch, request):
-    folder = copy_templates(ROOT / "policy/example", tmp_path / "policy/example")
-    mode, scheduling = getattr(request, "param", ("qpos", "sync"))
-    manifest = read_config(folder / "policy.yaml")
-    manifest["execution"].update(control_mode=mode, mode=scheduling, call_every_actions=3)
-    manifest["params"]["chunk_size"] = 4
-    (folder / "policy.yaml").write_text(json.dumps(manifest))
-    config = read_config(ROOT / "configs/rc.mock.yaml.example")
-    config.update(policy_directory="policy", startup_policy="example", outputs_directory="outputs",
-                  timeouts=dict(initialize_s=10, inference_s=5, release_s=3))
-    device = tmp_path / 'mock-device.yaml'
-    device.write_text(json.dumps(dict(initial_qpos=[.01] * 14, initial_epos=[.02] * 14, image_size=[12, 16])))
-    connector_config(config, device=device)
-    (tmp_path / "rc.yaml").write_text(json.dumps(config))
-    monkeypatch.chdir(tmp_path)  # snapshot and every other file belong to this deployment.
-    rc = RobotController(tmp_path / "rc.yaml", process_factory=LocalPolicyProcess)
-    rc.start()
-    try:
-        until(lambda: rc.status()["policy"] == "example" and rc.status()["state"] == "paused", 10)
-        yield rc
-    finally:
-        rc.submit("exit")
-        assert rc.done.wait(15), rc.status()
-        assert rc.exit_code == 0 and rc.robot.closed and rc._pool._bytes == 0, rc.read_events()
-
-
-def command(rc, line, *, status="succeeded"):
-    identity = rc.submit_control(line) if line in ("take", "return") else rc.submit(line)
-    reply = rc.wait_operation(identity, 12)
-    assert reply["status"] == status, json.dumps(reply, ensure_ascii=False)
-    return reply.get("result")
+from controller_helpers import until
+from example_helpers import ROOT, command
 
 
 @pytest.mark.parametrize("example_rc", [(mode, scheduling) for mode in ("qpos", "epos", "mixed")
@@ -65,6 +29,50 @@ def test_execution_sends_full_targets_in_the_selected_coordinates(example_rc):
     # Paused ticks can hold joints in qpos; XYZ must always use actual eef feedback.
     for values, entry in zip(rc.robot.commands, rc.robot.command_modes):
         assert values[0] == pytest.approx(.02 if entry["left"] == "epos" else .01)
+
+
+@pytest.mark.parametrize("chain", [False, True])
+def test_example_waits_for_a_complete_observation_when_one_camera_is_pinned(example_rc, chain, monkeypatch):
+    rc = example_rc
+    if chain:
+        copy_templates(ROOT / "policy/example_chain", rc.registry.directory / "example_chain")
+        command(rc, "policy switch example_chain")
+    group = rc._worker
+    pool = rc._pool
+    images = rc.robot.raw.wait_images()
+    # Model a slow external reader of just one camera. Both other cameras
+    # still have capacity, so acquiring the previous head would mix frames.
+    with ExitStack() as readers:
+        for stamp in (1., 2., 3.):
+            for camera, (pixels, _) in images.items():
+                assert pool.publish(camera, pixels, stamp)
+            with pool.acquire() as lease:
+                readers.enter_context(pool.retain({"head": lease.descriptors["head"]}))
+        blocked = threading.Event()
+        publish = pool.publish
+
+        def observe_publish(camera, pixels, timestamp):
+            accepted = publish(camera, pixels, timestamp)
+            if camera == "head" and not accepted:
+                blocked.set()
+            return accepted
+
+        monkeypatch.setattr(pool, "publish", observe_publish)
+        before = rc._observation_serial, rc._request_serial
+        command(rc, "resume")
+        assert blocked.wait(3)
+        with rc._lock:
+            assert (rc._observation_serial, rc._request_serial) == before
+            assert rc._state == "running" and rc.buffer.consumed == 0
+
+    until(lambda: rc.status()["consumed"] >= 1, 6)
+    command(rc, "pause")
+    assert rc._worker is group
+    for instance in (["example-0", "example-1"] if chain else ["example"]):
+        stats = command(rc, f"policy {instance} example")
+        frames = json.loads(stats["images"])
+        assert stats["calls"] >= 1 and set(frames) == set(images)
+        assert all(frame["readonly"] and frame["timestamp"] > 3 for frame in frames.values())
 
 
 def test_example_chain_supports_both_reload_scopes(example_rc):
@@ -215,20 +223,10 @@ def test_slow_policy_trims_only_targets_consumed_during_async_inference(example_
     assert decisions[1] == ((3, 1, False) if scheduling == "async" else (3, 0, True))
 
 
-@pytest.fixture
-def example_mcp(example_rc):
-    service = MCPService(example_rc, {"port": 0}, allow_ephemeral=True)
-    service.start()
-    try:
-        yield service
-    finally:
-        service.close()
-
-
 @pytest.mark.asyncio
 async def test_mcp_http_reads_images_and_direct_motion(example_rc, example_mcp):
     from robot_control.help_document import help_text
-    from test_mcp import client
+    from mcp_helpers import client
     async with client(example_mcp.url) as session:
         async def call(name, **args):
             reply = await session.call_tool(name, args)
@@ -296,7 +294,7 @@ def test_mcp_take_direct_control_and_result_handback(example_rc, example_mcp):
 async def test_tui_panels_and_chain_editor_with_two_examples(example_rc):
     from robot_control.graphics import GraphicsSupport
     from robot_control.tui import RobotControlApp
-    from test_policy_manager_tui import eventually
+    from tui_helpers import eventually
     rc = example_rc
     app = RobotControlApp(rc, start_controller=False, graphics=GraphicsSupport("kitty"))
     async with app.run_test(size=(110, 36)) as pilot:

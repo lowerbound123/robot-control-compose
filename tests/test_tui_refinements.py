@@ -2,15 +2,13 @@ import io
 import json
 
 import pytest
+from tui_helpers import FakeController, settled
 
 from robot_control.cli import format_event
 from robot_control.graphics import GraphicsSupport
 from robot_control.log_tui import StructuredLog
 from robot_control.tui import CommandInput, RobotControlApp
 from robot_control.tui_panels import CameraPanel, MonitorPanel
-from test_controller import setup_controller as setup_controller
-from test_structured_log_tui import settled
-from test_tui import FakeController
 
 
 @pytest.mark.parametrize('epoch, expected', [

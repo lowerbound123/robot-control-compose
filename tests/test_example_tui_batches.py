@@ -2,7 +2,7 @@
 import pytest
 
 from project_templates import copy_templates
-from test_example_controller import ROOT, example_rc, example_mcp
+from example_helpers import ROOT
 
 
 @pytest.mark.parametrize('chain', [False, True])

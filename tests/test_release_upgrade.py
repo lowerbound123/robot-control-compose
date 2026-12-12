@@ -2,14 +2,9 @@ import json
 from pathlib import Path
 
 import pytest
-from robot_control.release_state import UpgradeTransaction, sha256, active_state, assert_writable
+from release_helpers import staged
 
-
-def staged(root):
-    config = root / 'policy' / 'demo' / 'policy.yaml'
-    config.parent.mkdir(parents=True)
-    config.write_bytes(b'old\n')
-    return config, UpgradeTransaction(root / 'state')
+from robot_control.release_state import active_state, assert_writable, sha256
 
 
 def test_plan_and_interrupted_commit(tmp_path):

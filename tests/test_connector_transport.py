@@ -1,14 +1,15 @@
 """Real independent connector process: FIFO device I/O and leased image snapshots."""
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
+from connector_control_helpers import results, target
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'packages/connector-sdk/src'))
@@ -70,20 +71,6 @@ def create_connector(config): return Device(config)
             try: process.wait(timeout=3)
             except subprocess.TimeoutExpired: process.kill(); process.wait()
         socket_dir.cleanup()
-
-
-def target(value):
-    return {'left': {'mode': 'qpos', 'values': [float(value)] * 7}}
-
-
-def results(client, count):
-    received = []
-    deadline = time.monotonic() + 3
-    while len(received) < count:
-        received.extend(client.poll_results())
-        assert time.monotonic() < deadline
-        time.sleep(.002)
-    return received
 
 
 def test_fifo_receipts_and_queries_are_independent(connector):

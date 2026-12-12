@@ -2,13 +2,11 @@ import threading
 
 import pytest
 from rich.cells import cell_len
+from tui_helpers import FakeController, point, sample_help, settled
 
 from robot_control.help_document import document, help_text
 from robot_control.log_tui import StructuredLog
 from robot_control.tui import RobotControlApp
-from test_help_render import sample_help
-from test_structured_log_tui import point, settled
-from test_tui import FakeController
 
 
 @pytest.mark.asyncio

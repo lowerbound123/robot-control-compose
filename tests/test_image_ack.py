@@ -2,6 +2,7 @@ import numpy as np
 from types import SimpleNamespace
 from rc_policy_sdk.images import ImagePool
 from robot_control.controller import RobotController
+from robot_control.performance import PerformanceLogger
 
 
 def test_late_old_error_during_member_cleanup_keeps_lease_and_control_generation():
@@ -28,6 +29,7 @@ def test_observation_error_without_release_proof_keeps_lease():
     worker=type('Reader', (), {'poll_observation': lambda self: {'type':'observation_error','error':'escaped view'}})()
     import threading
     controller=object.__new__(RobotController)
+    controller._performance = PerformanceLogger('INFO', 'test')
     controller._observe_inflight=(worker,lease,1)
     controller._owned_lock=threading.Lock()
     controller._confirmed_closed=set()
@@ -48,6 +50,7 @@ def test_observe_rejected_before_enqueue_releases_snapshot():
     pool.publish('head', np.ones((2, 2), np.uint8), 1.)
     lease = pool.acquire()
     controller = object.__new__(RobotController)
+    controller._performance = PerformanceLogger('INFO', 'test')
     controller._observe_inflight = None
     controller._state = 'running'
     controller._operation = None

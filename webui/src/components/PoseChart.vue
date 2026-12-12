@@ -14,6 +14,12 @@ const spec = channels(props.mode)[props.channel % 7]
 const side = props.channel < 7 ? 'left' : 'right'
 const arm = side === 'left' ? '左臂' : '右臂'
 const current = computed(() => pose.status.values?.[props.mode][props.channel])
+const reference = computed(() => pose.reference?.values[props.mode][props.channel])
+const difference = computed(() => {
+  if (current.value === undefined || reference.value === undefined) return ''
+  const delta = current.value - reference.value
+  return (delta > 0 ? '+' : '') + delta.toFixed(3)
+})
 const outside = computed(() => current.value !== undefined && (current.value < spec.range[0] || current.value > spec.range[1]))
 const bounds = computed(() => { revision.value; return viewport.range(pose.status.first ?? 0, pose.status.latest ?? 0) })
 const following = computed(() => { revision.value; return viewport.following })
@@ -44,7 +50,7 @@ onMounted(() => {
   pose.bind(props.mode, props.channel, {
     request: () => !visible || pose.status.first === null ? null : ({ key: pose.key(props.mode, props.channel),
       mode: props.mode, channel: props.channel, start: bounds.value[0], end: bounds.value[1], pixels: canvas.value?.clientWidth ?? 180 }),
-    draw: chart => { if (canvas.value) drawChart(canvas.value, chart, spec, current.value, theme.colors) },
+    draw: chart => { if (canvas.value) drawChart(canvas.value, chart, spec, reference.value ?? current.value, theme.colors, reference.value !== undefined) },
   })
 })
 onBeforeUnmount(() => {
@@ -65,9 +71,10 @@ onBeforeUnmount(() => {
       <canvas ref="canvas" tabindex="0" role="img" :aria-label="`${arm} ${spec.label} 时间曲线，滚轮或左右方向键回看，End 回到实时`" @keydown="keyboard" />
       <span v-if="current === undefined" class="pose-empty">等待反馈</span>
     </div>
-    <div class="pose-chart-footer">
-      <span :class="{ 'pose-outside': outside }">{{ outside ? '超出范围' : following ? '实时 · 60 秒' : '历史 · 60 秒' }}</span>
-      <button type="button" :disabled="following" @click="live">回到实时</button>
+    <div v-if="difference" class="pose-delta">Δ {{ difference }} · {{ reference?.toFixed(3) }}</div>
+    <div v-if="!following || outside" class="pose-chart-footer">
+      <span :class="{ 'pose-outside': outside }">{{ outside ? '超出范围' : '历史 · 60 秒' }}</span>
+      <button v-if="!following" type="button" @click="live">回到实时</button>
     </div>
   </figure>
 </template>

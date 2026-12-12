@@ -6,7 +6,7 @@ import errno
 import threading
 import time
 
-from .actions import validate_arm_targets
+from .actions import validate_arm_targets, valid_rejection
 from .wire import encode_message, receive_message, send_message
 from .performance import mark
 
@@ -193,6 +193,14 @@ class ConnectorClient:
                     # absent from pending was already delivered to the caller.
                     if identity not in self._pending: continue
                     if any(r['id'] == response['id'] for r in self._results): continue
+                    if type(response.get('success')) is not bool:
+                        raise ValueError('invalid connector command result')
+                    if 'rejection' in response and (self.info.get('target_rejection_v1') is not True
+                            or not valid_rejection(response, self._pending[identity])):
+                        raise ValueError('unproven target rejection')
+                    if self._pending[identity] and response.get('success') is True and response.get('arms') != {
+                            arm: 'published' for arm in self._pending[identity]}:
+                        raise ValueError('incomplete target publication')
                     self._results.append(response)
                 self.wake()
         except (OSError, EOFError, ValueError) as exc:

@@ -214,7 +214,7 @@ def test_controller_executes_then_pauses_on_done(setup, tmp_path, monkeypatch):
 
 
 def test_switch_provider_reloads_only_selected_chain_config_and_saves_path(setup, tmp_path, monkeypatch):
-    from test_chain_controller import operation
+    from chain_controller_helpers import operation
     server, root, *_ = setup
     source = root / 'llm_direction'
     relative = 'providers/openai.yaml'

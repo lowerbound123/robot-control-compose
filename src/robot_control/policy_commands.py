@@ -28,7 +28,7 @@ class PolicyCommandSupport(PolicyCapabilities):
 
     def _local_specs(self):
         worker = self._worker
-        if (self._connector_failures or self._retry_candidate is not None or worker is None or not getattr(worker, "runnable", worker.alive) or worker in self._command_faults
+        if (self._connector_failures or self._retry_candidate is not None or worker is None or not worker.runnable or worker in self._command_faults
                 or self._operation is not None or self._stop.is_set()):
             return {}
         return getattr(worker, "command_specs", {})
@@ -37,15 +37,15 @@ class PolicyCommandSupport(PolicyCapabilities):
         from .help_content import builtin_help
         from .help_document import help_text
         with self._lock:
-            specs = self._local_specs()
-            try:
-                capabilities = self.policy_capabilities(name)
-            except ValueError:
-                if name not in specs:
-                    return help_text(builtin_help(name.split()))
-                capabilities = self.policy_capabilities(command=name)
-            text = self._format_capabilities(capabilities)
-            return '\n\n'.join(([help_text(builtin_help())] if name is None else []) + [text])
+            specs = set(self._local_specs())
+        try:
+            capabilities = self.policy_capabilities(name)
+        except ValueError:
+            if name not in specs:
+                return help_text(builtin_help(name.split()))
+            capabilities = self.policy_capabilities(command=name)
+        text = self._format_capabilities(capabilities)
+        return '\n\n'.join(([help_text(builtin_help())] if name is None else []) + [text])
 
     def submit_policy_command(self, instance_id, command, args=None, *, expected_control=None):
         arguments = [] if args is None else args
@@ -104,7 +104,7 @@ class PolicyCommandSupport(PolicyCapabilities):
 
     def _reload_is_current(self, request, generation):
         worker = request.policy_worker
-        return (worker is self._worker and getattr(worker, "runnable", worker.alive) and worker not in self._command_faults
+        return (worker is self._worker and worker.runnable and worker not in self._command_faults
                 and worker.config_version == request.policy_version
                 and request.epoch == self._control_epoch and generation == self.buffer.generation
                 and self._policy_control_current(request.origin, request.epoch)
@@ -230,7 +230,7 @@ class PolicyCommandSupport(PolicyCapabilities):
             self.operations.update(request.operation_id, "cancelled", error="policy/control state changed before reload command")
             return
         if (worker is not self._worker or worker.config_version != request.policy_version
-                or worker in self._command_faults or not getattr(worker, "runnable", worker.alive)):
+                or worker in self._command_faults or not worker.runnable):
             self.operations.update(request.operation_id, "cancelled", error="policy instance/configuration changed")
             self._emit_command(f"policy command [{request.operation_id}] cancelled: policy changed")
             return

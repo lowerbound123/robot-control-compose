@@ -8,8 +8,8 @@ from config_helpers import read_config, connector_config
 from host_helpers import LocalPolicyProcess
 from project_templates import copy_templates
 from robot_control.controller import RobotController
-from test_controller import until
-from test_example_controller import ROOT, command
+from controller_helpers import until
+from example_helpers import ROOT, command
 
 
 @pytest.mark.parametrize('level,chained', [('INFO',False),('DEBUG',False),('DEBUG',True)])

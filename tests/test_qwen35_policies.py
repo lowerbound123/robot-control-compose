@@ -6,13 +6,32 @@ from pathlib import Path
 
 import pytest
 
-from test_qwen35_configuration import model_config as model_config
-from test_qwen35_runtime import Model, images, metadata
+from source_helpers import policy_case
+from chunk_helpers import Model, images
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.mark.parametrize('identity,workflow', [('qwen35_single', 'single'), ('qwen35_twostage', 'two_stage')])
+def valid_stats():
+    values = {'min': [-1] * 14, 'max': [1] * 14, 'mean': [0] * 14, 'std': [1] * 14}
+    return {'arx_acone': {'observation.state': values, 'action': values}}
+
+
+@pytest.fixture
+def model_config(tmp_path):
+    checkpoint = tmp_path / 'weights'
+    checkpoint.mkdir()
+    (checkpoint / 'config.json').write_text(json.dumps({'type': 'qwen3_5vla_ki_wan', 'chunk_size': 50}))
+    (checkpoint / 'stats.json').write_text(json.dumps(valid_stats()))
+    (checkpoint / 'model.safetensors').write_bytes(b'fixture')
+    value = {'model': {'checkpoint': 'weights', 'workflow': 'single'},
+             'runtime': {'instruction': 'pick up the cup'}}
+    path = tmp_path / 'single.json'
+    path.write_text(json.dumps(value))
+    return path, value
+
+
+@pytest.mark.parametrize('identity,workflow', [policy_case('qwen35_single', 'single'), policy_case('qwen35_twostage', 'two_stage')])
 def test_independent_entries_bind_workflow_and_use_registered_reload(identity, workflow, model_config, monkeypatch):
     directory = ROOT / 'policy' / identity
     assert (directory / 'main.py').exists(), 'independent policy entry is missing'
@@ -54,7 +73,7 @@ def test_independent_entries_bind_workflow_and_use_registered_reload(identity, w
     assert [name for name, _ in backend.events].count('close') == 1
 
 
-@pytest.mark.parametrize('identity,workflow', [('qwen35_single', 'single'), ('qwen35_twostage', 'two_stage')])
+@pytest.mark.parametrize('identity,workflow', [policy_case('qwen35_single', 'single'), policy_case('qwen35_twostage', 'two_stage')])
 def test_entry_uses_task_override_from_original_manifest(identity, workflow, model_config, monkeypatch):
     directory = ROOT / 'policy' / identity
     spec = importlib.util.spec_from_file_location(identity, directory / 'main.py')
@@ -96,7 +115,7 @@ def test_entry_uses_task_override_from_original_manifest(identity, workflow, mod
         context.close()
 
 
-@pytest.mark.parametrize('identity', ['qwen35_single', 'qwen35_twostage'])
+@pytest.mark.parametrize('identity', [policy_case('qwen35_single'), policy_case('qwen35_twostage')])
 def test_entry_discovery_does_not_import_model_framework(tmp_path, identity):
     from robot_control.config import PolicyRegistry
     import subprocess

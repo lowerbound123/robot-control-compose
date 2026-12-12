@@ -1,29 +1,11 @@
 import asyncio
 import json
-from queue import Empty
 import time
+from queue import Empty
 
 import pytest
-
-from test_controller import setup_controller as setup_controller, ready, until
-from test_mcp import client
-
-
-@pytest.fixture
-def local_service(setup_controller):
-    from robot_control.mcp_server import MCPService
-    controller, robot, _ = setup_controller
-    ready(controller)
-    service = MCPService(controller, {"port": 0}, allow_ephemeral=True)
-    service.start()
-    try:
-        yield controller, robot, service
-    finally:
-        service.close()
-
-
-def local_call(service, name, arguments=None):
-    return service.submit_tool(name, arguments or {}).result(timeout=3)
+from controller_helpers import until
+from mcp_helpers import client, local_call, local_service as local_service
 
 
 def test_local_and_http_share_discovery_validation_and_control(local_service):

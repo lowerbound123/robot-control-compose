@@ -42,7 +42,7 @@ def registered_reader(tmp_path):
     from robot_control.external import ExternalResources
     pool=ImagePool(tmp_path/'frames', cameras=('head',))
     guard=ExternalResources(pool,tmp_path/'recovery.json',start=False)
-    worker=object()
+    worker=type('Worker', (), {})()
     pool.publish('head',np.ones((2,2,3),np.uint8),1.)
     source=pool.acquire()
     guard.handle(worker,dict(method='register',remote_id='r',endpoint='http://localhost:8000',
@@ -91,3 +91,70 @@ def test_guardian_unload_carries_expected_instance_and_reports_forced_cleanup(tm
         for record in guard._records.values():
             for lease in record['leases'].values(): lease.release()
         pool.close()
+
+
+def test_close_marker_rejects_late_registration_without_owning_worker(tmp_path):
+    import gc
+    import weakref
+    from robot_control.external import ExternalResources
+    guard = ExternalResources(None, tmp_path / 'recovery.json')
+    worker = type('Worker', (), {})()
+    ref = weakref.ref(worker)
+    guard.begin_close(worker)
+    guard.close_worker(worker)
+    with pytest.raises(RuntimeError, match='closing'):
+        guard.handle(worker, dict(method='register', remote_id='late'))
+    del worker
+    gc.collect()
+    assert ref() is None
+
+
+def test_poll_retries_current_journal_without_releasing_twice(tmp_path, monkeypatch):
+    import json
+    pool, guard, worker = registered_reader(tmp_path)
+    ack = dict(images_released=True, request_id='different', owner_id='owner', instance_id='old')
+    guard._http = lambda *args: ack
+    try:
+        guard._poll_once()
+        assert 'q' in guard._records['r']['leases']
+        ack['request_id'] = 'q'
+        def unavailable():
+            raise OSError('disk unavailable')
+        with monkeypatch.context() as patch:
+            patch.setattr(guard, '_persist', unavailable)
+            guard._poll_once()
+            assert not guard._records['r']['leases']
+            with pytest.raises(RuntimeError, match='pending'):
+                guard.handle(worker, dict(method='retain', remote_id='r', request_id='next', images={}))
+        guard._poll_once()
+        assert json.loads(guard.recovery_path.read_text())['remote_models'][0]['requests'] == {}
+        guard.handle(worker, dict(method='retain', remote_id='r', request_id='next', images={}))
+        guard.handle(worker, dict(method='released', remote_id='r', request_id='next'))
+    finally:
+        for lease in guard._records['r']['leases'].values():
+            lease.release()
+        pool.close()
+    assert pool._bytes == 0
+
+
+def test_failed_new_pin_rolls_back_and_reports_unwritten_journal(tmp_path, monkeypatch):
+    pool, guard, worker = registered_reader(tmp_path)
+    leases = guard._records['r']['leases']
+    def unavailable():
+        raise OSError('disk unavailable')
+    monkeypatch.setattr(guard, '_persist', unavailable)
+    guard._on_log = lambda *_: unavailable()  # The same disk can host both logs.
+    try:
+        with pytest.raises(RuntimeError, match='write failed'):
+            guard.handle(worker, dict(method='retain', remote_id='r', request_id='new',
+                                      images=leases['q'].descriptors))
+        assert list(leases) == ['q']
+        guard.handle(worker, dict(method='released', remote_id='r', request_id='q'))
+        with pytest.raises(RuntimeError, match='pending'):
+            guard.close()
+        assert guard.recovery_path.exists()
+    finally:
+        for lease in leases.values():
+            lease.release()
+        pool.close()
+    assert pool._bytes == 0

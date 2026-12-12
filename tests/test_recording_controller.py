@@ -4,16 +4,8 @@ import time
 from pathlib import Path
 
 import pytest
-
-from test_controller import setup_controller, ready, until
-
-
-def operation(controller, command):
-    identity = controller.submit_control(command) if command in ("take", "return") else controller.submit(command)
-    until(lambda: controller.get_operation(identity)['status'] in ('succeeded','failed','cancelled'), 8)
-    result = controller.get_operation(identity)
-    assert result['status']=='succeeded', result
-    return result['result']
+from controller_helpers import ready, until
+from recording_helpers import operation
 
 
 @pytest.mark.parametrize('hz', [1, 30, 100])
@@ -119,39 +111,49 @@ def test_record_help_status_and_invalid_arguments_do_not_change_generation(setup
 
 def test_inference_records_actual_leased_frame_when_image_pool_is_full(setup_controller, monkeypatch):
     import numpy as np
-    from PIL import Image
     from rc_policy_sdk.images import map_images
+    from robot_control.connector import ImagesPending
     controller, robot, _ = setup_controller
     ready(controller)
-    operation(controller, 'record start')
     leases = []
     try:
         with controller._lock:
             for number in (1, 2, 3):
-                pixels = np.full((2,3,3), number, np.uint8)
+                pixels = np.full((12, 16, 3), number, np.uint8)
                 pixels.flags.writeable = False
                 monkeypatch.setattr(robot, 'read_images', lambda pixels=pixels, number=number:
                     {camera: (pixels, float(number)) for camera in ('head', 'left_wrist', 'right_wrist')})
                 _, lease, _ = controller._snapshot()
                 leases.append(lease)
-            newer = np.full((2,3,3), 99, np.uint8)
+        # The three pinned frames are setup. Only the post-release observation
+        # should enter the recorder's bounded image queue.
+        operation(controller, 'record start')
+        with controller._lock:
+            newer = np.full((12, 16, 3), 99, np.uint8)
             newer.flags.writeable = False
             monkeypatch.setattr(robot, 'read_images', lambda:
                 {camera: (newer, 99.) for camera in ('head', 'left_wrist', 'right_wrist')})
-            state, lease, runtime = controller._snapshot()
+            with pytest.raises(ImagesPending):
+                controller._snapshot()
+            assert controller._observation_serial == 3
+            leases[0].release()
+            _, lease, runtime = controller._snapshot()
             leases.append(lease)
+            with map_images(leases[2].descriptors) as images:
+                assert int(images['head'][0,0,0]) == 3
             with map_images(lease.descriptors) as images:
                 expected = images['head'].copy()
-            assert int(expected[0,0,0]) == 3
+            assert int(expected[0,0,0]) == 99
             before = [slot['leases'] for slots in controller._pool._slots.values() for slot in slots]
         status = operation(controller, 'record stop')
         policy = [json.loads(row) for row in (Path(status['path'])/'policy.jsonl').read_text().splitlines()]
-        observation = next(row for row in policy if row.get('observation_id') == runtime['observation_id'])
+        observation, = [row for row in policy if row.get('event') == 'policy.observation']
+        assert observation['observation_id'] == runtime['observation_id']
         frame = observation['image_files']['head']
         from robot_control.recording_media import read_rgb
         rgb, size = read_rgb(Path(status['path']), frame)
         np.testing.assert_array_equal(np.frombuffer(rgb,np.uint8).reshape(size[1],size[0],3), expected)
-        assert frame['timestamp'] == 3.0
+        assert frame['timestamp'] == 99.0
         assert before == [slot['leases'] for slots in controller._pool._slots.values() for slot in slots]
     finally:
         for lease in leases:

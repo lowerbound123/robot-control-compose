@@ -1,17 +1,16 @@
 """Record reduction commands against disposable recordings and real FFmpeg."""
 import json
-from pathlib import Path
 import shlex
 import shutil
 import time
+from pathlib import Path
 
 import pytest
-
-from rc_policy_sdk.command_syntax import parse_command
-from test_recording_videos import png
-from test_example_controller import example_rc, command, ROOT
+from controller_helpers import until
+from example_helpers import ROOT, command
 from project_templates import copy_templates
-from test_controller import until
+from rc_policy_sdk.command_syntax import parse_command
+from recording_data_helpers import png
 
 
 def recording(root, name, *, stopped=True):
@@ -109,7 +108,7 @@ def test_reducer_rejects_paths_instead_of_log_names(tmp_path, target):
 
 
 def test_completion_offers_all_and_only_direct_log_directories(tmp_path):
-    from test_completion_service import until as completion_ready
+    from worker_helpers import completion_ready
     from robot_control.completion_service import CompletionService
     from robot_control.completion import apply_completion
     (tmp_path / 'record 中文').mkdir()

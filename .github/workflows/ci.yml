@@ -11,6 +11,7 @@ jobs:
       core: ${{ steps.scope.outputs.core }}
       sdk: ${{ steps.scope.outputs.sdk }}
       web: ${{ steps.scope.outputs.web }}
+      specs: ${{ steps.scope.outputs.specs }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -57,11 +58,14 @@ jobs:
       - name: Check the isolated copy and source-owned tests
         run: |
           python="$RUNNER_TEMP/contract/bin/python"
+          "$python" scripts/release/check_shared_sources.py --source "$SOURCE"
           "$python" scripts/release/check_policy.py --path "policy/$SOURCE" --level direct
           mkdir "$RUNNER_TEMP/policy"
           cp -R "policy/$SOURCE" "$RUNNER_TEMP/policy/$SOURCE"
           cd "$RUNNER_TEMP/policy/$SOURCE"
-          PYTHONPATH="$PWD/src:$PWD/vendor" "$python" -m pytest --confcutdir="$PWD" -q -rs tests
+          # The isolated direct step above already exercised this source's run_contract.
+          PYTHONPATH="$PWD/src:$PWD/vendor" "$python" -m pytest --rootdir="$PWD" --confcutdir="$PWD" -q -rs \
+            --deselect=tests/test_callbacks.py::test_policy_callbacks tests
 
   sdk:
     needs: scope
@@ -103,6 +107,22 @@ jobs:
               python3 -c "import json, os, pytest; raise SystemExit(pytest.main([\"-p\",\"pytest_asyncio.plugin\",\"-p\",\"no:cacheprovider\",\"-q\",\"-rs\",*json.loads(os.environ[\"TEST_FILES\"])]))"
             '
 
+  mujoco:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.core), 'tests/test_connector_mujoco.py')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run native MuJoCo with CPU rendering and generated geometry
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-venv python3-dev build-essential libosmesa6 libgl1 libegl1 libglfw3
+          python3 scripts/mujoco_native.py setup
+          python3 scripts/mujoco_native.py test
+
   web:
     needs: scope
     if: needs.scope.outputs.web == 'true'
@@ -120,13 +140,23 @@ jobs:
           node-version: '24'
       - run: npm ci --no-audit --no-fund
       - run: npm run build
-      - name: Run affected Vitest and changed browser specs
+      - name: Run affected Vitest
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: npm test -- --changed "$BASE_SHA" --passWithNoTests
+      - uses: actions/setup-python@v5
+        if: needs.scope.outputs.specs != '[]'
+        with:
+          python-version: '3.14t'
+      - name: Run selected specs against the isolated mock
+        if: needs.scope.outputs.specs != '[]'
+        env:
+          BROWSER_SPECS: ${{ needs.scope.outputs.specs }}
         run: |
-          npm test -- --changed "$BASE_SHA" --passWithNoTests
-          mapfile -d '' specs < <(git diff --relative --diff-filter=AM --name-only -z "$BASE_SHA...HEAD" -- 'tests/e2e/*.spec.ts')
-          if ((${#specs[@]})); then
-            npx playwright install --with-deps chromium
-            npm run test:e2e -- "${specs[@]}"
-          fi
+          python -m pip install -r ../requirements/rc.lock -r ../requirements/test.lock
+          python ../scripts/release/build_wheels.py --project policy-sdk --project connector-sdk --output "$RUNNER_TEMP/wheels"
+          python -m pip install --no-index --no-deps "$RUNNER_TEMP"/wheels/*.whl
+          npx playwright install --with-deps chromium
+          mapfile -t specs < <(python -c 'import json,os; print(*json.loads(os.environ["BROWSER_SPECS"]), sep="\n")')
+          test "${#specs[@]}" -gt 0
+          npm run test:e2e -- --grep-invert @performance "${specs[@]}"

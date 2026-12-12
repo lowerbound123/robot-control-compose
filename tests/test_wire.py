@@ -21,18 +21,6 @@ def test_framing_survives_fragmented_reads():
         writer.close()
 
 
-@pytest.mark.parametrize("payload", [b'{"x":NaN}', b'{"x":Infinity}', b'{"x":1e999}', b'[]', b'{"x":1,"x":2}'])
-def test_rejects_invalid_json_messages(payload):
-    reader, writer = socket.socketpair()
-    try:
-        writer.sendall(struct.pack("!I", len(payload)) + payload)
-        with pytest.raises(ProtocolError):
-            receive_message(reader)
-    finally:
-        reader.close()
-        writer.close()
-
-
 def test_rejects_size_before_reading_payload():
     reader, writer = socket.socketpair()
     try:

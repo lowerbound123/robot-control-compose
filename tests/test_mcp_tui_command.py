@@ -2,9 +2,8 @@
 import asyncio
 
 import pytest
-
-from test_controller import setup_controller, ready
-from test_mcp import client
+from controller_helpers import ready
+from mcp_helpers import client
 
 
 @pytest.fixture

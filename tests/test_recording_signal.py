@@ -7,8 +7,6 @@ import signal
 import subprocess
 import sys
 
-from test_controller import setup_controller
-
 
 def test_sigterm_closes_active_recording_and_reaps_writer(setup_controller, tmp_path):
     controller, _, _ = setup_controller
@@ -18,7 +16,7 @@ def test_sigterm_closes_active_recording_and_reaps_writer(setup_controller, tmp_
 import json, sys, time
 from robot_control.controller import RobotController
 from robot_control.cli import shutdown_signals
-from test_controller import FakeProcess, until
+from controller_helpers import FakeProcess, until
 
 if __name__ == '__main__':
     controller = RobotController(sys.argv[1], process_factory=FakeProcess)
@@ -30,7 +28,9 @@ if __name__ == '__main__':
         until(lambda:controller.status()['recording']['samples_written'] >= 5)
         print(json.dumps({'writer':controller._recorder._process.pid,
                           'path':controller.status()['recording']['path']}), flush=True)
-        assert controller.done.wait(8)
+        # The main interpreter must poll pending signal handlers even when
+        # the OS delivered SIGTERM to another thread in this process.
+        until(controller.done.is_set, 8)
         assert not any(t.is_alive() for t in (controller._recorder._manager,
                       controller._recorder._sampler, controller._recorder._feeder,
                       controller._recorder._handoff.thread))

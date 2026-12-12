@@ -2,7 +2,7 @@
 
 本文涵盖两类任务：
 - **接入外部策略目录、按来源启用源码覆盖与执行版本化配置迁移**（在线部署）；
-- **查找全部 18 个内置来源的可安装公开类、目录与文档**（离线调用 / Notebook / 自定义开发，配合 [离线执行指南](policy-offline.md) 与 [策略作者规范](policy-authoring.md)）。
+- **查找全部 16 个内置来源的可安装公开类、目录与文档**（离线调用 / Notebook / 自定义开发，配合 [离线执行指南](policy-offline.md) 与 [策略作者规范](policy-authoring.md)）。
 
 ## 注册外部策略目录
 
@@ -33,6 +33,12 @@ setup 把宿主目录映射到 RC 内的 `/workspace/policy-sources/external_exa
 
 全部切回镜像基线时使用 `--image-only`。变更 profile 后重新创建 RC 并 reload 相应实例。目录挂载能看到宿主目录里的原子替换。单文件 bind 锁定旧 inode，用新容器加载原子替换后的文件。相同来源在链中出现两次时，执行 `policy external_example-0 config save` 可把该实例的参数保存到来源目录；另一个实例继续使用自己的内存版本。开发覆盖、配置保存与 reload 是独立操作。
 
+## 独立来源中的同步副本
+
+`scripts/release/check_shared_sources.py` 的 `GROUPS` 列出需要逐字节一致的文件，每组首项为维护源。InternVLA 的传输模块同步到两份 Sage，A2 optimized 的选定模块同步到 Lift2，Qwen 单阶段的选定模块同步到双阶段。修改时将对应文件同步到各自目录，保留各自的入口、配置和部署身份。运行时各来源仍能独立复制，无需跨目录导入。
+
+在项目根目录执行 `python3 scripts/release/check_shared_sources.py --source sage_maas` 可核对该来源涉及的副本组和来源清单中的本地 SHA-256。PR 对选中的来源执行相同检查。如确需机型分化，先从同步清单移除相应文件并补充机型用例。不要改写第三方原始摘要或许可信息。
+
 ## 版本化配置迁移
 
 为需要迁移的策略在 `bundle.json` 中声明整数 `config_schema_version` 和 `migration_entry`，如 `policy_migrations:migrate_config`。模块由策略镜像内的解释器加载。SDK 的 `MigrationInput` 提供 `from_version`、`to_version`、配置文档、模板和原文件哈希。回调返回 `MigrationResult`，其中包含目标版本、修改后的文档和要移除的相对路径。私有 `config-state.json` 保存来源 ID、已应用版本和已退役路径。
@@ -43,7 +49,7 @@ setup 把宿主目录映射到 RC 内的 `/workspace/policy-sources/external_exa
 
 ## 可安装的公开类
 
-所有 `main.py` 导出的 `Policy` 与下表中的公开类是同一个对象。全部 18 个来源包版本均为 `0.2.0`，声明 `bundle_version: 2`、`policy_api_version: 2`、`sdk_requirement: ">=0.20.0,<0.21"`，配置仍为 schema 3。在线部署与离线调用的公共契约见 [策略作者规范](policy-authoring.md) 与 [离线执行与 Notebook](policy-offline.md)。
+所有 `main.py` 导出的 `Policy` 与下表中的公开类是同一个对象。全部 16 个来源包版本均为 `0.2.0`，声明 `bundle_version: 2`、`policy_api_version: 2`、`sdk_requirement: ">=0.20.0,<0.21"`，配置仍为 schema 3。在线部署与离线调用的公共契约见 [策略作者规范](policy-authoring.md) 与 [离线执行与 Notebook](policy-offline.md)。
 
 | 分组 | 来源（`source_id`） | Python 导入 | 配置模板与说明 |
 | --- | --- | --- | --- |
@@ -51,8 +57,6 @@ setup 把宿主目录映射到 RC 内的 `/workspace/policy-sources/external_exa
 | 基础 / 范例 | `example` | `rc_example_policy.ExamplePolicy` | [README](../policy/example/README.md) · [policy.yaml.example](../policy/example/policy.yaml.example) |
 | 本地模型 / 历史 | `qwen35_single` | `rc_qwen35_policy.Qwen35Policy` | [README](../policy/qwen35_single/README.md) · [policy.yaml.example](../policy/qwen35_single/policy.yaml.example) |
 | 本地模型 / 历史 | `qwen35_twostage` | `rc_qwen35_twostage.Qwen35TwoStagePolicy` | [README](../policy/qwen35_twostage/README.md) · [policy.yaml.example](../policy/qwen35_twostage/policy.yaml.example) |
-| 本地模型 / 历史 | `qwen35_history` | `rc_qwen35_history.Qwen35HistoryPolicy` | [README](../policy/qwen35_history/README.md) · [policy.yaml.example](../policy/qwen35_history/policy.yaml.example) |
-| 本地模型 / 历史 | `qwen35_history_lift2` | `rc_qwen35_history_lift2.Qwen35HistoryLift2Policy` | [README](../policy/qwen35_history_lift2/README.md) · [policy.yaml.example](../policy/qwen35_history_lift2/policy.yaml.example) |
 | 本地模型 / 历史 | `a2_optimized` | `rc_a2_optimized.A2OptimizedPolicy` | [README](../policy/a2_optimized/README.md) · [policy.yaml.example](../policy/a2_optimized/policy.yaml.example) |
 | 本地模型 / 历史 | `a2_optimized_lift2` | `rc_a2_optimized_lift2.A2OptimizedLift2Policy` | [README](../policy/a2_optimized_lift2/README.md) · [policy.yaml.example](../policy/a2_optimized_lift2/policy.yaml.example) |
 | 本地模型 / 历史 | `pi05` | `rc_pi05_policy.Pi05Policy` | [README](../policy/pi05/README.md) · [policy.yaml.example](../policy/pi05/policy.yaml.example) |

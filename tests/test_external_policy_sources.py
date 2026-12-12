@@ -2,12 +2,12 @@ import json
 from pathlib import Path
 
 import pytest
+from chain_controller_helpers import native_controller as native_controller, operation
+from setup_helpers import plugin
 
 from robot_control.config import PolicyRegistry
 from robot_control.policy_sources import resolve_policy_sources
 from robot_control.runtime_spec import map_host_path
-from test_policy_catalog_v3 import plugin
-from test_chain_controller import native_controller, operation
 
 
 def test_external_snapshot_repeated_members_and_save(tmp_path):

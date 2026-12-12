@@ -12,7 +12,7 @@ from config_helpers import read_config
 from example_reader import serve
 from host_helpers import LocalPolicyProcess
 from project_templates import copy_templates
-from test_host_transport import wait_for
+from host_helpers import wait_for
 
 
 @pytest.mark.parametrize("wrong_ack", [False, True])

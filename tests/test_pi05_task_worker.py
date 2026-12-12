@@ -1,17 +1,10 @@
 """Both Pi05 sources expose task/gripper controls through the actual RC/SDK."""
 import numpy as np
 import pytest
-
 from config_helpers import read_config
-from test_example_controller import command
-from test_controller import until
-from test_pi05_lift2_worker import running_source, events
-
-
-@pytest.fixture(params=['pi05','pi05_lift2'])
-def running(request,tmp_path,monkeypatch):
-    for rc,folder in running_source(tmp_path,monkeypatch,request.param):
-        yield request.param,rc,folder
+from controller_helpers import until
+from example_helpers import command
+from pi05_worker_helpers import events, running_tasks as running
 
 
 @pytest.mark.parametrize('mode',['sync','async'])

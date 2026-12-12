@@ -1,84 +1,12 @@
 """Configure transactions must not leak candidates or unconfirmed active state."""
-from contextlib import contextmanager
 import copy
-import socket
 import threading
+from contextlib import contextmanager
 
 import pytest
-
-from rc_policy_sdk.worker import run_session
-from rc_policy_sdk.wire import receive_message, send_message
-
-
-POLICY = '''
-import threading
-from rc_policy_sdk import BasePolicy, PolicyCapabilities
-class Policy(BasePolicy):
-    capabilities = PolicyCapabilities(monitor=True, configure=True)
-    def initialize(self, config, *, services):
-        super().initialize(config, services=services)
-        self.params = config['params']
-        self.resets = 0
-        self.saved = None
-    def step(self, state, action_chunk, images, *, call):
-        assert self.params is self.policy_config['params']
-        return self.make_result([[self.params['amount']] * 14])
-    def reset(self):
-        self.resets += 1
-        if self.params['amount'] == 99: raise ValueError('reset failed')
-    def monitor(self):
-        assert self.params is self.policy_config['params']
-        return {'amount': self.params['amount'], 'resets': self.resets}
-    def configure(self, config, key, value, callback):
-        if key == 'expired':
-            self.saved('reset')
-        elif key == 'thread':
-            errors = []
-            def run():
-                try: callback('reset')
-                except RuntimeError: errors.append(1)
-            thread = threading.Thread(target=run)
-            thread.start(); thread.join()
-            assert errors == [1]
-        elif key == 'metadata':
-            config['id'] = 'changed'
-        elif key == 'mode':
-            config["execution"]["control_mode"] = value
-        else:
-            config["params"]["amount"] = int(value)
-            if key == 'reset': callback("reset"); callback("reset")
-            if key == 'reinitialize': callback("reinitialize")
-            if key == 'conflict': callback("reset"); callback("reinitialize")
-            if key == 'reject': raise ValueError('bad value')
-        self.saved = callback
-'''
+from configure_helpers import POLICY, worker
 
 NO_CONFIGURE = POLICY.split('    def configure(')[0].replace('configure=True', 'configure=False')
-
-
-@contextmanager
-def worker(tmp_path, source=POLICY, *, connector_switch=False, resume_context=False):
-    (tmp_path / 'main.py').write_text(source)
-    left, right = socket.socketpair()
-    left.settimeout(3)
-    thread = threading.Thread(target=run_session, args=(right, tmp_path, 'configure_test'))
-    thread.start()
-    config = {'id': 'example-0', 'params': {'amount': 1}, 'execution': {'control_mode': 'qpos'}, 'hot_reloadable': []}
-    def send(kind, **extras):
-        send_message(left, dict(type=kind, operation_id=kind, config_version=1, context_id='old', **extras))
-    try:
-        send('initialize', config=config, configure=True, connector_switch_v1=connector_switch,
-             resume_context_v1=resume_context)
-        ready = receive_message(left)
-        assert ready['type'] == 'ready'
-        receive_message(left)
-        yield send, lambda: receive_message(left), ready, config
-    finally:
-        try: send('shutdown')
-        except OSError: pass
-        thread.join(3)
-        left.close()
-        assert not thread.is_alive()
 
 
 @pytest.mark.parametrize('negotiated', [False, True])
@@ -188,7 +116,7 @@ def process(tmp_path, source=POLICY):
 
 @pytest.mark.parametrize(('key', 'resets'), [('amount', 0), ('reset', 1)])
 def test_process_publish_is_separate_from_worker_apply_and_ack(tmp_path, key, resets):
-    from test_host_transport import wait_for
+    from host_helpers import wait_for
     with process(tmp_path) as proc:
         assert proc.supports_configure is True
         original, params, pid = proc.config, proc.config['params'], proc.pid
@@ -226,7 +154,7 @@ def test_process_rejected_prepare_can_abort_but_failed_apply_stays_fenced(tmp_pa
 
 
 def test_process_configure_reinitialize_keeps_execution_pid(tmp_path):
-    from test_host_transport import wait_for
+    from host_helpers import wait_for
     with process(tmp_path) as proc:
         pid, old_context = proc.pid, proc.context_id
         prepared = proc.prepare_config('reinitialize', '8')
@@ -293,7 +221,7 @@ def test_guard_failure_marks_retained_process_unrunnable_without_publishing(tmp_
 
 def test_prepare_waits_for_active_monitor_and_does_not_run_reset_early(tmp_path):
     import time
-    from test_host_transport import wait_for
+    from host_helpers import wait_for
     source = POLICY.replace('    def monitor(self):', """    def monitor(self):
         import time
         from pathlib import Path
@@ -327,7 +255,7 @@ def test_prepare_waits_for_active_monitor_and_does_not_run_reset_early(tmp_path)
 
 
 def test_cancelled_running_prepare_stays_fenced_even_after_late_ack(tmp_path):
-    from test_host_transport import wait_for
+    from host_helpers import wait_for
     source = POLICY.replace('    def configure(self, config, key, value, callback):', """    def configure(self, config, key, value, callback):
         import time
         from pathlib import Path

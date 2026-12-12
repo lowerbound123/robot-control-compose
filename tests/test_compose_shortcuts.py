@@ -33,7 +33,7 @@ def checkout(tmp_path):
     folder = root / 'policy/example'
     folder.mkdir(parents=True)
     shutil.copy2(ROOT / 'policy/example/compose.yaml', folder / 'compose.yaml')
-    for source in ('mock', 'acone'):
+    for source in ('mock', 'acone', 'mujoco', 'isaacsim'):
         folder = root / 'connector' / source
         folder.mkdir(parents=True)
         shutil.copy2(ROOT / 'connector' / source / 'compose.yaml', folder / 'compose.yaml')
@@ -187,7 +187,7 @@ def test_down_uses_owner_aware_cleanup_and_removes_overlay_containers(checkout, 
     assert calls == [(checkout, ['down', '--remove-orphans'])]
 
 
-@pytest.mark.parametrize('source', ['mock', 'acone'])
+@pytest.mark.parametrize('source', ['mock', 'acone', 'mujoco', 'isaacsim'])
 def test_connector_build_is_explicit_and_uses_only_its_service(checkout, docker_log, source):
     # A matching policy source remains independently addressable without a prefix.
     policy = checkout / 'policy' / source

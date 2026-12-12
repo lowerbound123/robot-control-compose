@@ -3,7 +3,7 @@ import math
 import numpy as np
 import pytest
 
-from test_controller import setup_controller as setup_controller, ready
+from controller_helpers import ready
 
 
 def test_tui_settings_defaults_and_independent_arrays():

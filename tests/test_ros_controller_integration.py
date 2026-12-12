@@ -8,26 +8,14 @@ from uuid import uuid4
 
 import numpy as np
 import pytest
-
 from config_helpers import read_config
 from host_helpers import LocalPolicyProcess
 from project_templates import copy_templates
+from ros_helpers import _stop_simulator, until
+
 from robot_control.controller import RobotController
-from test_ros_integration import _stop_simulator
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def until(predicate, controller, timeout=20):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        value = predicate()
-        if value:
-            return value
-        if controller.status()["state"] == "fault":
-            pytest.fail(f"RC fault: {controller.status()}\n{list(controller.events.queue)}")
-        time.sleep(.01)
-    pytest.fail(f"ROS RC condition timed out: {controller.status()}\n{list(controller.events.queue)}")
 
 
 @pytest.fixture

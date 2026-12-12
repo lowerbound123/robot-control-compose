@@ -1,13 +1,13 @@
-from test_llm_direction import initialize_direction, direction_step
 import base64
 import io
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
 import numpy as np
-from PIL import Image
 import pytest
+from llm_direction_helpers import direction_step, initialize_direction
+from PIL import Image
 
 pytest.importorskip('openai', reason='provider tests require the optional LLM policy environment')
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'policy/llm_direction/src'))
@@ -15,7 +15,7 @@ from rc_llm_direction.actions import Decision
 from rc_llm_direction.providers import ProviderClient
 from rc_llm_direction.errors import ProviderError
 from rc_llm_direction.runtime import DirectionPolicy, encode_images
-from test_llm_direction import manifest, images, baseline, Runtime
+from llm_direction_helpers import manifest, images, baseline, Runtime
 from llm_http_helpers import model_server, response_for
 
 

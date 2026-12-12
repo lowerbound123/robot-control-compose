@@ -1,6 +1,6 @@
 import numpy as np
 
-from test_controller import setup_controller as setup_controller, ready, until
+from controller_helpers import ready, until
 
 
 def test_metadata_counts_full_targets_only_during_slew(setup_controller):

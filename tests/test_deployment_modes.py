@@ -2,27 +2,11 @@ import json
 import time
 
 import pytest
-
-from robot_control.config import PolicyRecord
-from robot_control.deployment_profile import validate_host_bundle
 from rc_policy_sdk.host import PolicyHost
-from test_runtime_manager import manager
+from release_helpers import bundle
+from runtime_helpers import manager
 
-
-def bundle(folder):
-    folder.mkdir()
-    (folder / 'tests').mkdir()
-    (folder / 'tests/contract_case.py').touch()
-    (folder / 'main.py').write_text(
-        'from rc_policy_sdk import BasePolicy\n'
-        'class Policy(BasePolicy):\n'
-        '    def step(self, state, action_chunk, images, *, call):\n'
-        '        return self.make_result([state["qpos"]])\n')
-    (folder / 'bundle.json').write_text(json.dumps(dict(bundle_version=2, source_id=folder.name, policy_version='1.0.0',
-        sdk_requirement='==0.20.0', required_capabilities=['configure'], entry_file='main.py', entry_class='Policy', policy_api_version=2,
-        image_policy_root='/opt/my-policy', config_schema_version=0, migration_entry=None,
-        contract_entry='tests/contract_case.py:build_case', assets=[])))
-    return PolicyRecord(folder, dict(id=folder.name))
+from robot_control.deployment_profile import validate_host_bundle
 
 
 def test_packaged_image_runs_without_host_sources(tmp_path, monkeypatch):

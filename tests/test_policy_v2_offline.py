@@ -9,9 +9,9 @@ import weakref
 import numpy as np
 import pytest
 
-from rc_policy_sdk import (BasePolicy, PolicyCapabilities, PolicyCall, PolicyImages,
+from rc_policy_sdk import (PolicyCapabilities, PolicyCall, PolicyImages,
                            PolicyChain, PolicyEvent, PauseRequest, FinishRequest,
-                           PolicyResult, ActionChunk, UnsupportedCapabilityError)
+                           ActionChunk, UnsupportedCapabilityError)
 from rc_policy_sdk.loader import validate_policy_class, load_policy_class
 from rc_policy_sdk.offline import OfflinePolicySession, LocalPolicyServices, InMemoryGlobalState
 from rc_policy_sdk.global_data import GlobalStateConflict
@@ -277,10 +277,7 @@ def test_actual_chain_objects_are_validated_before_any_initialize():
     p.close();binding.close()
 
 
-def test_image_dtype_and_chain_observation_return_contract():
-    for dtype in ('U4','S4','complex64','datetime64[ns]','object'):
-        with pytest.raises((TypeError,ValueError)):
-            PolicyImages.from_arrays({'head':np.zeros((2,3),dtype=dtype)},timestamps={'head':0.})
+def test_chain_checks_nonboolean_observer_even_after_an_accepting_stage():
     class Bad(ExamplePolicy):
         def wants_observations(self):return 1
     c=config();c.pop('tui_commands')

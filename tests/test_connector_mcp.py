@@ -1,6 +1,5 @@
-from test_connector_switch import profile
-from test_example_controller import example_rc, example_mcp
-from test_mcp_management import query, tool
+from connector_control_helpers import profile
+from mcp_helpers import query, tool
 
 
 def test_structured_connector_tools_discover_and_switch_under_mcp(example_rc, example_mcp):

@@ -68,6 +68,8 @@ test('stale camera status recovers and closing the page releases all preview sub
   await expect(head).toContainText('画面已过期')
   await expect(head).toContainText('3.2 秒前')
   await expect(head.getByTestId('camera-head')).toBeVisible()
+  await expect(page.getByRole('button', { name: '保存头部快照' })).toBeDisabled()
+  await expect(page.getByText('2 / 3 在线')).toBeVisible()
   await page.unroute('**/preview/status')
   await expect(head.locator('.camera-state')).toHaveAttribute('data-state', 'live')
   await page.close()

@@ -7,7 +7,7 @@ import time
 import httpx
 import pytest
 
-from test_controller import setup_controller, ready, until
+from controller_helpers import ready, until
 
 
 class StateSource:

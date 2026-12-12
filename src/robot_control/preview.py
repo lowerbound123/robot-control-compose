@@ -96,7 +96,7 @@ class LivePreview:
 
     def connected(self, camera, now):
         sample = self.samples.get(camera)
-        return bool(self.enabled["camera"] and not self.camera_error and sample
+        return bool(self.enabled["camera"] and not self.camera_error and sample and sample.get("valid", True)
                     and 0 <= now - sample["received"] < 1.)
 
     def poll(self, sizes):
@@ -146,7 +146,7 @@ class LivePreview:
             now = monotonic()
             for camera in CAMERAS:
                 sample, size = self.samples.get(camera), sizes.get(camera)
-                if sample is None or size is None or min(size) <= 0 or camera in self._encoding:
+                if not sample or not sample.get("valid", True) or size is None or min(size) <= 0 or camera in self._encoding:
                     continue
                 key = (self._generation["camera"], sample["sequence"], size)
                 # Limit image work independently of the 30 Hz monitor polling.

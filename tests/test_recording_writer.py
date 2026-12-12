@@ -1,24 +1,15 @@
 """Writer persistence, bounded barriers and request-boundary evidence."""
-from collections import deque
 import gc
 import json
-from pathlib import Path
 import weakref
+from collections import deque
+from pathlib import Path
 
 import numpy as np
 import pytest
+from recording_data_helpers import rows, sample
 
 from robot_control import recording_writer as module
-
-
-def rows(path):
-    return [json.loads(text) for text in path.read_text().splitlines()]
-
-
-def sample(number=0):
-    return {'sample_id': number, 'timestamp_ns': 100 + number, 'monotonic_ns': 200 + number,
-            'scheduled_ns': 200 + number, 'frames': {}, 'controls': {}, 'missed': False,
-            'state': {'qpos': list(range(14)), 'eef': [n + .5 for n in range(14)]}}
 
 
 class Receiver:

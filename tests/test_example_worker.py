@@ -1,40 +1,27 @@
 """Shipped example through actual SDK workers, shared images and native chains."""
-from config_helpers import read_config
 import copy
 import json
-from pathlib import Path
 import sys
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
-
+from config_helpers import read_config
+from host_helpers import LocalPolicyProcess
+from project_templates import copy_templates
 from rc_policy_sdk.images import ImagePool
+from worker_helpers import command_reply, command_result, wait_until
+
 from robot_control.chain_process import ChainProcess
 from robot_control.config import PolicyRegistry
 from robot_control.global_state import GlobalStateService
-from host_helpers import LocalPolicyProcess
-from project_templates import copy_templates
-from test_policy_monitor_worker import wait_until
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def worker_factory(*args, **kwargs):
     return LocalPolicyProcess(*args, python_command=[sys.executable], **kwargs)
-
-
-def command_result(worker):
-    result = command_reply(worker)
-    assert result["type"] == "command_result", result
-    return result
-
-
-def command_reply(worker):
-    def completed():
-        message = worker.poll_command()
-        return message if message and message["type"] != "command_started" else None
-    return wait_until(completed, 5)
 
 
 @pytest.fixture

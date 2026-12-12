@@ -1,5 +1,5 @@
 """A browser plan may outlive a human intervention or an RC restart."""
-from test_controller import setup_controller, ready, until
+from controller_helpers import ready
 
 
 def test_mcp_expected_control_checks_before_enqueue_and_again_before_dispatch(setup_controller):

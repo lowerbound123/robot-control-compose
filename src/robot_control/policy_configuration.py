@@ -20,7 +20,7 @@ class PolicyConfigurationSupport:
         target = group.member_workers()[member.instance_id] if record.is_chain else group
         if not getattr(target, 'supports_configure', False):
             raise ValueError(f'{member.instance_id}: policy SDK/module does not support configure')
-        if not getattr(group, 'runnable', group.alive):
+        if not group.runnable:
             raise RuntimeError('policy is not runnable; retry the failed instance first')
         return ControlRequest(identity, 'configure', origin, self._control_epoch,
             policy_worker=group, policy_version=group.config_version, generation=self.buffer.generation,

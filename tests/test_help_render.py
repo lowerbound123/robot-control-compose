@@ -1,30 +1,10 @@
 """Help layout keeps source text separate from its terminal decoration."""
 
 import pytest
+from tui_helpers import sample_help
 
 from robot_control.help_document import document, help_text
 from robot_control.structured_log import clean_text, format_record
-
-
-def sample_help():
-    return document(
-        'Policy 参数帮助',
-        '中文说明与字面量 [bold] 标签。',
-        usage=['policy example-0 configure <key> <value>'],
-        commands=[
-            {'group': '观察', 'command': 'policy example-0 status', 'summary': '读取当前状态'},
-            {'group': '配置', 'command': 'policy example-0 config', 'summary': '查看配置'},
-        ],
-        sections=[{'title': '执行影响', 'body': '仅更新当前实例；保留已提交动作。'}],
-        parameters=[
-            {'name': 'gain', 'type': 'number', 'required': False, 'default': 1,
-             'description': '速度比例，修改后在下一次动作生效。'},
-            {'name': '目标阈值', 'type': 'number', 'required': True, 'choices': [0.1, 0.5, 1],
-             'description': '这是需要完整保留的中文参数说明，包含空格 alpha beta 和 [bold] 字面量，'
-                            '即使终端变窄也不能截断或把软换行写进复制内容。'},
-        ],
-        examples=[{'title': 'JSON 示例', 'command': 'policy example-0 configure gain {"value": 1}'}],
-    )
 
 
 def formatted_help(value, width):

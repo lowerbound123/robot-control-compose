@@ -1,12 +1,14 @@
 """Exercise the shipped manifests, setup and worker command handlers together."""
-import importlib.util
 import json
 from pathlib import Path
 
 import pytest
 
 from config_helpers import read_config
+from source_helpers import policy_case
 from rc_policy_sdk.commands import command_specs, resolve_handlers
+from rc_policy_sdk.offline import OfflinePolicySession
+from rc_policy_sdk.testing import load_case
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,12 +24,12 @@ PROFILES = [
 ]
 
 
-def prepare(tmp_path, policy, relative, monkeypatch):
+def prepare(tmp_path, policy, relative, monkeypatch, request):
     source = ROOT / 'policy' / policy
     folder = tmp_path / 'policy' / policy
     template = Path(relative + '.example')
     (folder / template).parent.mkdir(parents=True)
-    for name in ('main.py', 'policy.yaml.example', template):
+    for name in ('main.py', 'compose.yaml', 'policy.yaml.example', template):
         (folder / name).write_bytes((source / name).read_bytes())
     monkeypatch.syspath_prepend(str(ROOT / 'scripts'))
     from setup_project import setup
@@ -37,34 +39,33 @@ def prepare(tmp_path, policy, relative, monkeypatch):
         uid=1000, gid=1000, deployment_id='test', base_project='test', rpc_volume='rpc', connector_rpc_volume='connector-rpc',
         docker_socket='/tmp/test.sock', docker_gid=1000))
     (tmp_path / '.env.example').touch()
-    setup(tmp_path, [], config_only=True)
-    monkeypatch.syspath_prepend(str(ROOT / 'policy' / policy / 'src'))
-    spec = importlib.util.spec_from_file_location(policy + '_entry', folder / 'main.py')
-    entry = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(entry)
+    setup(tmp_path, [policy], config_only=True)
+    _, case = load_case(source, tmp_path)
+    session = OfflinePolicySession(case.factory, config=case.config, source_id=policy, policy_root=folder)
+    request.addfinalizer(session.close)
     config = read_config(folder / 'policy.yaml')
     commands = command_specs(config)
     assert commands['switch-provider']['effect'] == 'reload_policy'
-    return folder, resolve_handlers(entry, commands)['switch-provider']
+    return folder, resolve_handlers(session.policy, commands)['switch-provider']
 
 
-@pytest.mark.parametrize('policy,relative', PROFILES)
-def test_setup_creates_private_profiles_only_once_and_handler_returns_only_path(tmp_path, monkeypatch, policy, relative):
-    folder, switch = prepare(tmp_path, policy, relative, monkeypatch)
+@pytest.mark.parametrize('policy,relative', [policy_case(*profile) for profile in PROFILES])
+def test_setup_creates_private_profiles_only_once_and_handler_returns_only_path(tmp_path, monkeypatch, policy, relative, request):
+    folder, switch = prepare(tmp_path, policy, relative, monkeypatch, request)
     path = folder / relative
     assert path.stat().st_mode & 0o777 == 0o600
     with pytest.raises(ValueError, match='api_key'):
-        switch(None, relative)
+        switch(relative)
     settings = {**read_config(path), 'api_key': 'local-test-credential'}
     if policy == 'llm_failure':
         settings['task'] = 'pick up the block'
     private = '# user comment\n' + json.dumps(settings)
     path.write_text(private)
     from setup_project import setup
-    setup(tmp_path, [], config_only=True)
+    setup(tmp_path, [policy], config_only=True)
     assert path.read_text() == private
-    assert switch(None, relative) == {'params.provider_config_path': relative}
-    assert switch(None, str(path)) == {'params.provider_config_path': str(path)}
+    assert switch(relative) == {'params.provider_config_path': relative}
+    assert switch(str(path)) == {'params.provider_config_path': str(path)}
 
 
 @pytest.mark.parametrize('raw', [
@@ -73,12 +74,12 @@ def test_setup_creates_private_profiles_only_once_and_handler_returns_only_path(
     'api_key: &local-test-credential A\nmodel: &local-test-credential B\n',
     '%YAML 1.1\n---\napi_key: 12345e+6\n',
 ])
-def test_invalid_yaml_does_not_quote_private_source(tmp_path, monkeypatch, recwarn, raw):
-    folder, switch = prepare(tmp_path, 'llm_failure', 'provider.yaml', monkeypatch)
+def test_invalid_yaml_does_not_quote_private_source(tmp_path, monkeypatch, recwarn, raw, request):
+    folder, switch = prepare(tmp_path, 'llm_failure', 'provider.yaml', monkeypatch, request)
     path = folder / 'broken.yaml'
     path.write_text(raw)
     with pytest.raises(ValueError) as error:
-        switch(None, 'broken.yaml')
+        switch('broken.yaml')
     assert path.name in str(error.value)
     output = str(error.value) + str([str(w.message) for w in recwarn])
     assert 'local-test-credential' not in output and '12345e+6' not in output

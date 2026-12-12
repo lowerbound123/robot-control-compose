@@ -14,5 +14,5 @@ core:
 experimental:
   webui: [webui]
   provider: [a2_maas, internvla_maas, openwam_maas_acone, openwam_maas_lift2, sage_maas, sage_maas_lift2, llm_direction, llm_failure]
-  gpu: [a2_optimized, a2_optimized_lift2, pi05, pi05_lift2, qwen35_history, qwen35_history_lift2, qwen35_single, qwen35_twostage]
+  gpu: [a2_optimized, a2_optimized_lift2, pi05, pi05_lift2, qwen35_single, qwen35_twostage]
   hardware: [connector/acone, connector/lift2]

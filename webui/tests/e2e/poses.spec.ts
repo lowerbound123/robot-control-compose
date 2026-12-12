@@ -76,7 +76,7 @@ test('wheel freezes only one chart and latest restores live following', async ({
   await expect(chart).toHaveAttribute('data-following', 'true')
 })
 
-test('real HTTP state delivery sustains at least 30Hz while charts and cameras are active', async ({ page, request }, info) => {
+test('real HTTP state delivery sustains at least 30Hz while charts and cameras are active @performance', async ({ page }, info) => {
   test.setTimeout(45000)
   await page.goto('/joints')
   const panel = page.locator('.pose-page')
@@ -90,13 +90,21 @@ test('real HTTP state delivery sustains at least 30Hz while charts and cameras a
   await info.attach('state-frequency.json', { body: JSON.stringify(evidence, null, 2), contentType: 'application/json' })
   await writeFile(info.outputPath('state-frequency.json'), JSON.stringify(evidence, null, 2))
   expect(evidence.hz).toBeGreaterThanOrEqual(30)
+})
+
+test('pose values survive state stream loss and resume on reconnect', async ({ page, request }) => {
+  await page.goto('/joints')
+  const panel = page.locator('.pose-page')
+  await expect(panel).toHaveAttribute('data-connected', 'true')
+  await expect.poll(async () => Number(await panel.getAttribute('data-samples'))).toBeGreaterThan(5)
+  const count = Number(await panel.getAttribute('data-samples'))
   const value = await page.getByTestId('joints-left-6').locator('.pose-value').innerText()
   const api = process.env.RC_WEBUI_TEST_API || 'http://127.0.0.1:18766'
   expect((await request.post(`${api}/test/disconnect-state`)).ok()).toBe(true)
   await expect(page.locator('.pose-error')).toContainText('状态流')
   await expect(page.getByTestId('joints-left-6').locator('.pose-value')).toHaveText(value)
   await expect(panel).toHaveAttribute('data-connected', 'true', { timeout: 10000 })
-  await expect.poll(async () => Number(await panel.getAttribute('data-samples'))).toBeGreaterThan(end.count)
+  await expect.poll(async () => Number(await panel.getAttribute('data-samples'))).toBeGreaterThan(count)
 })
 
 test('three tabs share transport, retain separate histories and survive the receiving tab closing', async ({ page, context, request }) => {

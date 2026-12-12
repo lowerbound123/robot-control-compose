@@ -10,7 +10,7 @@ from PIL import Image
 import pytest
 
 from robot_control.terminal_commands import TerminalCommandRouter
-from test_controller import setup_controller as setup_controller, ready, until
+from controller_helpers import ready, until
 
 
 @pytest.fixture

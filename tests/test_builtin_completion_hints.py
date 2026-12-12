@@ -9,7 +9,7 @@ from rc_policy_sdk.commands import command_specs, parse_command
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ('example', 'hold', 'llm_direction', 'llm_failure', 'pi05',
-           'qwen35_single', 'qwen35_twostage', 'qwen35_history', 'internvla_maas')
+           'qwen35_single', 'qwen35_twostage', 'a2_optimized', 'internvla_maas')
 
 
 @pytest.mark.parametrize('source', SOURCES)
@@ -30,7 +30,7 @@ def test_builtin_settings_are_discoverable_without_loading_policy(source):
     ('internvla_maas', 'switch-model', '.json'),
     ('qwen35_single', 'switch-model', '.json'),
     ('qwen35_twostage', 'switch-model', '.json'),
-    ('qwen35_history', 'switch-model', '.json'),
+    ('a2_optimized', 'switch-model', '.json'),
     ('llm_direction', 'switch-provider', '.yaml'),
     ('llm_failure', 'switch-provider', '.yaml'),
 ])

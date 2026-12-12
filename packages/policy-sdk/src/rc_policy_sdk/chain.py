@@ -1,10 +1,14 @@
 """Compose independent policy objects inside one process."""
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 import copy
+from .configuration import same_config
 from .loader import validate_policy_class
-from .policy import BasePolicy, PolicyCapabilities
+from .policy import BasePolicy, PolicyCapabilities, _initialization_scope
 from .results import PolicyResult, merge_control, validate_result
+
+
+_CHAIN_PREFLIGHT = object()
 
 
 @contextmanager
@@ -56,29 +60,38 @@ class PolicyChain(BasePolicy):
                     raise TypeError('validate_config must return None')
         if not self.children:
             self._validation_objects = children
+            cache = self.get_initialization_cache()
+            if cache is not None:
+                cache[_CHAIN_PREFLIGHT] = (policy_root, copy.deepcopy(candidate))
         # NEW validation objects own no resources; never close injected backends.
 
     def initialize(self, config, *, services):
-        self.validate_config(config, policy_root=services.policy_root)
+        checked = (self.get_initialization_cache() or {}).get(_CHAIN_PREFLIGHT)
+        if checked is None or checked[0] != services.policy_root or not same_config(checked[1], config):
+            self.validate_config(config, policy_root=services.policy_root)
         super().initialize(config, services=services)
         pending = []
         for index, factory in enumerate(self.stages):
             with _stage_call(index, 'construct'):
                 pending.append(self._new(factory, [*self._validation_objects, *pending]))
-        for index, child in enumerate(pending):
-            with _stage_call(index, 'validate_config'):
-                if child.validate_config(copy.deepcopy(config), policy_root=services.policy_root) is not None:
-                    raise TypeError('validate_config must return None')
-        self._validation_objects.clear()
         try:
-            for index, child in enumerate(pending):
-                with _stage_call(index, 'initialize'):
-                    self.children.append(child)
-                    if child.initialize(config, services=services) is not None:
-                        raise TypeError('initialize must return None')
-                    if child.policy_config is not config or child.services is not services:
-                        raise TypeError('child must retain active configuration and services')
+            with ExitStack() as startup:
+                for index, child in enumerate(pending):
+                    with _stage_call(index, 'validate_config'):
+                        startup.enter_context(_initialization_scope(child))
+                        if child.validate_config(copy.deepcopy(config), policy_root=services.policy_root) is not None:
+                            raise TypeError('validate_config must return None')
+                self._validation_objects.clear()
+                for index, child in enumerate(pending):
+                    with _stage_call(index, 'initialize'):
+                        self.children.append(child)
+                        if child.initialize(config, services=services) is not None:
+                            raise TypeError('initialize must return None')
+                        if child.policy_config is not config or child.services is not services:
+                            raise TypeError('child must retain active configuration and services')
         except BaseException as failure:
+            if not self.children:
+                raise
             try:
                 self.close()
             except Exception as cleanup:

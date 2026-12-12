@@ -3,13 +3,13 @@ import copy
 from types import SimpleNamespace
 
 import pytest
+from logging_helpers import deliver_actions, rc as rc
 from rich.table import Table
 from rich.text import Text
 from textual.widgets import Static
+from tui_helpers import FakeController
 
 from robot_control.tui import RobotControlApp
-from test_rc_logging import rc, deliver_actions
-from test_tui import FakeController
 
 
 def status_rows(bar):
@@ -134,7 +134,7 @@ async def test_statusbar_wraps_full_paths_and_literal_errors_on_real_textual_res
 async def test_tiny_terminal_scrolls_status_without_losing_candidates_or_command():
     from robot_control.completion_panel import CompletionPanel
     from robot_control.tui import CommandInput
-    from test_tui_input_assistance import settle
+    from tui_helpers import settle
 
     controller = FakeController()
     controller.global_keys = [f'item_{index:02}' for index in range(60)]
@@ -229,7 +229,7 @@ async def test_fifty_column_status_keeps_log_space_and_last_field_reachable(path
 async def test_status_click_keeps_command_focus_and_mouse_wheel_still_scrolls():
     from textual.events import MouseScrollDown
     from robot_control.tui import CommandInput
-    from test_tui_input_assistance import settle
+    from tui_helpers import settle
 
     controller = FakeController()
     controller._statusbar_snapshot = lambda: {'runtime_error': '完整错误 details ' * 60}

@@ -37,9 +37,9 @@ setup 先合并、验证，再以原子写入更新本机文件。既有值保�
 
 ### Qwen 内核镜像增量升级
 
-六个来源各自生成带完整策略源码的 runtime 镜像。单阶段和双阶段使用同一组基础依赖，history 和 A2 使用另一组。各 Dockerfile 在基础层之上读取本来源的 `kernels/kernels.lock`，其中 FLA 0.6.0 和 causal-conv1d 1.7.0 使用带 SHA-256 的 Linux x86_64 / CPython 3.11 / Torch 2.10 / CUDA 12 wheel。
+四个来源各自生成带完整策略源码的 runtime 镜像。单阶段和双阶段使用同一组基础依赖，两个 A2 来源使用另一组。各 Dockerfile 在基础层之上读取本来源的 `kernels/kernels.lock`，其中 FLA 0.6.0 和 causal-conv1d 1.7.0 使用带 SHA-256 的 Linux x86_64 / CPython 3.11 / Torch 2.10 / CUDA 12 wheel。
 
-通常直接执行 `./scripts/build.sh qwen35_single` 或相应来源名称，Docker 自动复用依赖缓存。需要显式复用基础镜像时，从本次 Dockerfile 单独构建 `qwen-runtime-base` 阶段。例如在仓库根目录执行以下命令即可为两个旧 Qwen 共用一份基础镜像。
+通常直接执行 `./scripts/build.sh qwen35_single` 或相应来源名称，Docker 自动复用依赖缓存。需要显式复用基础镜像时，从本次 Dockerfile 单独构建 `qwen-runtime-base` 阶段。例如在仓库根目录执行以下命令即可为单阶段和双阶段 Qwen 共用一份基础镜像。
 
 ```bash
 docker buildx build --load --platform linux/amd64 --target qwen-runtime-base \
@@ -49,7 +49,7 @@ docker buildx build --load --platform linux/amd64 --target qwen-runtime-base \
 ./scripts/build.sh qwen35_twostage --build-arg QWEN_RUNTIME_BASE=rc-qwen35-deps:local
 ```
 
-A2/history 可按同一方法使用 `policy/qwen35_history` 和其 `dependencies`，为基础镜像另取标签。构建会核对依赖阶段标识及锁文件，并拒绝已有策略目录的运行镜像，以免旧源码随基础层进入新镜像。重建后执行 `reload_policy <实例名>` 或切换策略以加载新镜像。
+两个 A2 来源可按同一方法使用 `policy/a2_optimized` 和其 `dependencies`，为基础镜像另取标签。构建会核对依赖阶段标识及锁文件，并拒绝已有策略目录的运行镜像，以免旧源码随基础层进入新镜像。重建后在 TUI 中执行 `policy switch <来源名>` 重新加载该单实例策略。
 
 ## Git 文件约定
 
@@ -183,7 +183,7 @@ RC 与 SDK 同步使用 0.17.0，schema 保持 3。RC 镜像不包含 ROS，独�
 
 `connector switch` 重建 connector 并清除各 policy 实例的旧设备状态。模型保持加载，切换完成后暂停，跨机型时由用户手动选择策略。逐实例冷重试与录制分会话见 [热切换说明](connector-switching.md)。
 
-已有 schema 3 策略配置可直接加载。setup 合并配置时会移除旧的 `execution.on_connector_switch` 字段及其白名单和补全提示。
+已有 schema 3 策略配置可直接加载。setup 合并配置时会移除旧的 `execution.on_backend_switch`、`execution.on_connector_switch` 字段及其白名单和补全提示。两个旧字段均只接受历史值 `reset` 和 `reinitialize_policy`，其他值会中止迁移。setup 将改写前的本地配置保存在 `.setup/backups/<批次>/`。
 
 ## RC 与 SDK 0.20
 

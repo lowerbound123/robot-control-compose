@@ -5,7 +5,7 @@ import pytest
 
 from rc_policy_sdk.tables import table_document_text
 from robot_control.terminal_commands import TerminalCommandRouter
-from test_controller import setup_controller, until
+from controller_helpers import until
 
 
 @pytest.mark.parametrize('line', ['status', 'policy list', 'connector status', 'record status', 'connector list'])

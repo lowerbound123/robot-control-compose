@@ -41,7 +41,7 @@ def test_docker_command_cancels_inflight_cli_promptly(tmp_path,monkeypatch):
 def test_down_preserves_stopped_controller_exit_code(tmp_path,monkeypatch):
     import compose_project
     import robot_control.runtime_manager as module
-    from test_runtime_manager import manager
+    from runtime_helpers import manager
     runtime,engine=manager(tmp_path)
     (tmp_path/'.setup').mkdir();(tmp_path/'.setup/runtime.json').write_text(json.dumps({**runtime.context,'version':3}))
     engine.containers['rc']={'Id':'rc','Config':{'Labels':{'com.docker.compose.project':'base','com.docker.compose.service':'robot-control'}},
@@ -89,7 +89,7 @@ def test_recovery_reclaims_verified_shm_only_in_original_namespace(tmp_path,monk
         except posix_ipc.ExistentialError:pass
 
 
-from test_controller import setup_controller, ready
+from controller_helpers import ready
 
 
 def test_exit_failure_is_bounded_and_reports_nonzero(setup_controller):
@@ -129,7 +129,7 @@ def test_prepare_accepts_prepared_local_image_without_registry_pull(tmp_path,mon
 
 def test_anchor_restart_in_same_container_is_a_new_ipc_generation(tmp_path):
     from robot_control.runtime_manager import ComposeRuntimeManager,BlockedInfrastructure
-    from test_runtime_manager import manager
+    from runtime_helpers import manager
     runtime,engine=manager(tmp_path)
     for identity,service,ipc,started in [('anchor','ipc-anchor','shareable','2026-01-01T00:00:02Z'),
                                         ('rc','robot-control','container:anchor','2026-01-01T00:00:01Z')]:

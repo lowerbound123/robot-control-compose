@@ -2,7 +2,7 @@ import copy
 import json
 import pytest
 
-from test_example_controller import example_rc, ROOT
+from example_helpers import ROOT
 from project_templates import copy_templates
 
 
@@ -69,7 +69,6 @@ def test_chain_configure_changes_only_target_and_refreshes_execution(example_rc)
 @pytest.mark.parametrize('setting,value', [('params.message', 'paused-after-publish'), ('execution.mode', 'async')])
 def test_pause_after_config_publish_is_not_overwritten_by_success_result(example_rc, monkeypatch, setting, value):
     import threading
-    from test_controller import until
     rc = example_rc
     published, finish = threading.Event(), threading.Event()
     original = rc._run_configure
@@ -99,10 +98,16 @@ def test_example_export_is_cached_and_saved_without_changing_other_instances(exa
     rc = example_rc
     path = rc.registry.directory / 'example' / 'main.py'
     path.write_text(path.read_text() + '''
-def export_config(context, config):
-    data = {"message": config["params"]["message"]}
-    return {"policy": config, "settings": {"model_config": data},
-            "files": [{"path": "model.json", "data": data}]}
+from dataclasses import replace
+
+_Base = Policy
+class Policy(_Base):
+    capabilities = replace(_Base.capabilities, export_config=True)
+
+    def export_config(self, config):
+        data = {"message": config["params"]["message"]}
+        return {"policy": config, "settings": {"model_config": data},
+                "files": [{"path": "model.json", "data": data}]}
 ''')
     copy_templates(ROOT / 'policy/example_chain', rc.registry.directory / 'example_chain')
     command(rc, 'policy switch example_chain')
@@ -153,7 +158,7 @@ def test_scheduling_shortcuts_change_only_the_active_chain_head(example_rc):
 
 @pytest.mark.parametrize('mode', ['async', 'sync'])
 def test_running_mode_edit_waits_for_inflight_and_keeps_execution_context(example_rc, mode):
-    from test_controller import until
+    from controller_helpers import until
     rc = example_rc
     command(rc, 'policy example config set params.inference_delay_s 0.15')
     command(rc, 'policy example config set execution.mode ' + ('sync' if mode == 'async' else 'async'))
@@ -170,7 +175,7 @@ def test_running_mode_edit_waits_for_inflight_and_keeps_execution_context(exampl
 
 
 def test_chain_passthrough_keeps_marker_source_and_reports_confirmed_counts(example_rc):
-    from test_controller import until
+    from controller_helpers import until
     rc = example_rc
     path = rc.registry.directory / 'example' / 'main.py'
     path.write_text(path.read_text() + '''

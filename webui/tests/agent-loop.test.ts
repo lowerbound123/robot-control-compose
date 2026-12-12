@@ -66,6 +66,20 @@ it('stops after a lost write, never asking the model to retry', async () => {
   expect(decide).toHaveBeenCalledTimes(1)
 })
 
+it('keeps the submit-time control identity through lazy loading and camera capture', async () => {
+  for (const duringLoad of [true, false]) {
+    const { g, executor } = environment()
+    const initialStatus = { ...g.state }
+    if (duringLoad) g.state.control_epoch++
+    const decide = vi.fn()
+    const readFrames = vi.fn(async () => { g.state.generation++; return [] })
+    await expect(runAgent({ config, input: '看看头部相机画面', gateway: g, executor, history: [],
+      initialStatus, readFrames, decide })).rejects.toThrow(/控制代次/)
+    expect(readFrames).toHaveBeenCalledTimes(duringLoad ? 0 : 1)
+    expect(decide).not.toHaveBeenCalled()
+  }
+})
+
 it('rejects stale final answers and late tool choices after cancellation', async () => {
   for (const cancel of [false, true]) {
     const { g, executor } = environment(), signal = new AbortController()

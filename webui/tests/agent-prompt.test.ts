@@ -6,8 +6,8 @@ import { fixtureGateway, finalDecision } from './agent-fixtures'
 
 it('supplies complete live descriptions, grammar and only bounded ended conversation', async () => {
   const snapshot = await discoverCapabilities(fixtureGateway())
-  const history = Array.from({ length: 9 }, (_, i) => ({ input: `任务${i}`, message: `结果${i}`, status: '已完成', outcome: 'success', reasoning: 'SECRET-THINKING' }))
-  history.push({ input: '正在生成', message: '', status: '', outcome: 'running', reasoning: '' })
+  const history = Array.from({ length: 9 }, (_, i) => ({ runId: snapshot.status.run_id, input: `任务${i}`, message: `结果${i}`, status: '已完成', outcome: 'success', reasoning: 'SECRET-THINKING' }))
+  history.push({ runId: snapshot.status.run_id, input: '正在生成', message: '', status: '', outcome: 'running', reasoning: '' })
   const selected = recentConversation(history)
   expect(selected).toHaveLength(6)
   expect(selected[0].input).toBe('任务3')
@@ -70,4 +70,18 @@ it('bases policy result waiting on the active policy capabilities and defaults c
   expect(instructions).toContain('timeout_s=0 仍会创建业务等待任务')
   expect(instructions).toContain('归还操作回执')
   expect(instructions).not.toContain('明确要求运行后 return_and_wait')
+})
+
+it('scopes prior turns to this RC run and exposes only the current visual inputs and budget', async () => {
+  const snapshot = await discoverCapabilities(fixtureGateway())
+  const ended = { input: '查状态', message: '已暂停', status: 'succeeded', outcome: 'success' }
+  const body = buildAgentRequest({ llm: true, enabled: true, model: 'test', timeout_s: 30 }, {
+    snapshot, input: '看头部画面', finalOnly: true, exchanges: [],
+    frames: [{ camera: 'head', url: 'data:image/jpeg;base64,AA==' }],
+    history: [{ ...ended, runId: 'previous-rc', input: 'old command' }, { ...ended, input: 'unbound' },
+      { ...ended, runId: snapshot.status.run_id }],
+  })
+  const context = JSON.parse(String(body.messages[1].content))
+  expect(context).toMatchObject({ tool_calls_remaining: 0, attached_cameras: ['head'], recent_conversation: [ended] })
+  expect(JSON.stringify(body)).not.toContain('old command')
 })

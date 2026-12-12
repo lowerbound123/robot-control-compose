@@ -1,6 +1,6 @@
 """Explicit action and control results from a successful step."""
 from dataclasses import dataclass
-from .actions import ActionChunk, normalize_actions
+from .actions import ActionChunk, normalize_actions, validate_action_modes
 
 
 @dataclass(frozen=True)
@@ -40,10 +40,14 @@ class PolicyResult:
 def validate_result(result, control_mode='qpos', *, defer_action_transition=False):
     if not isinstance(result, PolicyResult):
         raise TypeError('step must return PolicyResult (Policy API v2)')
-    chunk = normalize_actions(result.chunk, control_mode)
+    # Construction already validates and copies the chunk. Only the receiving
+    # session's execution mode and transition permission remain to check.
+    checked = PolicyResult(result.chunk, result.control)
+    chunk = checked.chunk
+    validate_action_modes(chunk.modes, control_mode)
     if chunk.transition is not None and not defer_action_transition:
         raise ValueError('action_transition was not enabled for this call')
-    return PolicyResult(chunk, result.control)
+    return checked
 
 
 def merge_control(left, right):

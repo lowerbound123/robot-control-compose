@@ -25,3 +25,7 @@ def connector_config(config, *, source='mock', device=None):
     config['connectors'] = {'body': {'source': source, 'config': str(device) if device else 'devices/default.yaml.example'}}
     config['robot'] = {'connector': 'body'}
     return config
+
+
+def manifest():
+    return {"schema_version": 3, "id": "hold",  "execution": {"mode": "async", "call_every_actions": 2, "control_mode": "qpos"}, "params": {"nested": {"value": 1}}, "hot_reloadable": ["params.nested.value"]}

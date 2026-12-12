@@ -4,6 +4,7 @@ from __future__ import annotations
 from .secret_config import public_value, public_message, reject_secret_edit
 
 import copy
+from contextlib import ExitStack
 from dataclasses import replace
 import json
 import os
@@ -14,12 +15,15 @@ import sys
 import threading
 import time
 import uuid
+import weakref
 from collections import deque
 from dataclasses import asdict, dataclass
+from itertools import count
 from pathlib import Path
 
 from rc_policy_sdk.images import ImagePool
 
+from . import shutdown
 from .lifecycle_service import StagePort
 from .lifecycle_types import (ControlFence, MemberBinding, DeploymentRequest, DeploymentResult, PrepareGroup,
                               ReadyGroup, Stage, ConnectorPrepare)
@@ -41,6 +45,7 @@ from .recording_control import RecordingControl
 from .connector_lifecycle import ConnectorLifecycle
 from .connector_control import ConnectorControl
 from .connector import ConnectorUnavailable, ImagesPending
+from .telemetry import CAMERAS
 from .scheduling import ControlSchedule, prepare_control_threads
 from rc_policy_sdk.commands import BUILTIN_COMMANDS
 from .help_content import builtin_help
@@ -55,6 +60,7 @@ from rc_policy_sdk.control import control_requests
 
 
 HELP = help_text(builtin_help())
+_SNAPSHOT_PENDING = object()
 
 
 from .policy_monitors import PolicyMonitors
@@ -91,11 +97,13 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
         self._wake = threading.Event()
         self._commands = queue.Queue()
         self._urgent = queue.Queue()
+        self._admission_order = count(1)
+        self._last_pause_order = 0
         self._jobs = queue.Queue()
         self._results = queue.Queue()
         self._stages = StagePort(self._results, self._wake)
         self._owned = set()
-        self._confirmed_closed = set()
+        self._confirmed_closed = weakref.WeakSet()
         self._owned_lock = threading.RLock()
         self._thread = None
         self._manager = None
@@ -136,6 +144,7 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
         self._event_seq = 0
         self._event_history = deque(maxlen=10000)
         self._pool = ImagePool()
+        self._pool_wait = None
         self.run_id = uuid.uuid4().hex[:12]
         self.outputs = self.root / self.config["outputs_directory"]
         self.runtime = runtime_manager
@@ -156,7 +165,7 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
         self._runtime_groups = {}
         self._bind_connector_runtime(self.robot.raw)
         self._recovery = (self.runtime.state_dir.parent if self.runtime else self.outputs) / 'recovery'
-        self._external = ExternalResources(self._pool, self._recovery / f'{self.run_id}.json',
+        self._external = ExternalResources(self._pool, self._recovery / f'{self.run_id}.json', on_log=self._emit,
                                            deployment_id=self.runtime.context['deployment_id'] if self.runtime else None)
         self._observation_serial = 0
         self._observe_inflight = None
@@ -270,20 +279,7 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
                 self._thread.start()
             except Exception:
                 self.exit_code = 1
-                self._stop.set()
-                self._close_record_auto(self._cleanup_deadline())
-                if self._manager is not None and self._manager.is_alive():
-                    self._jobs.put(None)
-                    self._manager.join(5)
-                try:
-                    self.robot.close()
-                    self._external.close()
-                    self._pool.close()
-                finally:
-                    self._performance.close(self._cleanup_deadline())
-                    self._recorder.shutdown(self._cleanup_deadline())
-                    self._state = "stopped"
-                    self.done.set()
+                shutdown.close_unstarted(self)
                 raise
 
     def close_unstarted(self):
@@ -291,16 +287,7 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
         with self._lock:
             if self._thread is not None:
                 raise RuntimeError("running controller must be closed through exit")
-            self._stop.set()
-            self._close_record_auto(self._cleanup_deadline())
-            try:
-                self.robot.close()
-                self._external.close()
-                self._pool.close()
-            finally:
-                self._performance.close(self._cleanup_deadline())
-                self._state = "stopped"
-                self.done.set()
+            shutdown.close_unstarted(self)
 
     @staticmethod
     def _is_read_command(line):
@@ -314,18 +301,18 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
     def _query(self, line):
         if line.strip() == 'connector list':
             return self.connector_profiles.list()
+        words = shlex.split(line)
+        if words == ["policies"]:
+            return self.registry.list()
+        if words and words[0] == 'help' and len(words) in (1, 2):
+            return HELP if len(words) == 1 else self.local_help(words[1])
         with self._lock:
-            words = shlex.split(line)
             if self._is_global_read(words):
                 return self._query_global(words)
             if words == ["status"]:
                 return self.status()
             if words == ['connector', 'status']:
                 return self.connector_status()
-            if words == ["policies"]:
-                return self.registry.list()
-            if words and words[0] == 'help' and len(words) in (1, 2):
-                return HELP if len(words) == 1 else self.local_help(words[1])
             if words == ['record', 'status']:
                 return self._record_status()
             if words == ["show", "rc"]:
@@ -392,16 +379,17 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
             self._tui_batches.interrupt()
 
     def _submit(self, line: str, *, origin="tui", policy_arguments=None, mcp_tool=None, expected_control=None, batch_id=None, parsed=None, display_line=None):
-        if self.done.is_set():
-            if origin == "tui" and line.strip() in ("exit", "quit"):
-                return
-            raise RuntimeError("controller is stopped")
         if origin not in ("tui", "mcp") or not isinstance(line, str):
             raise ValueError("invalid command origin or line")
         command = line.strip()
         if not command:
             return
-        with self._lock:
+        with ExitStack() as admission:
+            admission.enter_context(self._lock)
+            if self.done.is_set():
+                if origin == "tui" and command in ("exit", "quit"):
+                    return
+                raise RuntimeError("controller is stopped")
             if batch_id is not None:
                 if origin != 'tui' or self._tui_batches.active != batch_id:
                     raise ValueError('invalid text batch source')
@@ -438,7 +426,7 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
             if origin == 'mcp' and not readonly:
                 tool = mcp_tool or (command if command in ('take', 'return') else 'record' if recording else 'command')
                 observer = self._mcp_operation_logger(tool, {'line': command})
-            identity = self.operations.create(display_line or command, observer=observer)
+            identity = self.operations.create(display_line or command, observer=observer, batch_child=batch_id is not None)
             if words and words[0] == 'retry-reload':
                 self._queue_reload_retry(identity, command, words, origin=origin, expected_control=expected_control)
                 return identity
@@ -450,18 +438,19 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
                     self._commands.put(ControlRequest(identity, command, origin, self._control_epoch))
                     self._wake.set()
                     return identity
-                try:
-                    result = self._query_parsed(parsed) if parsed is not None else self.local_help(words[1] if len(words) == 2 else None) if local_help else self._query(command)
-                    self.operations.update(identity, "succeeded", result=result)
-                    help_document = (result.get('help_document') if parsed is not None
-                        and parsed.kind in ('help', 'policy_help') and isinstance(result, dict) else None)
-                    if help_document is not None:
-                        self._emit_command(result['help'], help_document=help_document)
-                    else:
-                        self._emit_query_result(command, result)
-                except Exception as exc:
-                    self.operations.update(identity, "failed", error=exc)
-                    self._emit_command(f"命令失败：{exc}", "error")
+                catalog_read = (parsed.kind in ('policy_help', 'policy_list') if parsed is not None
+                                else local_help or words == ['policies'] or words[:1] == ['help'])
+                if catalog_read:
+                    if batch_id is not None:
+                        # Batches are advanced by the locked control loop. Mark
+                        # this child started before handing its read to a thread.
+                        self.operations.update(identity, 'running')
+                        threading.Thread(target=self._finish_read_command,
+                            args=(identity, command, parsed, words, local_help),
+                            name='rc-batch-query', daemon=True).start()
+                        return identity
+                    admission.close()
+                self._finish_read_command(identity, command, parsed, words, local_help)
                 return identity
             if words and parsed is not None and parsed.kind == "policy_command":
                 try:
@@ -506,7 +495,9 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
                     self._operation['cancel'].set()
                 self._return_requested = True
                 self._return_operation = identity
-            request = ControlRequest(identity, command, origin, self._control_epoch,
+            order = (self._tui_batches.batches[batch_id].admission_order if batch_id is not None
+                     else next(self._admission_order))
+            request = ControlRequest(identity, command, origin, self._control_epoch, admission_order=order,
                                      expected_control=copy.deepcopy(expected_control), parsed=parsed)
             urgent = command in {"exit", "quit", "pause", "take", "return"}
             target = self._urgent if urgent else self._commands
@@ -514,10 +505,36 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
             self._wake.set()
             return identity
 
+    def _finish_read_command(self, identity, command, parsed, words, local_help):
+        try:
+            if parsed is not None:
+                result = self._query_parsed(parsed)
+            elif local_help:
+                result = self.local_help(words[1] if len(words) == 2 else None)
+            else:
+                result = self._query(command)
+            with self._lock:
+                if self.done.is_set():
+                    return  # Shutdown already settled the outstanding receipt.
+                self.operations.update(identity, "succeeded", result=result)
+                help_document = (result.get('help_document') if parsed is not None
+                    and parsed.kind in ('help', 'policy_help') and isinstance(result, dict) else None)
+                if help_document is not None:
+                    self._emit_command(result['help'], help_document=help_document)
+                else:
+                    self._emit_query_result(command, result)
+        except Exception as exc:
+            with self._lock:
+                if not self.done.is_set():
+                    self.operations.update(identity, "failed", error=exc)
+                    self._emit_command(f"命令失败：{exc}", "error")
+
     def submit_direct(self, steps, *, clear_queue=False, tool_name='send_command', expected_control=None):
         with self._lock:
             self._check_expected_control(expected_control)
             self._require_mcp()
+            if self._rejection_drain is not None:
+                raise RuntimeError('等待已提交动作回执及新反馈')
             if self._connector_failures or not self._connected or self._operation is not None or self._motion is not None or self._stop.is_set():
                 raise RuntimeError("busy: robot connection or lifecycle operation")
             if self._publish_fault:
@@ -528,29 +545,34 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
                        'clear_queue': clear_queue, 'first_step': steps[0].text if steps else None}
             identity = self.operations.create("direct motion", observer=self._mcp_operation_logger(tool_name, details))
             self._commands.put(ControlRequest(identity, "direct", "mcp", self._control_epoch, tuple(steps), clear_queue,
+                                              admission_order=next(self._admission_order),
                                               expected_control=copy.deepcopy(expected_control)))
             self._wake.set()
             return identity
 
     def _cancel_direct(self, reason):
         self.direct.cancel(reason)
-        # A priority interrupt also cancels requests still awaiting dispatch,
-        # not just steps already installed in the direct motion queue.
-        retained = []
-        while True:
-            try:
-                request = self._commands.get_nowait()
-            except queue.Empty:
-                break
-            if request.line == "direct" and request.origin == "mcp" and request.policy_name is None:
-                self.operations.update(request.operation_id, "cancelled", error=reason)
+        self._cancel_queued(lambda request: request.is_direct_motion, reason)
+
+    def _cancel_queued(self, matches, reason):
+        # All queue access is under the control lock. Restore FIFO order before
+        # publishing any receipts, since observers can submit new requests.
+        cancelled = []
+        for _ in range(self._commands.qsize()):
+            request = self._commands.get_nowait()
+            if matches(request):
+                cancelled.append(request.operation_id)
             else:
-                retained.append(request)
-        for request in retained:
-            self._commands.put(request)
+                self._commands.put(request)
+        for identity in cancelled:
+            self.operations.update(identity, "cancelled", error=reason)
 
     def _dispatch(self, request):
         identity = request.operation_id
+        # A batch may only reach this row after an intervening pause.
+        if request.superseded_by_pause(self._last_pause_order):
+            self.operations.update(identity, "cancelled", error="cancelled by pause")
+            return
         if not self._tui_batches.claim_child(identity):
             return
         try:
@@ -564,6 +586,9 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
         policy_wait = request.origin == 'mcp' and request.policy_name is None and request.line == 'return_and_wait'
         try:
             self._check_expected_control(request.expected_control)
+            if (self._rejection_drain is not None and not self.is_read_command(request.line)
+                    and request.line not in ('pause', 'exit', 'quit', 'take')):
+                raise RuntimeError('等待已提交动作回执及新反馈')
             if policy_wait and (
                     self._policy_wait is None or self._policy_wait['handoff_operation_id'] != identity):
                 return  # An earlier urgent intervention cancelled the reservation.
@@ -607,6 +632,10 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
                 return
             word = request.line.split(maxsplit=1)[0]
             previous_motion = self._motion
+            if request.line == "pause" and request.admission_order is not None:
+                self._last_pause_order = max(self._last_pause_order, request.admission_order)
+                self._cancel_queued(lambda queued: queued.superseded_by_pause(self._last_pause_order),
+                                    "cancelled by pause")
             result = self._begin_policy_wait() if policy_wait else self._command(request.line)
             if self._operation is not None and self._operation.get("public_id") == identity:
                 return
@@ -684,7 +713,6 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
 
     def capture_snapshot(self):
         """Capture cached feedback and retain immutable frames for background I/O."""
-        from .telemetry import CAMERAS
         if hasattr(self.robot, 'wait_images'): self.robot.wait_images()
 
         with self._lock:
@@ -729,9 +757,7 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
         self.buffer.invalidate()
         self._last_action_request = None
         self._needs_request = True
-        if self._motion is not None:
-            self.operations.update(self._motion.get("public_id"), "cancelled", error=f"motion interrupted: {state}")
-        self._motion = None
+        self._interrupt_motion("cancelled", f"motion interrupted: {state}")
         if self.limiter.previous is not None:
             self._hold = self.limiter.previous.copy()
         self._state = state
@@ -776,71 +802,7 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
         return self._shutdown_deadline if self._shutdown_deadline is not None else time.monotonic() + self.config.get('timeouts', {}).get('shutdown_s', 115)
 
     def _close_worker(self, worker, deadline=None, *, handles=None):
-        if worker is None:
-            return
-        from .runtime_manager import remaining, BlockedCleanup
-        deadline = deadline if deadline is not None else self._cleanup_deadline()
-        owners = tuple(worker.member_workers().values()) if hasattr(worker, 'member_workers') else (worker,)
-        handles = self._runtime_groups.get(worker, ()) if handles is None else handles
-        for owner in owners:
-            self._external.begin_close(owner, deadline=deadline)
-        forced = False
-        sdk_error = None
-        try:
-            if self.runtime:
-                # Reserve container/external fallback time inside the same total budget.
-                sdk_deadline = min(deadline - min(15, remaining(deadline)/2),
-                                   time.monotonic() + self.config.get('timeouts', {}).get('release_s', 30) + 6)
-                forced = worker.close(deadline=sdk_deadline)
-            else:
-                forced = worker.close()
-        except Exception as exc:
-            sdk_error = exc
-            forced = True
-        if forced:
-            self.exit_code = 1
-            if self.runtime:
-                self.runtime.cleanup_forced = True
-                for handle in handles:
-                    handle.cleanup_forced = True
-                    self.runtime._save(handle)
-        if self.runtime:
-            self.runtime.phase = 'STOPPING'
-            failures = []
-            for handle in handles:
-                try:
-                    proof = self.runtime.stop_and_remove(handle, deadline)
-                    worker.accept_exit_proof(proof)
-                    forced |= proof.forced
-                except Exception as exc:
-                    failures.append(str(exc))
-            if failures:
-                self.runtime.phase = 'BLOCKED_CLEANUP'
-                raise BlockedCleanup('; '.join(failures))
-        elif sdk_error:
-            raise sdk_error
-        if getattr(worker, 'has_readers', worker.alive):
-            raise BlockedCleanup('policy readers remain; cannot reclaim images')
-        remote_forced = False
-        errors = []
-        for owner in owners:
-            try:
-                remote_forced |= self._external.close_worker(owner, deadline=deadline)
-            except Exception as exc:
-                errors.append(str(exc))
-        if errors:
-            if forced or remote_forced:
-                self.exit_code = 1
-            raise BlockedCleanup('; '.join(errors))
-        with self._owned_lock:
-            self._owned.discard(worker)
-            self._confirmed_closed.add(worker)
-        self._runtime_groups.pop(worker, None)
-        if forced or remote_forced:
-            self.exit_code = 1
-            if self.runtime:
-                self.runtime.cleanup_forced = True
-            self._emit(f'policy 强制清理已取得退出证明：{sdk_error or getattr(worker, "release_error", None) or "forced"}', 'warning')
+        shutdown.close_worker(self, worker, deadline, handles=handles)
 
     def _manager_loop(self):
         while True:
@@ -872,6 +834,8 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
                 result = DeploymentResult(request, job.get('ack_fence'), outcome, error)
             self._results.put(result)
             self._wake.set()
+            # Do not keep the previous deployment alive while waiting for work.
+            del job, request, result
 
     def _prepare_switch(self, job, *, invalid_infrastructure=False):
         cancel = job['cancel']
@@ -961,42 +925,13 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
             self._connect_initial_connector(job)
             return {"connected": True}
         if kind == "shutdown":
-            deadline = self._cleanup_deadline()
-            failures = []
-            try:
-                if self._record_reducer.close(deadline):
-                    failures.append('日志缩减进程需要强制清理')
-            except Exception as exc:
-                failures.append(str(exc))
-            with self._owned_lock:
-                workers = list(self._owned)
-            for worker in workers:
-                try:
-                    self._close_worker(worker, deadline)
-                except Exception as exc:
-                    failures.append(str(exc))
-            if self.runtime:
-                try:
-                    self.runtime.cleanup_owned(deadline, include_connectors=False)
-                except Exception as exc:
-                    failures.append(str(exc))
-            try:
-                self._save_globals(deadline)
-            except Exception as exc:
-                failures.append(f'global state 保存失败：{exc}')
-            try:
-                self._close_globals(deadline, reclaim=not failures)
-            except Exception as exc:
-                failures.append(f'global state 清理失败：{exc}')
-            if failures:
-                from .runtime_manager import BlockedCleanup
-                raise BlockedCleanup("；".join(failures))
+            shutdown.stop_policies(self, self._cleanup_deadline())
             return {}
         if kind == "unload":
             self._close_worker(job["worker"])
             return {}
         if kind == "close_robot":
-            self._close_connectors(deadline=self._cleanup_deadline())
+            shutdown.stop_devices(self, self._cleanup_deadline())
             return {}
         if kind == "reset_context":
             worker = job['worker']
@@ -1053,12 +988,14 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
         self._results.put({'type':'switch_empty', 'id':job['id']})
         self._wake.set()
         if job.get("reset", False):
-            complete = threading.Event()
-            self._results.put({"type": "switch_reset", "id": job["id"], "complete": complete})
+            reset = {"type": "switch_reset", "id": job["id"], "complete": threading.Event()}
+            self._results.put(reset)
             self._wake.set()
-            while not complete.wait(0.05):
+            while not reset["complete"].wait(0.05):
                 if cancel.is_set():
                     raise RuntimeError("切换 reset 已取消")
+            if reset.get("error"):
+                raise RuntimeError(reset["error"])
         if cancel.is_set():
             raise RuntimeError("policy 初始化已取消")
         timeouts = self.config.get("timeouts", {})
@@ -1271,7 +1208,8 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
             if result["type"] == "switch_reset":
                 if self._stop.is_set() or job["cancel"].is_set():
                     continue
-                self._motion = {"target": finite_qpos(self._reset_qpos), "complete": result["complete"], "source": "reset"}
+                self._motion = {"target": finite_qpos(self._reset_qpos), "source": "reset",
+                                "switch": result, "public_id": job.get("public_id")}
                 self._state = "moving"
                 continue
             # The manager retains its last job while waiting for more work.
@@ -1301,13 +1239,9 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
                     self.exit_code = 1
                     self._shutdown_failed = True
                     emit(f"退出清理未完成：{result['error']}；保留恢复账本和未确认图像，宿主 down 可继续收尾", 'error')
-                    self._connected = False
-                    self._state = 'closing_robot'
-                    self._operation_start('close_robot')
-                else:
-                    self._connected = False
-                    self._state = "closing_robot"
-                    self._operation_start("close_robot")
+                self._connected = False
+                self._state = 'closing_robot'
+                self._operation_start('close_robot')
                 continue
             if job["kind"] == "close_robot":
                 if result.get("error"):
@@ -1607,12 +1541,29 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
         observation = self.robot.read_state()
         images = self.robot.read_images()
         if perf: perf.mark('rc.snapshot_cache_read')
-        published = {}
-        for name, (image,timestamp) in images.items():
-            if self._pool.publish(name,image,timestamp):
-                published[name] = (image,timestamp)
+        # acquire() selects the latest publication per camera. An omitted or
+        # busy camera would otherwise silently contribute an older pool slot.
+        missing = set(CAMERAS) - images.keys()
+        if missing:
+            raise RuntimeError(f"required camera images missing: {', '.join(sorted(missing))}")
+        for name, (image, timestamp) in images.items():
+            if not self._pool.publish(name, image, timestamp):
+                now = time.monotonic()
+                epoch = (self.robot.generation, self.buffer.generation)
+                timeout = (getattr(self.robot, 'config', None) or {}).get('camera_timeout_s', 2.)
+                if self._pool_wait is None or self._pool_wait[0] != epoch:
+                    self._pool_wait = (epoch, now)
+                    self._emit(f'RC 图像池 {name} 无空闲槽位，跳过本次观测，等待读者释放', 'warning')
+                elapsed = now - self._pool_wait[1]
+                if perf:
+                    self._performance.emit('rc.snapshot', trace=perf, outcome='skipped', reason='image_pool_full',
+                                           camera=name, image_timestamp=timestamp, wait_s=elapsed)
+                if elapsed >= timeout:
+                    raise RuntimeError(f'RC 图像池持续无空闲槽位，等待 {name} 超过 {timeout:g} 秒')
+                raise ImagesPending(f'RC image pool full: {name}')
+        self._pool_wait = None
         lease = self._pool.acquire()
-        recording_images = self._record_frames.select(published, lease.descriptors,
+        recording_images = self._record_frames.select(images, lease.descriptors,
             epoch=(self.robot.generation, self._pool.pool_id))
         if perf: perf.mark('rc.snapshot_images_published')
         self._observation_serial += 1
@@ -1662,7 +1613,9 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
         try:
             snapshot = self._snapshot()
         except ImagesPending:
-            return None
+            # None allows prediction to take its own snapshot when observe
+            # is disabled. A pending snapshot skips both callbacks this tick.
+            return _SNAPSHOT_PENDING
         observation,lease,runtime = snapshot
         record = self.registry.get(self._identity)
         request = {'request_id':self._observation_serial,'generation':self.buffer.generation,
@@ -1685,6 +1638,8 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
         return None
 
     def _submit_prediction(self, snapshot=None):
+        if snapshot is _SNAPSHOT_PENDING:
+            return
         perf = self._performance.trace('infer')
         if perf: perf.mark('rc.request_begin')
         if snapshot and snapshot[2]["consumed_actions"] != self.buffer.consumed:
@@ -1728,7 +1683,7 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
                 or self._return_requested or self._motion is not None
                 or self._operation is not None or self._inflight is not None
                 or self._worker is None or self._awaiting_member_retry()
-                or not getattr(self._worker, 'runnable', self._worker.alive)):
+                or not self._worker.runnable):
             return
         record = self.registry.get(self._identity)
         if (record.execution['mode'] != 'sync'
@@ -1742,12 +1697,14 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
         if self._release_gate is not None and not self._release_gate.is_set():
             return
         self._collect_observation()
+        if self._rejection_drain is not None:
+            return
         if (self._operation is not None and self._operation['kind'] == 'connector_switch'
                 and self._operation.get('prepared')):
             return
         if (self._worker is not None and self._operation is None and not self._stop.is_set()
                 and not self._awaiting_member_retry()
-                and not getattr(self._worker, 'runnable', self._worker.alive)):
+                and not self._worker.runnable):
             if self.control_owner == 'policy':
                 self._pause('fault', cancel_wait=False)
             else:
@@ -1851,7 +1808,7 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
             self._publish_fault = True
             raise
         if getattr(self.robot, 'asynchronous', False):
-            self._register_publication(identity, arm_targets(command, mode), attempt)
+            self._register_publication(identity, arm_targets(command, mode), attempt, is_hold)
         else:
             self._published_targets.update(arm_targets(command, mode))
         if perf:
@@ -1884,7 +1841,7 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
             self._publish_fault = True
             raise
         if getattr(self.robot, 'asynchronous', False):
-            self._register_publication(identity, commands, attempt)
+            self._register_publication(identity, commands, attempt, is_hold)
         else:
             self._published_targets.update(copy.deepcopy(commands))
         self._hold = self.limiter.previous.copy()
@@ -1938,7 +1895,7 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
         self.control_owner = "policy"
         self._control_epoch += 1
         self._pause("resuming", cancel_wait=False)
-        if self._connector_failures or not self._connected or self._retry_candidate is not None or self._worker is None or not getattr(self._worker, "runnable", self._worker.alive):
+        if self._connector_failures or not self._connected or self._retry_candidate is not None or self._worker is None or not self._worker.runnable:
             self._return_requested = False
             self._state = "paused"
             raise ValueError("control returned, but no runnable policy; switch a policy first")
@@ -1974,6 +1931,7 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
         if line == "return":
             return self._return_control()
         if line in {"exit", "quit"}:
+            self._shutdown_deadline = self._cleanup_deadline()
             self._cancel_direct("controller shutting down")
             self._stop.set()
             if self._operation is not None:
@@ -1985,7 +1943,9 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
             self._emit_command("退出：停止新操作，等待所有 policy 释放")
             return
         if line == "pause":
-            self._cancel_direct("cancelled by pause")
+            # Dispatch already settled older queued requests. Only stop
+            # direct steps that have actually been handed to the controller.
+            self.direct.cancel("cancelled by pause")
             if self._operation is not None:
                 self._operation["cancel"].set()
                 if not self._operation["launched"]:
@@ -2031,7 +1991,7 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
                 raise PermissionError("MCP 持有控制权；请先使用 mcp return")
             if not self._connected:
                 raise RuntimeError('connector 尚未连接；查看 connector status，离线时可执行 connector retry')
-            if self._retry_candidate is not None or self._worker is None or not getattr(self._worker, "runnable", self._worker.alive):
+            if self._retry_candidate is not None or self._worker is None or not self._worker.runnable:
                 if self._retry_candidate:
                     raise ValueError(f"请先执行 policy {self._retry_candidate.member.instance_id} retry")
                 raise ValueError("没有可运行的 policy，请 switch")
@@ -2059,47 +2019,24 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
             raise ValueError("未知命令或参数，请输入 help")
 
     def _finish_shutdown(self):
-        self._close_record_auto(self._cleanup_deadline())
-        self.policy_monitors.close(wait=False)
-        self._clear_finished_lease()
-        if self._observe_inflight and not self._shutdown_failed:
-            self._observe_inflight[1].release()
-            self._observe_inflight = None
-        self._external.close()
-        self._emit("policy 清理已结束；保留未确认读者的图像和恢复记录" if self._shutdown_failed else "policy 已退出；回收共享内存和通信")
-        self._connected = False
         try:
-            self._pool.close()
-            self._record_frames.clear()
-            if self.runtime and self._pool._bytes == 0:
-                self.runtime.forget_pool(self._pool.pool_id)
-        except OSError as exc:
+            shutdown.finish_services(self, self._cleanup_deadline())
+        except Exception as exc:
             self.exit_code = 1
-            self._emit(f"图像资源回收错误：{exc}", "error")
-        self._jobs.put(None)
-        self._manager.join(timeout=5)
-        if self._manager.is_alive():
-            raise RuntimeError("生命周期线程没有退出")
-        if self.runtime:
-            self.runtime.release()
-        self._state = "stopped"
-        self.operations.cancel_pending("controller stopped", exclude=(*self._exit_operations, *self._tui_batches.batches))
-        self._emit('控制与 policy 已退出；等待日志写入收尾')
-        final_entry = {'event':'rc.exit', 'time':format_log_time(time.time()), 'level':'info',
-            'exit_code':self.exit_code, 'exit_operations':list(self._exit_operations),
-            'message':("安全退出完成，退出码 0" if self.exit_code == 0 else
-                       f"退出完成，存在强制终止或清理错误，退出码 {self.exit_code}")}
-        if not self._performance.close(self._cleanup_deadline()):
-            self.exit_code = 1
-        if self._recorder.shutdown(self._cleanup_deadline(), final_entry=final_entry):
-            self.exit_code = 1
-        # Finish priority shutdown receipts after the cancellation batch, so
-        # a full queue cannot immediately prune the final exit acknowledgement.
-        for identity in self._exit_operations:
-            self.operations.update(identity, "succeeded" if self.exit_code == 0 else "failed", result={"exit_code": self.exit_code})
-        self._tui_batches.finish_shutdown()
-        self._emit("安全退出完成，退出码 0" if self.exit_code == 0 else f"退出完成，存在强制终止或清理错误，退出码 {self.exit_code}")
-        self.done.set()
+            self._emit(f"退出收尾失败：{exc}", "error")
+        finally:
+            # Complete exit receipts last, after ordinary cancellations. A
+            # failed cleanup must not restart the shutdown loop or strand CLI.
+            self._state = "stopped"
+            try:
+                for identity in self._exit_operations:
+                    self.operations.update(identity, "succeeded" if self.exit_code == 0 else "failed",
+                                           result={"exit_code": self.exit_code})
+                self._tui_batches.finish_shutdown()
+                self._emit("安全退出完成，退出码 0" if self.exit_code == 0 else
+                           f"退出完成，存在强制终止或清理错误，退出码 {self.exit_code}")
+            finally:
+                self.done.set()
 
     def _control_loop(self):
         with self._lock:
@@ -2155,7 +2092,9 @@ class RobotController(HumanCommandSupport, PolicyConfigurationSupport, Connector
                             self._pause("stopping")
                         if self._operation is None:
                             self._operation_start("shutdown")
-                    elif self._operation is None and not self._return_requested:
+                    # A take or another pause may precede a queued pause. Do
+                    # not let regular motion slip between priority requests.
+                    elif self._operation is None and not self._return_requested and self._urgent.empty():
                         try:
                             command = self._commands.get_nowait()
                         except queue.Empty:

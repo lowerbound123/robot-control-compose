@@ -13,7 +13,7 @@ import pytest
 from config_helpers import read_config
 from pi05_lift2_helpers import checkpoint_fixture
 from project_templates import copy_templates
-from test_qwen35_runtime import Model, images
+from chunk_helpers import Model, images
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT/'policy/pi05_lift2'

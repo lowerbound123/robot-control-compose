@@ -4,15 +4,15 @@ import shutil
 
 import numpy as np
 import pytest
-
 from config_helpers import read_config
 from history_helpers import ROOT, model_file
 from host_helpers import LocalPolicyProcess
-from qwen_helpers import wait
 from rc_policy_sdk.images import ImagePool
+from source_helpers import policy_case
+from worker_helpers import wait
 
 
-@pytest.fixture(params=['a2_optimized', 'a2_optimized_lift2'], ids=['a2_acone_worker', 'a2_lift2_worker'])
+@pytest.fixture(params=[policy_case('a2_optimized'), policy_case('a2_optimized_lift2')], ids=['a2_acone_worker', 'a2_lift2_worker'])
 def held_language_policy(tmp_path, request):
     source = ROOT / 'policy' / request.param
     directory = tmp_path / source.name
@@ -119,7 +119,7 @@ def test_fourth_result_crosses_worker_socket_before_language_finishes(tmp_path, 
 
 def test_async_rc_sends_fourth_chunk_while_language_is_held(tmp_path, held_language_policy):
     from robot_control.controller import RobotController
-    from test_qwen35_worker import ThreeCameraRobot, completed
+    from camera_robot_helpers import ThreeCameraRobot, completed
 
     directory, _ = held_language_policy
     rc = read_config(ROOT / 'configs/rc.mock.yaml.example')
@@ -164,8 +164,8 @@ def test_async_rc_sends_fourth_chunk_while_language_is_held(tmp_path, held_langu
 @pytest.mark.parametrize('mode,as_chain', [('close', False), ('tail', True)])
 def test_async_a2_fuses_at_rc_after_old_actions_were_sent(tmp_path, held_language_policy, monkeypatch, mode, as_chain):
     from robot_control.controller import RobotController
-    from test_chain_config import add_chain
-    from test_qwen35_worker import ThreeCameraRobot, completed
+    from chain_helpers import add_chain
+    from camera_robot_helpers import ThreeCameraRobot, completed
 
     directory, _ = held_language_policy
     path = directory / 'model.json'

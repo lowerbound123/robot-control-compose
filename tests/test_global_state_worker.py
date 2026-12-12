@@ -6,7 +6,7 @@ from rc_policy_sdk.images import ImagePool
 
 from robot_control.global_state import GlobalStateService
 from robot_control.process import PolicyProcess
-from test_host_transport import Host, wait_for
+from host_helpers import Host, wait_for
 
 
 SOURCE = '''

@@ -3,11 +3,11 @@ import io
 import threading
 
 import pytest
-from robot_control.log_tui import StructuredLog
+from controller_helpers import until
+from mcp_helpers import local_call, local_service as local_service
+from tui_helpers import wait_completion
 
-from test_controller import setup_controller as setup_controller, until
-from test_tui import wait_completion
-from test_mcp_local import local_service as local_service, local_call
+from robot_control.log_tui import StructuredLog
 
 
 @pytest.mark.asyncio

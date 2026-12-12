@@ -3,14 +3,18 @@ import json
 from contextlib import contextmanager
 
 import pytest
-
-from test_configure_protocol import POLICY, worker
-
+from configure_helpers import POLICY, worker
 
 EXPORT = '''
-def export_config(context, config):
-    return {"policy": config, "settings": {"model_config": {"amount": config["params"]["amount"]}},
-            "files": [{"path": "model.json", "data": {"amount": config["params"]["amount"]}}]}
+from dataclasses import replace
+
+_Base = Policy
+class Policy(_Base):
+    capabilities = replace(_Base.capabilities, export_config=True)
+
+    def export_config(self, config):
+        return {"policy": config, "settings": {"model_config": {"amount": config["params"]["amount"]}},
+                "files": [{"path": "model.json", "data": {"amount": config["params"]["amount"]}}]}
 '''
 
 

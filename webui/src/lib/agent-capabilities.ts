@@ -1,6 +1,6 @@
 import Ajv2020 from 'ajv/dist/2020'
 import type { ValidateFunction } from 'ajv'
-import { isStatus, sameControl, type Payload, type RcGateway, type RcStatus } from './commands'
+import { isPayload as object, isStatus, sameControl, type Payload, type RcGateway, type RcStatus } from './commands'
 import type { CameraFrame } from './camera-request'
 import type { CameraId } from './camera/types'
 
@@ -23,7 +23,7 @@ const excluded = new Set(['tui_command', 'cancel_tui_command'])
 const managedFields = new Set(['expected_control', 'wait', 'timeout_s', 'include_images', 'cameras', 'image_quality'])
 const ajv = new Ajv2020({ strict: false, strictNumbers: true, allErrors: true, coerceTypes: false, removeAdditional: false, addUsedSchema: false })
 const validators = new Map<string, ValidateFunction>()
-export const object = (value: unknown): value is Payload => !!value && typeof value === 'object' && !Array.isArray(value)
+export { object }
 function validator(schema: Payload) {
   const key = JSON.stringify(schema)
   if (!validators.has(key)) {

@@ -10,6 +10,23 @@ from rc_policy_sdk.outbox import PriorityOutbox
 from rc_policy_sdk.wire import encode_message, receive_message, send_message
 from rc_policy_sdk.performance import trace
 
+from .lifecycle_service import deadline_lock
+
+
+class _CleanupChannel:
+    """Refresh the remaining budget even between fragments of a single frame."""
+    def __init__(self, connection, remaining):
+        self.connection = connection
+        self.remaining = remaining
+
+    def sendall(self, data):
+        self.connection.settimeout(self.remaining())
+        self.connection.sendall(data)
+
+    def recv(self, size):
+        self.connection.settimeout(self.remaining())
+        return self.connection.recv(size)
+
 
 class HostClient:
     _clients = weakref.WeakValueDictionary()
@@ -109,11 +126,13 @@ class HostClient:
             return self.outbox.put_monitor(message['session_id'], framed)
 
     def request(self, kind, *, timeout, **payload):
-        with self.condition:
+        if kind == 'list_paths':
+            timeout = min(timeout, 1.)
+        deadline = time.monotonic() + timeout
+        with deadline_lock(self.condition, deadline):
             self.serial += 1
             identity = self.serial
             if kind == 'list_paths':
-                timeout = min(timeout, 1.)
                 while len(self._path_rpcs) >= 2:
                     old = next(iter(self._path_rpcs))
                     self._path_rpcs.pop(old)
@@ -131,7 +150,6 @@ class HostClient:
                     self.outbox.put_monitor('path-completion', self._path_request_marker)
                 else:
                     self.enqueue(packet)
-                deadline = time.monotonic() + timeout
                 while identity not in self.results:
                     if self.failure or self.closed: raise RuntimeError(self.failure or 'host disconnected')
                     if identity not in self._pending_rpcs:
@@ -215,9 +233,11 @@ class HostClient:
             proof = self.request('stop', timeout=left(), **payload)
         except (OSError, RuntimeError, TimeoutError):
             # Discard queued load/dispatch before opening a cleanup-only connection.
-            self.disconnect()
-            with socket.socket(socket.AF_UNIX) as rescue:
-                rescue.settimeout(left()); rescue.connect(self.path)
+            self.disconnect(deadline=deadline)
+            with socket.socket(socket.AF_UNIX) as connection:
+                connection.settimeout(left())
+                connection.connect(self.path)
+                rescue = _CleanupChannel(connection, left)
                 info = self._hello(rescue, require_healthy=False)
                 if info['host_instance_id'] != self.instance_id:
                     raise RuntimeError('host restarted; old readers cannot be confirmed')
@@ -228,10 +248,12 @@ class HostClient:
         if not proof.get('cleanup_confirmed') or proof.get('host_instance_id') != self.instance_id:
             raise RuntimeError('missing runtime exit proof')
         for member in list(self.members.values()): member._confirm_closed(proof)
-        self.disconnect()
+        self.disconnect(deadline=deadline)
         return proof['forced']
 
-    def disconnect(self):
+    def disconnect(self, *, deadline=None):
+        if deadline is None:
+            deadline = time.monotonic() + 3
         self._heartbeat_stop.set()
         with self.condition:
             self.closed = True
@@ -245,4 +267,7 @@ class HostClient:
         except queue.Full: pass
         self.connection.close()
         for thread in self.threads:
-            if thread is not threading.current_thread(): thread.join(1)
+            if thread is not threading.current_thread():
+                thread.join(max(0., deadline - time.monotonic()))
+                if thread.is_alive():
+                    raise TimeoutError(f'{thread.name} did not stop before cleanup deadline')

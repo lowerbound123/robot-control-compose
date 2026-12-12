@@ -8,9 +8,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 QWEN = {"qwen35_single", "qwen35_twostage"}
-HISTORY = {"qwen35_history", "qwen35_history_lift2"}
 A2 = {"a2_optimized", "a2_optimized_lift2"}
-LLM = {"llm_direction", "llm_failure"}
 OPENWAM = {"openwam_maas_acone", "openwam_maas_lift2"}
 SAGE = {"sage_maas", "sage_maas_lift2"}
 POLICIES = {path.parent.name for path in (ROOT / 'policy').glob('*/main.py')}
@@ -25,28 +23,26 @@ def suite(policies, interface):
         if not matches:
             raise ValueError(f"未找到回归用例：{pattern}")
         paths.update("tests/" + path.name for path in matches
-                     if (policies & HISTORY or not path.name.startswith("test_qwen35_history_"))
-                     and ("qwen35_history_lift2" in policies or not path.name.startswith("test_qwen35_history_lift2"))
-                     and ("pi05_lift2" in policies or not path.name.startswith("test_pi05_lift2")))
+                     if ("pi05_lift2" in policies or not path.name.startswith("test_pi05_lift2")))
 
     add("test_example_*.py")
     if policies & A2:
         for source in sorted(policies & A2):
             add(f"test_{source}.py")
         add("test_a2_optimized_worker.py")
-    if policies & HISTORY:
-        add("test_qwen35_history_*.py")
-    if policies & (HISTORY | {"pi05_lift2"}):
-        add("test_gripper_delta*.py")
+        add("test_performance_history.py")
+        add("test_qwen35_deployment.py")  # Also owns shared A2 kernel installation checks.
     if "hold" in policies:
         paths.add("tests/test_end_to_end.py::test_real_hold_example_consumes_absolute_targets")
     if "pi05" in policies:
         add("test_pi05_*.py")
     if policies & {"pi05", "pi05_lift2"}:
+        add("test_gripper_delta.py")
         add("test_pi05_task*.py")
         add("test_pi05_alignment.py")
         add("test_pi05_monitor.py")
     if "pi05_lift2" in policies:
+        add("test_gripper_delta_worker.py")
         add("test_pi05_lift2*.py")
     if policies & SAGE:
         add("test_sage_maas*.py")
@@ -60,7 +56,7 @@ def suite(policies, interface):
         add("test_qwen35_*.py")
     elif policies & QWEN:
         # A change to one entry should not exercise the other workflow's model backend.
-        for name in ("test_qwen35_deployment.py", "test_qwen35_policies.py", "test_qwen35_worker.py"):
+        for name in ("test_qwen35_deployment.py", "test_qwen35_policies.py", "test_qwen35_worker.py", "test_qwen35_configuration.py"):
             add(name)
     if "llm_direction" in policies:
         for name in ("test_llm_direction.py", "test_llm_providers.py", "test_llm_worker.py", "test_policy_secrets.py"):
@@ -71,16 +67,7 @@ def suite(policies, interface):
     elif "llm_direction" in policies:
         paths.add("tests/test_llm_provider_config.py::test_setup_creates_private_profiles_only_once_and_handler_returns_only_path")
 
-    # Shared files parameterize the two Qwen entries / provider profiles by source ID.
-    excluded = set()
-    for family in (QWEN, LLM, OPENWAM):
-        if policies & family:
-            excluded.update(family - policies)
-    if policies & A2 == {"a2_optimized"}:
-        excluded.add("a2_lift2_worker")
-    if policies & A2 == {"a2_optimized_lift2"}:
-        excluded.add("a2_acone_worker")
-    options = ["-k", " and ".join("not " + name for name in sorted(excluded))] if excluded else []
+    options = []
     if "pi05" in policies and "qwen35_single" not in policies:
         options += ["--deselect=tests/test_pi05_runtime.py::test_pi05_closest_pair_and_qwen_time_alignment_keep_their_gripper_rules"]
     return sorted(paths) + options
@@ -110,6 +97,8 @@ def main():
     options = ["--collect-only"] if args.collect_only else []
     if env.get("PYTEST_DISABLE_PLUGIN_AUTOLOAD") == "1":
         options += ["-p", "pytest_asyncio.plugin"]
+    # Exact marks cover shared fixtures and tests fixed to a single machine.
+    env['RC_TEST_POLICY_FILTER'] = ','.join(sorted(policies))
     env['RC_TEST_POLICY_SOURCES'] = os.pathsep.join(str(path) for path in policy_sources)
     os.chdir(ROOT)
     # Bundle contracts own their import environment. Run them separately from project conftest.

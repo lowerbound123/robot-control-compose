@@ -230,7 +230,7 @@ class MemberReloadSupport:
         identity = job['member'].instance_id
         chain = job['old_worker'] if record.is_chain else None
         self._check_member_job(job)
-        if not getattr(worker, 'runnable', worker.alive):
+        if not worker.runnable:
             raise RuntimeError('replacement worker is no longer ready')
         if chain:
             chain.install_member(identity, worker, record)

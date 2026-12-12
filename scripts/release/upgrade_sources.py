@@ -8,7 +8,7 @@ import subprocess
 
 from packaging.specifiers import SpecifierSet
 from rc_policy_sdk.bundle import load_bundle
-from rc_policy_sdk.catalog import validate_policy
+from rc_policy_sdk.catalog import migrate_connector_switch_settings, validate_policy
 from robot_control.release_state import active_state, checked, read_json, safe_name, sha256
 from robot_control.yaml_config import load_yaml_config, render_yaml_config
 from policy_migrations import prepare_migration
@@ -60,11 +60,18 @@ def _add(documents, path, before, after):
         documents[path] = before, after
 
 
-def _migration(documents, directory, bundle, image_id):
+def _migration(documents, directory, bundle, image_id, switch_update):
     if not image_id:
         raise ValueError(f'{directory.name}: migration requires an immutable candidate policy image')
     values, removed, stamps, markers = prepare_migration(directory, runner=None,
         image=lambda _: image_id, bundle_directory=bundle)
+    policy_path = directory / 'policy.yaml'
+    if switch_update:
+        before, migrated = switch_update
+        if stamps.get(policy_path) != before:
+            raise ValueError(f'{policy_path}: configuration changed during preflight')
+        if policy_path not in values:
+            _add(documents, policy_path, before, render_yaml_config(policy_path, migrated))
     for path, value in values.items():
         if path not in stamps:
             continue
@@ -166,8 +173,14 @@ def prepare_sources(root, candidate_dir, manifest, sources_to_migrate):
         development = name in context.get('policy_dev', [])
         row = dict(source=name, external=name in external, development=development,
                    config_schema_version=version, migration_requested=name in requested)
-        if (live / 'policy.yaml').is_file():
-            local_config = load_yaml_config(live / 'policy.yaml')
+        policy_path = live / 'policy.yaml'
+        switch_update = None
+        if policy_path.is_file():
+            before = sha256(policy_path)
+            original = load_yaml_config(policy_path)
+            local_config = migrate_connector_switch_settings(original)
+            if original != local_config and (name not in external or name in requested):
+                switch_update = before, local_config
             validate_policy(local_config, name)
             if local_config.get('kind') == 'chain':
                 for member in local_config['policies']:
@@ -201,6 +214,9 @@ def prepare_sources(root, candidate_dir, manifest, sources_to_migrate):
         if version < target.config_schema_version:
             if name not in requested or not target.migration_entry:
                 raise ValueError(f'{name}: schema {version} requires an explicit compatible --migrate-source')
-            _migration(documents, live, bundle, image)
+            _migration(documents, live, bundle, image, switch_update)
+        elif switch_update:
+            before, migrated = switch_update
+            _add(documents, policy_path, before, render_yaml_config(policy_path, migrated))
         report.append(row)
     return documents, {'sources': report}

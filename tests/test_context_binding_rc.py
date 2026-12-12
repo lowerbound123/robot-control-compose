@@ -88,7 +88,7 @@ def test_cancel_before_release_preserves_old_binding(tmp_path):
 
 
 def test_real_host_reinitializes_same_pid_with_global_state(tmp_path):
-    from test_host_transport import Host
+    from host_helpers import Host
     directory = tmp_path / 'policies' / 'a'
     directory.mkdir(parents=True)
     (directory / 'main.py').write_text("""

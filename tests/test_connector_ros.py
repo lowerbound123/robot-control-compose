@@ -6,11 +6,10 @@ import sys
 import uuid
 
 import pytest
-
 from config_helpers import read_config
-from test_connector_switch import profile
-from test_example_controller import ROOT, command, example_rc
-from test_ros_integration import _stop_simulator
+from connector_control_helpers import profile
+from example_helpers import ROOT, command
+from ros_helpers import _stop_simulator
 
 
 def test_repeated_mock_ros_and_named_domain_switches_keep_policy_process(example_rc, monkeypatch):

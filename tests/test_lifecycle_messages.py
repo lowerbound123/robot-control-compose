@@ -6,7 +6,6 @@ import pytest
 
 from robot_control.lifecycle_types import ControlFence, DeploymentRequest, PrepareGroup
 from robot_control.lifecycle_service import StagePort
-from test_controller import setup_controller
 
 
 def test_stage_uses_only_approved_generation():
@@ -45,7 +44,7 @@ def test_expired_stage_cannot_commit():
 
 
 def test_late_ready_retires_candidate_after_generation_changes(setup_controller, monkeypatch):
-    from test_controller import FakeProcess, ready, until
+    from controller_helpers import FakeProcess, ready, until
     controller, _, _ = setup_controller
     ready(controller)
     original = FakeProcess.start

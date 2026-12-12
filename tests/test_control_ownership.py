@@ -1,12 +1,6 @@
 import numpy as np
 import pytest
-
-from test_controller import setup_controller as setup_controller, ready, until
-
-
-def call(controller, line):
-    identity = controller.submit_control(line) if line in ("take", "return") else controller.submit(line, origin="mcp")
-    return controller.wait_operation(identity, 2)
+from controller_helpers import call, ready, until
 
 
 def test_default_readonly_and_take_return_with_inflight(setup_controller):

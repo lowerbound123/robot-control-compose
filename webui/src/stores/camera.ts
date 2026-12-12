@@ -5,6 +5,12 @@ import { downloadBlob, fileTime } from '@/lib/download'
 import { sessionId } from '@/lib/session-log'
 
 type CameraState = RecordingStatus & { ready: boolean; downloadError: string; sequence: number | null }
+export function previewState(active: boolean, source: string | undefined, recording: CameraState) {
+  if (!active) return 'offline'
+  if (recording.streamError) return 'error'
+  if (source === 'live' && !recording.ready) return 'waiting'
+  return source || 'waiting'
+}
 const initialState = (): CameraState => ({ frames: 0, bytes: 0, pendingFrames: 0, error: '', streamError: '', exporting: false, received: 0,
   ready: false, downloadError: '', sequence: null })
 export const useCameraStore = defineStore('camera', () => {
@@ -45,7 +51,7 @@ export const useCameraStore = defineStore('camera', () => {
           }
         }
       }
-      worker.onerror = () => { state[camera].error = '相机处理异常，请刷新页面重新连接。'; state[camera].exporting = false }
+      worker.onerror = () => { state[camera].streamError = '相机处理异常，请刷新页面重新连接。'; state[camera].exporting = false }
       send(camera, { type: 'start', session, camera, url: new URL(`/preview/${camera}.mjpg`, location.origin).href })
     }
     setPreview()

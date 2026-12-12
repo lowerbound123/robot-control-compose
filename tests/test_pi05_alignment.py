@@ -1,8 +1,8 @@
 """Exercise the asynchronous handoff through both Pi05 policy entry points."""
 import numpy as np
+from pi05_task_helpers import running as running, step
 
 from robot_control.buffer import ActionBuffer
-from test_pi05_task_controls import running, step
 
 
 def test_global_closest_pair_uses_only_remaining_actions_and_all_14_columns(running):

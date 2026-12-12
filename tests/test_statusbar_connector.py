@@ -2,9 +2,10 @@
 import json
 import threading
 
+from example_helpers import ROOT, command
+from logging_helpers import rc as rc
+
 from robot_control.connector import ConnectorRobot
-from test_example_controller import example_rc, command, ROOT
-from test_rc_logging import rc
 
 
 def binding(rc):

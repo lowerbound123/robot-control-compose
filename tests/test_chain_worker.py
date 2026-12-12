@@ -1,17 +1,16 @@
 """Real worker transport and lifecycle for composed policies; no robot motion."""
 
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
-
-from rc_policy_sdk.images import ImagePool
-from robot_control.config import PolicyRegistry
 from host_helpers import LocalPolicyProcess as PolicyProcess
-from test_process import wait_response
+from rc_policy_sdk.images import ImagePool
+from worker_helpers import wait_response
 
+from robot_control.config import PolicyRegistry
 
 ROOT = Path(__file__).resolve().parents[1]
 

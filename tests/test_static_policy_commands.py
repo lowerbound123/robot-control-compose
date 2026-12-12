@@ -1,6 +1,6 @@
 from config_helpers import read_config
 import json
-from test_controller import setup_controller, ready, until
+from controller_helpers import until
 
 
 def test_empty_policy_help_lists_declarations_without_starting(setup_controller):

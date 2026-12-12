@@ -1,16 +1,16 @@
 import os
-from pathlib import Path
 import shutil
 import signal
 import sys
 import threading
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
-
-from rc_policy_sdk.images import ImagePool
 from host_helpers import LocalPolicyProcess as PolicyProcess
+from rc_policy_sdk.images import ImagePool
+from worker_helpers import wait_response
 
 
 @pytest.fixture
@@ -32,16 +32,6 @@ def process(policy, settings, **kwargs):
 def request(pool, request_id=1):
     lease = pool.acquire()
     return lease, {"request_id": request_id, "generation": 3, "config_version": 1, "state": {"qpos": [0] * 14}, "action_chunk": [], "images": lease.descriptors}
-
-
-def wait_response(worker):
-    deadline = time.monotonic() + 3
-    while time.monotonic() < deadline:
-        result = worker.poll()
-        if result:
-            return result
-        time.sleep(.01)
-    pytest.fail("worker produced no response")
 
 
 def test_worker_readonly_images_hot_config_identity_and_reset(policy, tmp_path):

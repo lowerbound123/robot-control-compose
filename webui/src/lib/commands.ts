@@ -1,4 +1,4 @@
-import Ajv from 'ajv'
+import Ajv, { type ValidateFunction } from 'ajv'
 import type { PreparedTool } from './agent-capabilities'
 
 export type RcStatus = { state: string; control_owner: string; control_epoch: number; generation: number; returning: boolean; run_id?: string; [key: string]: unknown }
@@ -7,6 +7,7 @@ export type Step = { action: 'status' | 'state' | 'policies' | 'record_status' |
   | { action: 'record'; mode: 'on' | 'off' | 'toggle' }
 export type CommandPlan = { message: string; steps: Step[] }
 export type Payload = Record<string, unknown>
+export const isPayload = (value: unknown): value is Payload => !!value && typeof value === 'object' && !Array.isArray(value)
 export interface RcGateway {
   status(): Promise<RcStatus>
   call(name: string, args?: Payload, expected?: RcStatus, signal?: AbortSignal): Promise<Payload>
@@ -25,8 +26,9 @@ export const planSchema = {
     ] } },
   },
 }
-const check = new Ajv({ allErrors: true, coerceTypes: false, removeAdditional: false }).compile(planSchema)
+let check: ValidateFunction | undefined
 export function validatePlan(value: unknown, policies: string[]): CommandPlan {
+  check ??= new Ajv({ allErrors: true, coerceTypes: false, removeAdditional: false }).compile(planSchema)
   if (!check(value)) throw Error('AI 返回的指令格式或操作不在允许范围内，未执行。')
   const plan = value as CommandPlan
   if (plan.steps.some(step => step.action === 'switch' && !policies.includes(step.policy))) {

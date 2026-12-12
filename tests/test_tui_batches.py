@@ -5,7 +5,7 @@ import threading
 
 import pytest
 
-from test_controller import setup_controller, ready, until
+from controller_helpers import ready, until
 
 
 def parser():
@@ -149,6 +149,22 @@ def test_panel_only_terminal_submission_also_clears_batches(setup_controller):
     router.close()
 
 
+def test_completed_child_survives_history_eviction_until_collected(setup_controller):
+    rc, _, _ = setup_controller
+    ready(rc)
+    with rc._lock:
+        rc.operations.history = 2
+        parent = rc.submit_tui_batch('status')
+        rc._tui_batches.poll()
+        for _ in range(3):
+            rc.submit('status', origin='mcp')
+        rc._tui_batches.poll()
+        result = rc.get_operation(parent)['result']['steps'][0]
+        assert result['status'] == 'succeeded'
+        with pytest.raises(ValueError, match='expired'):
+            rc.get_operation(result['operation_id'])
+
+
 def test_batch_exit_receipt_follows_real_shutdown(setup_controller):
     rc, _, _ = setup_controller
     ready(rc)
@@ -195,3 +211,27 @@ def test_even_rejected_local_secret_input_interrupts_without_logging_value(setup
         assert rc.get_operation(identity)['status'] == 'cancelled'
     assert 'local-secret-canary' not in str(rc.read_events(limit=1000))
 
+
+def test_wait_returns_detached_receipt_without_blocking_other_writers(monkeypatch):
+    from robot_control import operations
+    from concurrent.futures import ThreadPoolExecutor
+    receipts = operations.Operations()
+    first = receipts.create('status')
+    second = receipts.create('status')
+    receipts.update(first, 'succeeded', result={'rows': [1]})
+    entered, release = threading.Event(), threading.Event()
+    redact = operations.public_value
+    def blocked(value):
+        entered.set()
+        assert release.wait(3)
+        return redact(value)
+    with ThreadPoolExecutor(max_workers=2) as executor, monkeypatch.context() as patch:
+        patch.setattr(operations, 'public_value', blocked)
+        waiting = executor.submit(receipts.wait, first, 0)
+        try:
+            assert entered.wait(2)
+            executor.submit(receipts.update, second, 'succeeded').result(2)
+        finally:
+            release.set()
+        waiting.result()['result']['rows'].append(2)
+    assert receipts.get(first)['result']['rows'] == [1]

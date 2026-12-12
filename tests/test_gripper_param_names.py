@@ -1,12 +1,13 @@
 """Canonical gripper names and value-preserving migration of private manifests."""
 import copy
-import importlib.util
 import sys
 from pathlib import Path
 
 import pytest
 
 from config_helpers import read_config
+from rc_policy_sdk.offline import OfflinePolicySession
+from rc_policy_sdk.testing import load_case
 from robot_control.yaml_config import render_yaml_config, load_yaml_config
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,30 +18,30 @@ RENAMES = {
     'gripper_low_threshold':'gripper_lower_threshold',
     'gripper_low_value':'gripper_lower_value',
 }
-SOURCES = ('qwen35_history','qwen35_history_lift2','pi05','pi05_lift2')
+SOURCES = ('a2_optimized','a2_optimized_lift2','pi05','pi05_lift2')
 
 
 @pytest.mark.parametrize('source', SOURCES)
 @pytest.mark.parametrize('old,new', RENAMES.items())
-def test_old_params_cannot_silently_fall_back_to_defaults(source, old, new):
+def test_old_params_cannot_silently_fall_back_to_defaults(tmp_path, source, old, new):
     folder = ROOT/'policy'/source
-    spec = importlib.util.spec_from_file_location('rename_'+source,folder/'main.py')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    config = read_config(folder/'policy.yaml.example')
+    _, case = load_case(folder, tmp_path)
+    config = copy.deepcopy(case.config)
     config['hot_reloadable'] = []
     config['params'].pop(new,None)
     config['params'][old] = 3.125
     with pytest.raises(ValueError,match='unsupported gripper'):
-        module.validate_config(config)
-    before = copy.deepcopy(config)
-    with pytest.raises(ValueError,match='unsupported configuration key'):
-        module.configure(None,config,'params.'+old,'2.25',lambda _:pytest.fail('no lifecycle'))
-    assert config == before
+        with OfflinePolicySession(case.factory, config=config, source_id=source, policy_root=folder):
+            pytest.fail('old setting accepted at initialization')
+    with OfflinePolicySession(case.factory, config=case.config, source_id=source, policy_root=folder) as session:
+        version = session.config_version
+        with pytest.raises(ValueError,match='unsupported configuration key'):
+            session.configure('params.'+old, '2.25')
+        assert session.config_version == version
 
 
 def legacy_config():
-    return {'schema_version':3,'id':'qwen35_history','execution':{'control_mode':'qpos'},
+    return {'schema_version':3,'id':'a2_optimized','execution':{'control_mode':'qpos'},
             'params':{'model_config_path':'custom.json','task':'literal gripper_threshold',
                       'gripper_threshold':3.125,'gripper_high_value':4.25,
                       'gripper_low_threshold':None,'gripper_low_value':.75},
@@ -82,13 +83,13 @@ def test_equal_duplicate_names_merge_but_conflicting_values_are_rejected():
 
 def test_offline_migration_dry_run_backup_and_conflict_do_not_overwrite_values(tmp_path):
     from migrate_gripper_params import main
-    first = tmp_path/'policy/qwen35_history/policy.yaml'
+    first = tmp_path/'policy/a2_optimized/policy.yaml'
     first.parent.mkdir(parents=True)
     original = render_yaml_config(first,legacy_config())
     first.write_bytes(original)
     assert main([],root=tmp_path) == 0 and first.read_bytes()==original
     assert not (tmp_path/'.setup').exists()
-    second = tmp_path/'policy/qwen35_history_lift2/policy.yaml'
+    second = tmp_path/'policy/a2_optimized_lift2/policy.yaml'
     second.parent.mkdir(parents=True)
     bad = legacy_config()
     bad['params']['gripper_upper_threshold'] = 1.5
@@ -98,7 +99,7 @@ def test_offline_migration_dry_run_backup_and_conflict_do_not_overwrite_values(t
     second.unlink()
     assert main(['--apply'],root=tmp_path)==0
     assert load_yaml_config(first)['params']['gripper_upper_threshold']==3.125
-    backups = list((tmp_path/'.setup/backups').glob('*/policy/qwen35_history/policy.yaml'))
+    backups = list((tmp_path/'.setup/backups').glob('*/policy/a2_optimized/policy.yaml'))
     assert len(backups)==1 and backups[0].read_bytes()==original
     assert main(['--apply'],root=tmp_path)==0
     assert len(list((tmp_path/'.setup/backups').iterdir()))==1
@@ -149,7 +150,7 @@ def test_setup_and_legacy_name_migration_preserve_delta_strings(tmp_path, source
     assert configuration_updates(tmp_path)[0] == []
 
 
-@pytest.mark.parametrize('source,field', [('qwen35_history','gripper_upper_threshold'),
+@pytest.mark.parametrize('source,field', [('a2_optimized','gripper_upper_threshold'),
     ('hold','gripper_upper_value'), ('example','gripper_lower_value')])
 def test_setup_delta_union_does_not_weaken_other_field_or_source_types(tmp_path, source, field):
     from policy_migration_helpers import migration_updates as configuration_updates

@@ -4,13 +4,14 @@ from concurrent.futures import Future
 from queue import Queue
 from threading import Event
 
+from controller_helpers import ready
+from tui_helpers import DeferredService
+
+from robot_control.log_tui import StructuredLog
 from robot_control.terminal_commands import TerminalCommandRouter
+from robot_control.tui import CommandInput
 from robot_control.tui_actions import TuiActions
 from robot_control.tui_client import DisplayApp, DisplayController, DisplayRouter
-from robot_control.tui import CommandInput
-from robot_control.log_tui import StructuredLog
-from test_controller import ready, setup_controller
-from test_terminal_commands import DeferredService
 
 
 class QueuedPeer:

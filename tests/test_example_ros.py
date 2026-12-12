@@ -5,14 +5,13 @@ import sys
 from uuid import uuid4
 
 import pytest
-
 from config_helpers import read_config
+from example_helpers import ROOT, command
 from host_helpers import LocalPolicyProcess
 from project_templates import copy_templates
+from ros_helpers import _stop_simulator, until
+
 from robot_control.controller import RobotController
-from test_example_controller import ROOT, command
-from test_ros_controller_integration import until
-from test_ros_integration import _stop_simulator
 
 
 def test_example_with_ros_feedback_cameras_and_commands(tmp_path, monkeypatch):

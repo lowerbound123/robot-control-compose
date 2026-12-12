@@ -4,8 +4,8 @@ import pytest
 
 from config_helpers import read_config
 from project_templates import copy_templates
-from test_example_controller import ROOT, example_rc, command
-from test_controller import until
+from example_helpers import ROOT, command
+from controller_helpers import until
 
 
 @pytest.mark.parametrize('chain', [False, True, 'mixed'])

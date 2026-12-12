@@ -36,14 +36,21 @@ class ActionChunk:
         return values
 
 
-def normalize_actions(value, control_mode=None, *, allow_empty=False):
-    """Validate, copy and normalize arrays or explicitly tagged mixed chunks."""
+def validate_action_modes(modes, control_mode):
     if control_mode is not None and control_mode not in CONTROL_MODES:
         raise ValueError("control_mode must be qpos, epos or mixed")
+    if control_mode in ("qpos", "epos") and any(mode != control_mode for mode in modes):
+        raise ValueError("action mode differs from policy control_mode")
+
+
+def normalize_actions(value, control_mode=None, *, allow_empty=False):
+    """Validate, copy and normalize arrays or explicitly tagged mixed chunks."""
     clipped = transition = None
     if isinstance(value, ActionChunk):
         clipped, transition = value.clipped, value.transition
-        value = value.payload()
+        # Keep arrays as arrays until the wire boundary. Still detach and
+        # validate even read-only views: their owner can mutate the backing data.
+        value = {"actions": value.actions, "modes": value.modes}
     if isinstance(value, Mapping):
         if set(value) != {"actions", "modes"}:
             raise ValueError("mixed actions require exactly actions and modes")
@@ -54,6 +61,9 @@ def normalize_actions(value, control_mode=None, *, allow_empty=False):
         if control_mode == "mixed":
             raise ValueError("mixed policy must return actions and modes")
         raw, modes = value, None
+    # A direct cast of complex arrays would discard the imaginary component.
+    if isinstance(raw, np.ndarray) and raw.dtype.kind == "c":
+        raise ValueError("actions must be real numbers")
     try:
         with np.errstate(over="ignore", invalid="ignore"):
             array = np.array(raw, dtype=np.float32, copy=True)
@@ -67,9 +77,12 @@ def normalize_actions(value, control_mode=None, *, allow_empty=False):
     modes = tuple(modes) if modes is not None else (control_mode or "qpos",) * len(array)
     if len(modes) != len(array):
         raise ValueError("actions and modes must have equal lengths")
-    if control_mode in ("qpos", "epos") and any(mode != control_mode for mode in modes):
-        raise ValueError("action mode differs from policy control_mode")
+    validate_action_modes(modes, control_mode)
     array.flags.writeable = False
+    return _annotated_chunk(array, modes, clipped, transition)
+
+
+def _annotated_chunk(array, modes, clipped, transition):
     if clipped is not None:
         clipped = np.array(clipped, copy=True)
         if clipped.dtype != np.bool_ or clipped.shape != array.shape:
@@ -99,4 +112,4 @@ def normalize_result(response, control_mode=None):
             raise ValueError('invalid action_transition settings')
         transition = TrajectoryAddTransition(**transition)
     clipped = None if annotations is None else annotations['clipped']
-    return normalize_actions(ActionChunk(chunk.actions, chunk.modes, clipped, transition), control_mode)
+    return _annotated_chunk(chunk.actions, chunk.modes, clipped, transition)

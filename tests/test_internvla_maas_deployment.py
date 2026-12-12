@@ -1,16 +1,17 @@
 import importlib.util
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 from config_helpers import read_config
-from internvla_maas_helpers import ROOT, PACKAGE
+from internvla_maas_helpers import PACKAGE, ROOT
 from project_templates import copy_templates
+from setup_helpers import read_compose
+
 from robot_control.policy_catalog import discover
-from test_setup_dynamic import read_compose
 
 
 def test_discovery_setup_and_reload_command_do_not_require_model_dependencies(tmp_path):

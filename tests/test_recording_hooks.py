@@ -1,21 +1,20 @@
 """Recorder instrumentation observes real cache/transport boundaries only."""
+import time
 from io import BytesIO
 from types import SimpleNamespace
-import json
-import time
 
 import numpy as np
 import pytest
-from PIL import Image
-from rc_policy_sdk.images import ImagePool
-
 from connector_helpers import ACOneRobot, MockRobot
-from robot_control.process import PolicyProcess
-from robot_control.chain_process import ChainProcess
-from robot_control.config import PolicyRegistry
-from host_helpers import LocalPolicyProcess
-from test_chain_config import add_chain, add_policy
-from test_robots import ArmState, connect_fake, fake_ros as fake_ros, robot_config, wait_until
+from PIL import Image
+from recording_worker_helpers import (
+    build_chain,
+    inference_request,
+    receive_result,
+    recording_frames as recording_frames,
+    remote_worker,
+)
+from robot_helpers import ArmState, connect_fake, fake_ros as fake_ros, robot_config, wait_until
 
 
 def test_mock_recording_snapshot_is_cache_only_and_has_stable_camera_identity(monkeypatch):
@@ -158,29 +157,6 @@ def test_mock_command_observer_sees_each_applied_arm_and_cannot_break_execution(
         robot.close()
 
 
-def inference_request(request_id=41):
-    return {'request_id': request_id, 'generation': 7, 'config_version': 2,
-            'state': {'qpos': [0.] * 14}, 'action_chunk': [], 'images': {},
-            'runtime': {'observation_id': 'obs-unique', 'consumed_actions': 3,
-                        'chain_id': 'chain', 'chain_request_id': 9, 'cell': 2}}
-
-
-def remote_worker(tmp_path, observer):
-    worker = PolicyProcess(tmp_path / 'source', {'id': 'source-1', 'execution': {'control_mode': 'qpos'}},
-                           2, host_socket='/tmp/unused-recording-host', on_trace=observer)
-    worker._state = 'running'
-    worker.runtime_id = 'runtime'
-    worker.host = SimpleNamespace(enqueue=lambda packet: None)
-    return worker
-
-
-def receive_result(worker, request, **extras):
-    message = {'type': 'result', **{key: request[key] for key in ('request_id', 'generation', 'config_version')},
-               'actions': [[.5] * 14], 'images_released': True, **extras}
-    worker._receive({'runtime_id': 'runtime', 'event': message})
-    return message
-
-
 def test_policy_trace_has_complete_correlated_payload_and_callback_errors_are_isolated(tmp_path):
     events = []
     def observer(event):
@@ -272,28 +248,6 @@ def test_policy_trace_does_not_turn_unhashable_stale_identity_into_transport_fai
     assert worker.poll() == result
 
 
-def build_chain(tmp_path, events, *, delay=0., timeout=2., fail=False):
-    for identity in ('a', 'b'):
-        config = add_policy(tmp_path, identity)
-        config['params'].update(delay=delay, fail=fail and identity == 'b')
-        (tmp_path / identity / 'policy.yaml').write_text(json.dumps(config))
-        (tmp_path / identity / 'main.py').write_text("""
-import time
-from rc_policy_sdk import BasePolicy
-class Policy(BasePolicy):
-    def step(self, state, action_chunk, images, *, call):
-        params = self.policy_config['params']
-        time.sleep(params['delay'])
-        if params['fail']: raise ValueError('intentional failure')
-        source = action_chunk[0] if action_chunk else state['qpos']
-        return self.make_result([[value + 1 for value in source]])
-""")
-    add_chain(tmp_path, ['a', 'b', 'a'])
-    record = PolicyRegistry(tmp_path).get('default_chain')
-    return ChainProcess(record, process_factory=LocalPolicyProcess, on_trace=events.append,
-                        init_timeout_s=3, inference_timeout_s=timeout, release_timeout_s=.2)
-
-
 def test_chain_trace_marks_expired_deadline_when_worker_fault_arrives_first(tmp_path):
     events = []
     worker = build_chain(tmp_path, events)
@@ -318,16 +272,6 @@ def wait_result(worker):
             return result
         time.sleep(.005)
     pytest.fail('inference did not finish')
-
-
-@pytest.fixture
-def recording_frames(tmp_path):
-    pool = ImagePool(tmp_path / 'frames', cameras=('head',))
-    pool.publish('head', np.zeros((2, 3, 3), np.uint8), 12.)
-    lease = pool.acquire()
-    yield lease.descriptors
-    lease.release()
-    pool.close()
 
 
 def test_native_chain_trace_correlates_every_instance_and_keeps_original_inputs(tmp_path, recording_frames):

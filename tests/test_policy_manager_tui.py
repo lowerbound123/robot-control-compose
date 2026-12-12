@@ -1,22 +1,14 @@
 import asyncio
 import copy
-import time
 
 import pytest
+from controller_helpers import until
 from textual.widgets import OptionList
-from robot_control.log_tui import StructuredLog
+from tui_helpers import FakeController, eventually
 
+from robot_control.log_tui import StructuredLog
 from robot_control.terminal_commands import TerminalCommandRouter
 from robot_control.tui import CommandInput, RobotControlApp
-from test_controller import until
-from test_tui import FakeController
-
-
-async def eventually(pilot, predicate, timeout=3):
-    deadline = time.monotonic() + timeout
-    while not predicate():
-        assert time.monotonic() < deadline, 'UI condition timed out'
-        await pilot.pause(.02)
 
 
 class EditorController(FakeController):

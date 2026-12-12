@@ -193,7 +193,8 @@ def test_two_stage_generates_every_three_predictions_and_reset(cpu_torch, monkey
     # Exercise the hot-update path with the real two-stage cache/generation
     # logic, replacing only model loading and the expensive model boundary.
     from rc_qwen35_twostage.runtime import AsyncQwenPolicy
-    from test_qwen35_runtime import metadata, settings
+    from chunk_helpers import metadata
+    from qwen_helpers import settings
     from rc_policy_sdk.configuration import apply_patch
     manifest = {'params': {'task': None}, 'hot_reloadable': ['params.task']}
     loaded_model = b.policy

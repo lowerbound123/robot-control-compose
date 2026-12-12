@@ -1,6 +1,5 @@
 import pytest
-
-from test_native_chain_process import SOURCE, frames as frames, rows, setup_chain as setup_chain, wait_for
+from chain_worker_helpers import SOURCE, frames as frames, rows, setup_chain as setup_chain, wait_for
 
 
 def configure(worker, *, pause=False):

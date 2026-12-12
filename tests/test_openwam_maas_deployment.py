@@ -5,8 +5,7 @@ import shutil
 import subprocess
 
 import pytest
-
-from test_openwam_maas import ROOT, SOURCES
+from openwam_helpers import ROOT, SOURCES
 
 
 @pytest.mark.parametrize('source', SOURCES)

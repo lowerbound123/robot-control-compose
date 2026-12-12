@@ -1,16 +1,16 @@
 """Reload effects exercise real worker exit/initialization and controller receipts."""
-from config_helpers import connector_config
 import json
 import sys
 
 import pytest
-
-from rc_policy_sdk.commands import command_specs
-from robot_control.controller import RobotController
-from host_helpers import LocalPolicyProcess as PolicyProcess
+from command_helpers import completed
+from config_helpers import connector_config
 from connector_helpers import MockRobot
-from test_controller import until
-from test_command_controller import completed
+from controller_helpers import until
+from host_helpers import LocalPolicyProcess as PolicyProcess
+from rc_policy_sdk.commands import command_specs
+
+from robot_control.controller import RobotController
 
 SOURCE = '''
 import json, os, time

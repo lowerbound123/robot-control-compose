@@ -1,18 +1,17 @@
-from config_helpers import read_config
 import json
-from pathlib import Path
-import shutil
 import sys
+from pathlib import Path
 
 import pytest
+from config_helpers import read_config
+from setup_helpers import ROOT, read_compose
 
-ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'scripts'))
 
 
 def test_setup_selection_is_catalog_not_installed_list(tmp_path):
     from setup_project import select_policies
-    from test_policy_catalog_v3 import plugin
+    from setup_helpers import plugin
     plugin(tmp_path/'policy','never-seen-before')
     assert select_policies(tmp_path,['never-seen-before'])==['never-seen-before']
     assert select_policies(tmp_path,[])==[]
@@ -30,7 +29,7 @@ def test_setup_cli_limits_docker_builds_to_requested_sources(tmp_path, monkeypat
     import os
     from subprocess import CompletedProcess
     import setup_project
-    from test_policy_catalog_v3 import plugin
+    from setup_helpers import plugin
 
     (tmp_path / '.env.example').touch()
     for name in ('hold', 'openwam_maas_lift2'):
@@ -86,23 +85,11 @@ def test_qwen_deployments_are_self_contained():
         assert 'policy_host' not in read_config(directory/'policy.yaml.example')
 
 
-def read_compose(path, *overlays):
-    import os,subprocess
-    if not shutil.which('docker'):
-        pytest.skip('Docker CLI required for Compose config validation')
-    env=dict(os.environ,RC_HOST_PROJECT_ROOT=str(ROOT),RC_HOST_POLICY_DIR=str(path.parent),
-             RC_SDK_WHEELS=str(ROOT/'.setup/sdk-wheels'),RC_BASE_PROJECT='fixture',RC_UID='1000',RC_GID='1000',RC_DOCKER_GID='0',
-             RC_DOCKER_SOCKET='/var/run/docker.sock',RC_RPC_VOLUME='fixture-rpc',RC_CONNECTOR_RPC_VOLUME='fixture-connectors',MODELS_DIR='/models',HF_CACHE_DIR='/cache')
-    files = [arg for file in (path, *overlays) for arg in ('-f', str(file))]
-    return json.loads(subprocess.check_output(['docker','compose','--env-file','/dev/null', *files,
-        'config','--format','json','--no-path-resolution'],env=env))
-
-
 def test_setup_external_registration_build_and_dev_mount(tmp_path, monkeypatch):
     from subprocess import CompletedProcess
     import setup_project
     from compose_project import compose_command
-    from test_policy_catalog_v3 import plugin
+    from setup_helpers import plugin
 
     root = tmp_path / 'app'
     root.mkdir()

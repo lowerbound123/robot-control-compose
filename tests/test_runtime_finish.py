@@ -3,13 +3,12 @@ import threading
 from types import SimpleNamespace
 
 import pytest
-
 from rc_policy_sdk import FinishRequest, PauseRequest
-from rc_policy_sdk.results import merge_control
-from rc_policy_sdk.host_services import result_control
 from rc_policy_sdk.control import control_requests
-from test_runtime_pause import local_worker as local_worker
-from test_process import wait_response
+from rc_policy_sdk.host_services import result_control
+from rc_policy_sdk.results import merge_control
+from runtime_worker_helpers import local_worker as local_worker
+from worker_helpers import wait_response
 
 
 def test_finish_is_explicit_and_keeps_first_result():

@@ -63,3 +63,9 @@ def write_fixture_bundle(folder):
         'image_policy_root': '/workspace/policy/' + folder.name, 'config_schema_version': 0,
         'migration_entry': None, 'contract_entry': 'tests/contract_case.py:build_case', 'assets': [],
     }))
+
+
+def policy_case(source, *values):
+    """Keep the machine identity independent of pytest display IDs."""
+    import pytest
+    return pytest.param(source, *values, marks=pytest.mark.policy_source(source))

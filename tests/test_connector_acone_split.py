@@ -1,7 +1,6 @@
 """ACOne's publication process and the ROS 2 transport it actually publishes to."""
 import json
 import os
-from pathlib import Path
 import signal
 import socket
 import subprocess
@@ -9,17 +8,17 @@ import sys
 import tempfile
 import time
 import uuid
+from pathlib import Path
 
 import pytest
-
+from connector_control_helpers import results
 from connector_helpers import ROOT, acone
 from rc_connector_sdk.client import ConnectorClient
-from test_connector_transport import results
 
 
 def test_command_connection_preflight_and_partial_publish(monkeypatch):
     from types import SimpleNamespace
-    from test_robots import ArmCommand, FakeContext, FakeExecutor, FakeNode, robot_config
+    from robot_helpers import ArmCommand, FakeContext, FakeExecutor, FakeNode, robot_config
 
     node = FakeNode()
     calls = []
@@ -62,7 +61,7 @@ def test_command_connection_preflight_and_partial_publish(monkeypatch):
 
 def test_query_watermarks_invalidate_on_invalid_or_stale_arm():
     from rc_connector_sdk.command_process import FeedbackWatermarks
-    from test_robots import ArmState, robot_config
+    from robot_helpers import ArmState, robot_config
 
     with tempfile.TemporaryFile() as file:
         shared = FeedbackWatermarks(file.fileno())

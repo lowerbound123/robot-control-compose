@@ -1,32 +1,21 @@
-from policy_v2_helpers import initialize_policy, step_actions
-"""Contract tests: real geometry, callback and HTTP adapters; no paid requests."""
-import copy
+"""Real geometry and callback checks without paid requests."""
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
+from llm_direction_helpers import baseline, initialize_direction, manifest
 from scipy.spatial.transform import Rotation
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'policy/llm_direction/src'))
 from rc_llm_direction.actions import Decision, make_chunk, parse_decision
-from rc_llm_direction.configuration import DEFAULT_PARAMS, validate_config
-from rc_llm_direction.runtime import DirectionPolicy
-
-
-def manifest(**params):
-    return {'execution': {'mode': 'sync', 'call_every_actions': 1, 'control_mode': 'epos'},
-            'hot_reloadable': [], 'params': {**copy.deepcopy(DEFAULT_PARAMS), 'task': 'put the block in the tray', **params}}
+from rc_llm_direction.configuration import validate_config
 
 
 def with_test_provider(config, provider):
     return initialize_direction(config, {'type': 'deepseek', 'model': 'test'}, provider=provider)
-
-
-def baseline():
-    return np.array([.2, -.3, .4, .4, -.2, .7, -1., -.2, .3, .5, -.1, .4, -.3, -2.])
 
 
 @pytest.mark.parametrize('motion,axis,sign', [
@@ -57,13 +46,6 @@ def test_directions_agree_with_mcp_at_rotated_pose(motion, axis, sign):
     np.testing.assert_array_equal(start, baseline())
 
 
-class Runtime:
-    def __init__(self):
-        self.pauses = []
-    def pause(self, reason):
-        self.pauses.append(reason)
-
-
 class Provider:
     """Only the external model is replaced in these callback tests."""
     def __init__(self, response):
@@ -75,18 +57,3 @@ class Provider:
         return self.response
     def close(self):
         self.closed = True
-
-
-def images():
-    return {name: np.full((8, 12, 3), value, np.uint8)
-            for name, value in zip(('head', 'left_wrist', 'right_wrist'), (25, 75, 125))}
-
-
-def initialize_direction(config, settings, *, provider=None):
-    factory = None if provider is None else lambda settings: provider
-    return initialize_policy(DirectionPolicy(provider_factory=factory, provider_settings=settings), config,
-                             source_id='llm_direction')
-
-
-def direction_step(policy, state, action_chunk, images, runtime):
-    return step_actions(policy, state, action_chunk, images, runtime)

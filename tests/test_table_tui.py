@@ -3,14 +3,12 @@ import json
 import threading
 
 import pytest
-from rich.cells import cell_len
-
 from rc_policy_sdk.tables import table_document_text
+from rich.cells import cell_len
+from tui_helpers import FakeController, point, rendered_characters, settled
+
 from robot_control.log_tui import StructuredLog, TextPosition
 from robot_control.tui import CommandInput, RobotControlApp
-from test_log_selection_render import rendered_characters
-from test_structured_log_tui import point, settled
-from test_tui import FakeController
 
 
 def table_event(*, long=False):

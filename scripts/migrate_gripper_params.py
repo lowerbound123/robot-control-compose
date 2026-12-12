@@ -14,7 +14,7 @@ from config_files import write_updates
 import copy
 import re
 
-SOURCES = ('a2_optimized', 'a2_optimized_lift2', 'qwen35_history', 'qwen35_history_lift2', 'pi05', 'pi05_lift2')
+SOURCES = ('a2_optimized', 'a2_optimized_lift2', 'pi05', 'pi05_lift2')
 GRIPPER_PARAM_RENAMES = {
     'gripper_threshold': 'gripper_upper_threshold',
     'gripper_high_value': 'gripper_upper_value',

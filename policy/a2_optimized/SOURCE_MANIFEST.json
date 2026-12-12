@@ -89,7 +89,7 @@
     },
     "src/rc_a2_optimized/policy.py": {
       "origin": "robot-control-compose",
-      "sha256": "d311fe316b9a6cc75fc4e299955e2945741eab11adecca5d9e783a306d116f2c"
+      "sha256": "192c540a86c34a536e88de6856f071fd7221d3c46845298a29c23fc89c6cf618"
     }
   },
   "vendor_inventory": "vendor/SOURCE_MANIFEST.json"

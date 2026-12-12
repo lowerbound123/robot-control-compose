@@ -74,7 +74,7 @@ def test_recorder_profiles_lock_and_copy_without_recursive_debug_events(tmp_path
 
 def test_diagnostic_sink_failure_cannot_reject_or_hide_policy_result(tmp_path):
     from rc_policy_sdk.performance import Trace
-    from test_recording_hooks import remote_worker, inference_request, receive_result
+    from recording_worker_helpers import remote_worker, inference_request, receive_result
     worker=remote_worker(tmp_path,None)
     def broken(*args,**kwargs):raise RuntimeError('diagnostic sink failed')
     worker.on_performance=broken
@@ -88,7 +88,7 @@ def test_diagnostic_sink_failure_cannot_reject_or_hide_policy_result(tmp_path):
 
 def test_performance_envelope_does_not_strip_same_named_business_state(tmp_path):
     from rc_policy_sdk.performance import Trace
-    from test_recording_hooks import remote_worker, inference_request
+    from recording_worker_helpers import remote_worker, inference_request
     events=[]
     worker=remote_worker(tmp_path,events.append)
     request=inference_request()

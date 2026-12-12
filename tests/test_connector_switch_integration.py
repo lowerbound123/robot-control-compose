@@ -1,18 +1,7 @@
 """Connector switching changes the independent connector, not the policy process."""
-import json
-
 import pytest
-
-from test_example_controller import example_rc, command
-
-
-def connector_profile(rc, name='second', position=.4):
-    folder = rc.root / 'robots'
-    folder.mkdir(exist_ok=True)
-    device = folder / (name + '.device.json')
-    device.write_text(json.dumps({'initial_qpos': [position] * 14, 'image_size': [12, 16]}))
-    (folder / (name + '.yaml')).write_text(json.dumps({'connector': 'body', 'source': 'mock', 'config': str(device)}))
-    return name, device
+from connector_control_helpers import connector_profile
+from example_helpers import command
 
 
 def test_switch_replaces_connector_process_and_preserves_loaded_policy(example_rc):
@@ -59,7 +48,7 @@ def test_new_connector_receipts_cannot_consume_previous_publications(example_rc)
 def test_switch_drains_old_receipts_before_recording_boundary_and_stops_holds(example_rc, monkeypatch):
     import threading
     import time
-    from test_controller import until
+    from controller_helpers import until
     rc = example_rc
     command(rc, 'record start')
     session = rc.status()['recording']['session_id']

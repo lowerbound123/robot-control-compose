@@ -1,13 +1,12 @@
 import time
 
 import pytest
-from robot_control.log_tui import StructuredLog
+from tui_helpers import FakeController, RecordingController, wait_completion
 
+from robot_control.log_tui import StructuredLog
+from robot_control.policy_monitor_tui import PolicyMonitorPanel, PolicyMonitorSidebar
 from robot_control.terminal_commands import TerminalCommandRouter
 from robot_control.tui import CommandInput, RobotControlApp
-from robot_control.policy_monitor_tui import PolicyMonitorPanel, PolicyMonitorSidebar
-from test_tui import FakeController, wait_completion
-from test_terminal_commands import RecordingController
 
 
 def test_monitor_commands_toggle_and_have_help():

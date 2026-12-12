@@ -3,7 +3,7 @@ import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faArrowDown, faCheck, faCircleExclamation, faStop } from '@fortawesome/free-solid-svg-icons'
 import type { AiEntry } from '@/lib/command-presentation'
-const props = defineProps<{ entries: AiEntry[] }>()
+const props = defineProps<{ entries: AiEntry[]; currentMessage: string }>()
 const collapsed = defineModel<boolean>('collapsed', { default: false })
 const log = ref<HTMLElement>()
 const following = ref(true)
@@ -47,10 +47,10 @@ onBeforeUnmount(() => observer?.disconnect())
   <section class="ai-transcript" :class="{ 'is-collapsed': collapsed }">
     <button class="transcript-toggle" type="button" :aria-label="collapsed ? '展开 AI 日志' : '收起 AI 日志'"
       :aria-expanded="!collapsed" aria-controls="ai-transcript-body" @click="collapsed = !collapsed">
+      {{ collapsed ? '展开 AI 日志' : '收起 AI 日志' }}
       <svg viewBox="0 0 20 14" aria-hidden="true"><path d="M3 3 Q1 1 4 1 H16 Q19 1 17 3 L12 11 Q10 14 8 11 Z" /></svg>
     </button>
     <div v-show="!collapsed" id="ai-transcript-body" class="transcript-body">
-      <div class="transcript-glass" aria-hidden="true" />
       <div ref="log" class="transcript-scroll" role="log" aria-label="AI 输出历史" aria-live="off" tabindex="0" @scroll.passive="onScroll">
         <article v-for="entry in entries" :key="entry.id" class="ai-entry" :data-outcome="entry.outcome">
           <p class="ai-request"><span class="ai-speaker">你</span>{{ entry.input }}</p>
@@ -71,8 +71,8 @@ onBeforeUnmount(() => observer?.disconnect())
             <span class="ai-caption">思考</span>
             <p>{{ entry.reasoning }}</p>
           </div>
-          <p v-if="entry.finalAnswer || (!entry.rounds.length && entry.message)" class="ai-answer">{{ entry.finalAnswer || entry.message }}</p>
-          <p v-if="entry.outcome !== 'running' && entry.status" class="ai-outcome">
+          <p v-if="entry.finalAnswer ? !(entry === entries.at(-1) && entry.finalAnswer === currentMessage) : !entry.rounds.length && entry.message" class="ai-answer">{{ entry.finalAnswer || entry.message }}</p>
+          <p v-if="entry.outcome !== 'running' && entry.status && entry.status !== entry.finalAnswer" class="ai-outcome">
             <FontAwesomeIcon v-if="entry.outcome === 'success'" :icon="faCheck" />
             <FontAwesomeIcon v-else-if="entry.outcome === 'error' || entry.outcome === 'pending'" :icon="faCircleExclamation" />
             <FontAwesomeIcon v-else-if="entry.outcome === 'cancelled'" :icon="faStop" />

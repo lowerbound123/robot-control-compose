@@ -3,26 +3,11 @@ import json
 import threading
 
 import pytest
-
 from config_helpers import read_config
+from controller_helpers import until
+from example_helpers import ROOT, command
+from mcp_helpers import client, query, tool
 from project_templates import copy_templates
-from test_controller import until
-from test_example_controller import ROOT, command, example_rc, example_mcp
-from test_mcp import client
-
-
-def tool(service, name, *, expected='succeeded', **args):
-    response = service.submit_tool(name, {'wait': True, **args}).result(15)
-    payload = response.structured_content
-    assert payload['status'] == expected, payload
-    assert response.is_error == (expected in ('failed', 'cancelled')), payload
-    return payload
-
-
-def query(service, name, **args):
-    response = service.submit_tool(name, args).result(5)
-    assert not response.is_error, response
-    return response.structured_content
 
 
 @pytest.mark.asyncio

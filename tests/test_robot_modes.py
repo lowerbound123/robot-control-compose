@@ -1,7 +1,6 @@
 import pytest
-
 from connector_helpers import ACOneRobot, MockRobot
-from test_robots import fake_ros as fake_ros, connect_fake, robot_config
+from robot_helpers import connect_fake, fake_ros as fake_ros, robot_config
 
 
 def test_mock_partial_arm_command_holds_other_arm_and_tracks_modes():

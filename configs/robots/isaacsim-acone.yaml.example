@@ -1,0 +1,3 @@
+connector: body
+source: isaacsim
+config: devices/acone.yaml

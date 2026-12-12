@@ -12,6 +12,8 @@ python3 scripts/release/build_release.py --profile core --output dist/release-ca
 
 复制整个 release-candidate 目录到相同 OS/架构的目标机。`images.tar` 可离线导入，`wheels` 包含项目自己的包。在独立 Python 环境安装 `rc-policy-sdk` core 时仅需要与目标 ABI 匹配的 NumPy；在线运行或 IPC 合同检查安装 `rc-policy-sdk[host]` 及安装 `rc-connector-sdk` 时还需要 `posix-ipc`。
 
+构建完成只产生内部候选。发布验收需按[测试指南](testing.md#候选发布的验证)对同一份清单运行 `render --require-core`，核对核心镜像、开发覆盖、mock 控制与租约退出、example 自链、升级回滚五项。缺项、失败或跳过都会使该命令返回非零。
+
 ## 在空目录启动 mock
 
 以下命令在已解包候选的父目录执行。为新部署选择独立目录。Docker 需使用本机 Unix socket。宿主以普通用户运行，并具备 Docker 权限。
@@ -53,4 +55,4 @@ services:
 
 发行部署的内置来源是配置目录。要覆盖内置镜像，在该来源的 deployment.env 中将 RC_RELEASE_DEV_DIR 设为实际完整 bundle 的宿主绝对路径，再选择 --policy-dev。候选自带的完整业务目录在 bundles/<来源>/。可在该来源的 compose.dev.yaml 中缩小覆盖范围。
 
-重新创建目标实例后执行新模块。使用 `--image-only` 清除来源开发覆盖，再冷加载可恢复镜像基线。同链中其他来源按其各自的配置运行。模型和 provider 配置按来源声明挂载。外部目录、bundle v2 / Policy API v2 要求与 18 来源公开类清单见 [外部策略与公开类](policy-sources.md)，类接口契约见 [策略作者规范](policy-authoring.md)，0.20.0 升级注意事项见 [0.20.0 迁移说明](releases/0.20.0.md)。
+重新创建目标实例后执行新模块。使用 `--image-only` 清除来源开发覆盖，再冷加载可恢复镜像基线。同链中其他来源按其各自的配置运行。模型和 provider 配置按来源声明挂载。外部目录、bundle v2 / Policy API v2 要求与 16 来源公开类清单见 [外部策略与公开类](policy-sources.md)，类接口契约见 [策略作者规范](policy-authoring.md)，0.20.0 升级注意事项见 [0.20.0 迁移说明](releases/0.20.0.md)。

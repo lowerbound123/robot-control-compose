@@ -81,12 +81,18 @@ def test_structured_table_logs_stay_bounded_at_each_blocked_hop(hop):
         sender.close()
 
 
+def bounded_log_peer(byte_limit=1):
+    # Peer.send only depends on its outbox. No socket or writer thread here.
+    peer = Peer.__new__(Peer)
+    peer.outbox = PriorityOutbox(1, log_maxsize=1, log_maxbytes=byte_limit)
+    return peer
+
+
 def test_host_gap_drops_all_untrusted_payload_fields_from_closure():
     import gc
     import weakref
     class Payload(dict): pass
-    peer = Peer.__new__(Peer)
-    peer.outbox = PriorityOutbox(1, log_maxsize=1, log_maxbytes=1)
+    peer = bounded_log_peer()
     payload = Payload(large='x' * 10000)
     reference = weakref.ref(payload)
     peer.send({'type': 'log', 'runtime_id': 'runtime', 'message': 'x',
@@ -100,8 +106,7 @@ def test_host_gap_drops_all_untrusted_payload_fields_from_closure():
 
 
 def test_downstream_gap_accounts_for_an_upstream_aggregated_loss():
-    peer = Peer.__new__(Peer)
-    peer.outbox = PriorityOutbox(1, log_maxsize=1, log_maxbytes=1)
+    peer = bounded_log_peer()
     for event in ({'type':'log','message':'data'},
                   {'type':'log','message':'upstream gap','log_event':'sdk.log_gap','count':700,'stage':'worker'}):
         peer.send({'type':'policy_event','session_id':'s','event':event})
@@ -114,8 +119,7 @@ def test_downstream_gap_accounts_for_an_upstream_aggregated_loss():
 def test_downstream_weighted_gap_keeps_saturated_lower_bound(monkeypatch, already_saturated):
     from rc_policy_sdk import outbox
     monkeypatch.setattr(outbox, 'MAX_LOG_GAP_COUNT', 5)
-    peer = Peer.__new__(Peer)
-    peer.outbox = PriorityOutbox(1, log_maxsize=1, log_maxbytes=1)
+    peer = bounded_log_peer()
     peer.send({'type':'policy_event','session_id':'s','event':{
         'type':'log','message':'upstream gap','log_event':'sdk.log_gap','count':5,
         'count_saturated':already_saturated,'stage':'worker'}})
@@ -288,7 +292,7 @@ def test_real_socket_log_flood_keeps_control_and_monitor_connected():
 
 @pytest.mark.parametrize('structured', [False, True])
 def test_real_host_log_flood_keeps_ready_monitor_commands_and_stop(tmp_path, structured):
-    from test_host_transport import Host, wait_for
+    from host_helpers import Host, wait_for
 
     folder = tmp_path / "flood"
     folder.mkdir()

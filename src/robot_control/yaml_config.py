@@ -111,18 +111,20 @@ def _document(text, path):
         raise _error(path, 'expected finite JSON-compatible values') from None
 
 
-def _read(path):
+def _read(path, raw=None):
     path = Path(path)
     if path.is_symlink():
         raise _error(path, 'symlink configuration is not supported')
     try:
+        if raw is not None:
+            return raw.decode('utf-8')
         return path.read_text(encoding='utf-8')
     except (OSError, UnicodeError):
         raise _error(path, 'cannot read configuration') from None
 
 
-def load_yaml_config(path):
-    return _document(_read(path), path)[1]
+def load_yaml_config(path, *, raw=None):
+    return _document(_read(path, raw), path)[1]
 
 
 def _detach_anchor(value):

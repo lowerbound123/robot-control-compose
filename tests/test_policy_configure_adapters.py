@@ -1,38 +1,40 @@
 """Policy-owned parsing and lifecycle selection, without loading model backends."""
 import copy
-import importlib.util
+from contextlib import ExitStack
+from importlib import import_module
 from pathlib import Path
 
 import pytest
 
-from config_helpers import read_config
+from rc_policy_sdk.offline import OfflinePolicySession
+from rc_policy_sdk.testing import load_case
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ('example', 'hold', 'llm_direction', 'llm_failure', 'pi05',
-           'qwen35_single', 'qwen35_twostage', 'qwen35_history', 'qwen35_history_lift2', 'internvla_maas')
+           'qwen35_single', 'qwen35_twostage', 'internvla_maas')
 
 
 @pytest.fixture
-def entry(monkeypatch):
-    for directory in [*(ROOT/'packages').glob('*/src'), *(ROOT/'policy').glob('*/src')]:
-        monkeypatch.syspath_prepend(str(directory))
-
-    def load(source):
-        path = ROOT / 'policy' / source
-        spec = importlib.util.spec_from_file_location('configure_' + source, path / 'main.py')
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        config = read_config(path / 'policy.yaml.example')
-        if source == 'llm_direction':
-            config['params']['task'] = 'move the cup'
-        return module, config
-    return load
+def entry(tmp_path, monkeypatch):
+    # load_case adds bundle import roots. Restore sys.path after each case.
+    import sys
+    monkeypatch.setattr(sys, 'path', sys.path.copy())
+    with ExitStack() as stack:
+        def load(source):
+            root = ROOT / 'policy' / source
+            bundle, case = load_case(root, tmp_path)
+            stack.enter_context(case.backend)
+            session = stack.enter_context(OfflinePolicySession(
+                case.factory, config=case.config, source_id=bundle.source_id,
+                policy_root=case.policy_root or root))
+            return session
+        yield load
 
 
 @pytest.mark.parametrize('source', SOURCES)
 def test_every_source_owns_its_configure_handler(entry, source):
-    module, _ = entry(source)
-    assert callable(getattr(module, 'configure', None)), source
+    policy = entry(source).policy
+    assert policy.capabilities.configure and callable(policy.configure), source
 
 
 @pytest.mark.parametrize('source,key,raw,expected,effect', [
@@ -50,7 +52,6 @@ def test_every_source_owns_its_configure_handler(entry, source):
     ('llm_failure', 'params.history_size', '8', 8, 'reinitialize'),
     ('qwen35_single', 'params.task', '"move cup"', 'move cup', 'reset'),
     ('qwen35_twostage', 'params.task', 'null', None, 'reset'),
-    ('qwen35_history', 'params.task', 'move cup', 'move cup', 'reset'),
     ('example', 'execution.mode', 'async', 'async', None),
     ('hold', 'execution.call_every_actions', '3', 3, None),
     ('internvla_maas', 'execution.mode', 'sync', 'sync', None),
@@ -58,25 +59,28 @@ def test_every_source_owns_its_configure_handler(entry, source):
     ('example', 'execution.control_mode', 'epos', 'epos', 'reinitialize'),
 ])
 def test_configuration_edits_only_candidate_and_selects_effect(entry, source, key, raw, expected, effect):
-    module, active = entry(source)
+    session = entry(source)
+    active = session.config
     before = copy.deepcopy(active)
     candidate = copy.deepcopy(active)
-    context = {'config': active, 'sentinel': object()}
-    snapshot = dict(context)
+    policy = session.policy
+    context_id = session.services.identity.context_id
     effects = []
-    assert module.configure(context, candidate, key, raw, effects.append) is None
+    assert policy.configure(candidate, key, raw, effects.append) is None
     section, leaf = key.split('.')
     assert candidate[section][leaf] == expected
     assert effects == ([] if effect is None else [effect])
     assert active == before
-    assert context == snapshot
+    assert session.policy is policy and policy.policy_config is active
+    assert session.services.identity.context_id == context_id and session.config_version == 1
 
 
 @pytest.mark.parametrize('source', SOURCES)
 def test_command_worker_configuration_requires_reinitialize(entry, source):
-    module, config = entry(source)
+    session = entry(source)
+    config = copy.deepcopy(session.config)
     effects = []
-    module.configure(object(), config, 'execution.tui_command_workers', '3', effects.append)
+    session.policy.configure(config, 'execution.tui_command_workers', '3', effects.append)
     assert config['execution']['tui_command_workers'] == 3
     assert effects == ['reinitialize']
 
@@ -99,72 +103,83 @@ def test_command_worker_configuration_requires_reinitialize(entry, source):
     ('llm_direction', 'execution.control_mode', 'qpos'),
     ('llm_failure', 'params.history_size', '1'),
     ('llm_failure', 'params.task', 'unsupported'),
-    ('qwen35_history', 'execution.control_mode', 'epos'),
-    ('qwen35_history', 'params.task', '"  "'),
     ('internvla_maas', 'execution.control_mode', 'epos'),
 ])
 def test_rejected_configuration_changes_nothing(entry, source, key, raw):
-    module, candidate = entry(source)
+    session = entry(source)
+    candidate = copy.deepcopy(session.config)
     before = copy.deepcopy(candidate)
     effects = []
     with pytest.raises(ValueError):
-        module.configure(object(), candidate, key, raw, effects.append)
+        session.policy.configure(candidate, key, raw, effects.append)
     assert candidate == before
+    assert session.config == before and session.config_version == 1
     assert effects == []
 
 
 @pytest.mark.parametrize('source', ('pi05', 'qwen35_single', 'qwen35_twostage',
-                                     'qwen35_history', 'internvla_maas'))
+                                     'internvla_maas'))
 def test_model_file_is_validated_without_calling_live_context(entry, source, monkeypatch):
-    module, candidate = entry(source)
+    session = entry(source)
+    candidate = copy.deepcopy(session.config)
     calls = []
-    monkeypatch.setattr(module, 'load_model_config', lambda path, **kwargs: calls.append((path, kwargs)))
+    implementation = type(session.policy).__module__
+    if source == 'internvla_maas':
+        implementation = implementation.rsplit('.', 1)[0] + '.configuration'
+    monkeypatch.setattr(import_module(implementation), 'load_model_config', lambda path, **kwargs: calls.append((path, kwargs)))
     effects = []
-    module.configure(object(), candidate, 'params.model_config_path', '"new model.json"', effects.append)
+    session.policy.configure(candidate, 'params.model_config_path', '"new model.json"', effects.append)
     assert candidate['params']['model_config_path'] == 'new model.json'
     assert effects == ['reinitialize']
     assert len(calls) == 1 and calls[0][0] == 'new model.json'
-    assert calls[0][1]['project_root'] == module.POLICY_ROOT
+    assert calls[0][1]['project_root'] == session.services.policy_root
     if source in ('qwen35_single', 'qwen35_twostage'):
         assert calls[0][1]['workflow'] == ('single' if source == 'qwen35_single' else 'two_stage')
 
 
 @pytest.mark.parametrize('source', ('pi05', 'qwen35_single', 'qwen35_twostage',
-                                     'qwen35_history', 'internvla_maas', 'llm_direction', 'llm_failure'))
+                                     'internvla_maas', 'llm_direction', 'llm_failure'))
 def test_missing_model_or_provider_is_rejected_before_candidate_changes(entry, source, tmp_path):
-    module, candidate = entry(source)
+    session = entry(source)
+    candidate = copy.deepcopy(session.config)
     before = copy.deepcopy(candidate)
     effects = []
     leaf = 'provider_config_path' if source.startswith('llm_') else 'model_config_path'
     with pytest.raises((ValueError, FileNotFoundError)):
-        module.configure(object(), candidate, 'params.' + leaf, str(tmp_path / 'missing'), effects.append)
+        session.policy.configure(candidate, 'params.' + leaf, str(tmp_path / 'missing'), effects.append)
     assert candidate == before
+    assert session.config == before and session.config_version == 1
     assert effects == []
 
 
 def test_example_reset_token_has_a_meaningful_context_reset(entry):
-    module, active = entry('example')
-    context = module.initialize(active)
-    context['stats']['calls'] = 4
-    context['pending_result'] = ('completed', 'stale task')
-    candidate = copy.deepcopy(active)
+    session = entry('example')
+    policy = session.policy
+    policy.stats['calls'] = 4
+    policy.pending_result = ('completed', 'stale task')
+    candidate = copy.deepcopy(session.config)
     effects = []
-    module.configure(context, candidate, 'params.reset_token', '1', effects.append)
-    assert context['stats']['calls'] == 4
-    assert context['pending_result'] == ('completed', 'stale task')
+    policy.configure(candidate, 'params.reset_token', '1', effects.append)
+    assert policy.stats['calls'] == 4
+    assert policy.pending_result == ('completed', 'stale task')
     assert effects == ['reset']
-    module.reset_context(context)
-    assert context['stats']['calls'] == 0
-    assert context['pending_result'] is None
+    session.configure('params.reset_token', '1')
+    assert session.policy is policy and session.config_version == 2 and session.paused
+    assert policy.stats['calls'] == 0
+    assert policy.pending_result is None
+    session.configure('params.chunk_size', '7')
+    assert session.policy is not policy and session.config_version == 3 and session.paused
+    assert session.policy.policy_config['params']['chunk_size'] == 7
 
 
 @pytest.mark.parametrize('source', (*SOURCES, 'pi05_lift2', 'openwam_maas_acone', 'openwam_maas_lift2'))
 def test_connector_switch_action_is_retired(entry, source):
-    module, config = entry(source)
+    session = entry(source)
+    config = copy.deepcopy(session.config)
     before = copy.deepcopy(config)
     effects = []
     with pytest.raises(ValueError):
-        module.configure(object(), config, 'execution.on_connector_switch', 'reinitialize_policy', effects.append)
+        session.policy.configure(config, 'execution.on_connector_switch', 'reinitialize_policy', effects.append)
     assert config == before and effects == []
 
 
@@ -173,14 +188,14 @@ def test_connector_switch_action_is_retired(entry, source):
 def test_rc_owns_mode_and_call_cadence_for_every_policy(entry, source, mode):
     from rc_policy_sdk.catalog import validate_policy
     from rc_policy_sdk.configuration import validate_candidate
-    module, active = entry(source)
+    session = entry(source)
+    active = session.config
     candidate, effects = copy.deepcopy(active), []
-    module.configure(object(), candidate, 'execution.mode', mode, effects.append)
-    module.configure(object(), candidate, 'execution.call_every_actions', '7', effects.append)
+    session.policy.configure(candidate, 'execution.mode', mode, effects.append)
+    session.policy.configure(candidate, 'execution.call_every_actions', '7', effects.append)
     validate_candidate(active, candidate, None)
     validate_policy(candidate)
-    validator = getattr(module, 'validate_config', None)
-    if validator is not None: validator(candidate)
+    session.policy.validate_config(candidate, policy_root=session.services.policy_root)
     assert candidate['execution']['mode'] == mode
     assert candidate['execution']['call_every_actions'] == 7
     assert not effects
@@ -188,8 +203,9 @@ def test_rc_owns_mode_and_call_cadence_for_every_policy(entry, source, mode):
 
 def test_shared_sdk_still_rejects_unknown_execution_mode(entry):
     from rc_policy_sdk.configuration import validate_candidate
-    module, active = entry('example')
+    session = entry('example')
+    active = session.config
     candidate = copy.deepcopy(active)
-    module.configure(object(), candidate, 'execution.mode', 'unknown', lambda _: None)
+    session.policy.configure(candidate, 'execution.mode', 'unknown', lambda _: None)
     with pytest.raises(ValueError, match='mode'):
         validate_candidate(active, candidate, None)

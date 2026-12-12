@@ -4,10 +4,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pytest
-
+from openwam_helpers import SOURCES, peer, response, setup, step
 from rc_policy_sdk.monitor import normalize_snapshot
-from test_policy_monitor_worker import wait_until
-from test_openwam_maas import SOURCES, peer, response, setup, step
+from worker_helpers import wait_until
 
 
 @pytest.mark.parametrize('source', SOURCES)

@@ -1,19 +1,17 @@
 """Exercise the split connector through the normal SDK entry point and sockets."""
 import json
 import os
-from pathlib import Path
 import signal
 import socket
 import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 import pytest
-
+from connector_control_helpers import results, target
 from rc_connector_sdk.client import ConnectorClient
-from test_connector_transport import results, target
-
 
 DEVICE = """
 import os

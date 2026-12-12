@@ -11,6 +11,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from source_helpers import policy_case
+
 from config_helpers import read_config
 from rc_policy_sdk.actions import ActionChunk
 from rc_policy_sdk.monitor import normalize_snapshot
@@ -102,7 +104,7 @@ def tick(count=0, defer=False):
                            defer_action_transition=defer)
 
 
-@pytest.mark.parametrize('source,embodiment,opened', MACHINES)
+@pytest.mark.parametrize('source,embodiment,opened', [policy_case(*row) for row in MACHINES])
 def test_negotiated_image_history_in_observations(tmp_path, source, embodiment, opened):
     from rc_policy_sdk import PolicyImages
 
@@ -158,6 +160,7 @@ def test_negotiated_image_history_in_observations(tmp_path, source, embodiment, 
             ctx.close() if ctx is not None else None
 
 
+@pytest.mark.policy_source('sage_maas')
 def test_history_sampling_gaps_and_late_requests():
     from rc_sage_maas.history import CameraHistory
 
@@ -175,6 +178,7 @@ def test_history_sampling_gaps_and_late_requests():
 
 @pytest.mark.parametrize('defer', [False, True])
 @pytest.mark.parametrize('mode', ['tail', 'close'])
+@pytest.mark.policy_source('sage_maas')
 def test_threshold_and_a2_fusion(tmp_path, defer, mode):
     with gateway() as remote:
         entry, config = entry_config(tmp_path, 'sage_maas', remote.url)
@@ -200,6 +204,7 @@ def test_threshold_and_a2_fusion(tmp_path, defer, mode):
             ctx.close() if ctx is not None else None
 
 
+@pytest.mark.policy_source('sage_maas')
 def test_short_block_is_consumed_before_replanning(tmp_path):
     def short_reply(request, reply):
         reply['actions'] = {k: v[:2] for k, v in reply['actions'].items()}
@@ -222,6 +227,7 @@ def test_short_block_is_consumed_before_replanning(tmp_path):
 
 
 @pytest.mark.parametrize('during_handshake', [True, False])
+@pytest.mark.policy_source('sage_maas_lift2')
 def test_gateway_errors_report_sanitized_field_problems(tmp_path, during_handshake):
     code = 'incompatible' if during_handshake else 'bad_obs'
     rejection = dict(type='error', code=code, message='contract mismatch', problems=[
@@ -247,6 +253,7 @@ def test_gateway_errors_report_sanitized_field_problems(tmp_path, during_handsha
 
 
 @pytest.mark.parametrize('corrupt', ['seq', 't_obs', 'control_hz', 'nan', 'width', 'gripper'])
+@pytest.mark.policy_source('sage_maas')
 def test_bad_reply_fails_without_replay(tmp_path, corrupt):
     def broken(request, reply):
         if corrupt in ('seq', 't_obs', 'control_hz'):
@@ -273,6 +280,7 @@ def test_bad_reply_fails_without_replay(tmp_path, corrupt):
             ctx.close() if ctx is not None else None
 
 
+@pytest.mark.policy_source('sage_maas')
 def test_stop_and_reset_are_episode_boundaries(tmp_path):
     stopped = False
     def stop_once(req, reply):
@@ -306,6 +314,7 @@ def test_stop_and_reset_are_episode_boundaries(tmp_path):
             ctx.close() if ctx is not None else None
 
 
+@pytest.mark.policy_source('sage_maas_lift2')
 def test_worker_defers_fusion_until_publication_and_releases_shared_images(tmp_path):
     from threading import Event
     from host_helpers import LocalPolicyProcess
@@ -406,7 +415,7 @@ def test_worker_defers_fusion_until_publication_and_releases_shared_images(tmp_p
             pool.close()
 
 
-@pytest.mark.parametrize('source,embodiment,opened', MACHINES)
+@pytest.mark.parametrize('source,embodiment,opened', [policy_case(*row) for row in MACHINES])
 def test_templates_bootstrap_and_select(tmp_path, monkeypatch, source, embodiment, opened):
     import shutil
     monkeypatch.syspath_prepend(str(ROOT / 'scripts'))
@@ -435,6 +444,7 @@ def test_templates_bootstrap_and_select(tmp_path, monkeypatch, source, embodimen
         assert (ROOT / directory.removeprefix('/workspace/')).is_dir()
 
 
+@pytest.mark.policy_source('sage_maas')
 def test_config_changes_are_staged_and_scoped(tmp_path):
     import copy
     with gateway() as remote:
@@ -462,6 +472,7 @@ def test_config_changes_are_staged_and_scoped(tmp_path):
     {'provides': dict(space='joint_pos', fields=['joint_pos', 'gripper'], horizon=6, control_hz=20)},
     {'requires': dict(images=ROLES, state=['joint_pos', 'gripper'], sensors={'wrist_ft': ['force']})},
 ])
+@pytest.mark.policy_source('sage_maas')
 def test_incompatible_route_is_rejected_during_initialize(tmp_path, patch):
     with gateway(hello_patch=patch) as remote:
         entry, config = entry_config(tmp_path, 'sage_maas_lift2', remote.url)
@@ -470,6 +481,7 @@ def test_incompatible_route_is_rejected_during_initialize(tmp_path, patch):
         assert not remote.requests
 
 
+@pytest.mark.policy_source('sage_maas_lift2')
 def test_history_payload_at_acone_route_dimensions(tmp_path):
     sizes = {'front': [360, 640], 'wrist_left': [480, 640], 'wrist_right': [480, 640]}
     requires = dict(images=sizes, state=['joint_pos', 'gripper'], image_history={'front': {'frames': 33, 'fps': 2}})
@@ -487,6 +499,7 @@ def test_history_payload_at_acone_route_dimensions(tmp_path):
 
 
 @pytest.mark.parametrize('failure', ['gateway', 'prepare', 'observe'])
+@pytest.mark.policy_source('sage_maas')
 def test_errors_release_mapped_history_images(tmp_path, failure):
     from rc_policy_sdk.images import ImagePool, map_images
 
@@ -523,6 +536,7 @@ def test_errors_release_mapped_history_images(tmp_path, failure):
     {'front': {'frames': 33, 'fps': float('nan')}},
     {'front': {'frames': 4096, 'fps': 2}},
 ])
+@pytest.mark.policy_source('sage_maas')
 def test_invalid_history_is_rejected_at_handshake(tmp_path, history):
     requires = dict(images={'front': [360, 640]}, state=['joint_pos', 'gripper'], image_history=history)
     with gateway(hello_patch={'requires': requires}) as remote:
@@ -532,6 +546,7 @@ def test_invalid_history_is_rejected_at_handshake(tmp_path, history):
         assert not remote.requests
 
 
+@pytest.mark.policy_source('sage_maas')
 def test_timed_out_prediction_never_installs_or_retries(tmp_path):
     from threading import Event
     delayed = Event()
@@ -559,7 +574,7 @@ def test_timed_out_prediction_never_installs_or_retries(tmp_path):
             ctx.close() if ctx is not None else None
 
 
-@pytest.mark.parametrize('source,embodiment', [(name, robot) for name, robot, _ in MACHINES])
+@pytest.mark.parametrize('source,embodiment', [policy_case(name, robot) for name, robot, _ in MACHINES])
 def test_switch_model_returns_only_validated_profile_path(tmp_path, source, embodiment):
     root = tmp_path / source
     root.mkdir()
@@ -580,7 +595,7 @@ def test_switch_model_returns_only_validated_profile_path(tmp_path, source, embo
 
 
 @pytest.mark.skipif(sys.version_info < (3, 14), reason='RC controller requires Python 3.14')
-@pytest.mark.parametrize('source,embodiment', [(name, robot) for name, robot, _ in MACHINES])
+@pytest.mark.parametrize('source,embodiment', [policy_case(name, robot) for name, robot, _ in MACHINES])
 def test_switch_model_validates_then_cold_reloads_and_saves_path(tmp_path, monkeypatch, source, embodiment):
     from shutil import copyfile
     from connector_helpers import MockRobot

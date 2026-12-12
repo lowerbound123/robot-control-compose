@@ -1,20 +1,18 @@
 """Actual policy entry, SDK workers, POSIX frames and controller/MCP integration."""
-from config_helpers import connector_config
-from config_helpers import read_config
-from itertools import count
 import json
 import threading
 import time
+from itertools import count
 
 import numpy as np
 import pytest
+from config_helpers import connector_config, read_config
 
 pytest.importorskip('openai', reason='real LLM workers require the optional LLM environment')
 from llm_failure_helpers import ROOT, wait
 from llm_http_helpers import model_server, response_for
 from project_templates import copy_templates
-from host_helpers import LocalPolicyProcess
-from test_host_transport import wait_for
+from host_helpers import LocalPolicyProcess, wait_for
 from rc_policy_sdk.images import ImagePool
 from robot_control.controller import RobotController
 from robot_control.global_state import GlobalStateService
@@ -315,7 +313,7 @@ class Policy(BasePolicy):
         wait(lambda: controller.status()['state'] in ('paused', 'fault'), 12)
         assert controller.status()['state'] == 'paused', controller.read_events()
         if switch_mode:
-            from test_chain_controller import operation
+            from chain_controller_helpers import operation
             chain = controller._worker
             previous = chain.member_workers()
             switch = 'policy llm_failure switch-provider '
@@ -404,7 +402,7 @@ async def test_real_controller_registers_instance_widget_with_six_monitor_values
         from robot_control.graphics import GraphicsSupport
         from robot_control.tui import CommandInput, RobotControlApp
         from robot_control.policy_monitor_tui import PolicyMonitorPanel
-        from test_policy_manager_tui import eventually
+        from tui_helpers import eventually
         app = RobotControlApp(controller, start_controller=False, graphics=GraphicsSupport('kitty'))
         async with app.run_test(size=(110, 36)) as pilot:
             field = app.query_one(CommandInput)

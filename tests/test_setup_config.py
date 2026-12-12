@@ -1,19 +1,9 @@
-from config_helpers import read_config
-import importlib.util
 import json
-from pathlib import Path
 import stat
 
 import pytest
-
-ROOT = Path(__file__).resolve().parents[1]
-
-
-def helpers():
-    spec = importlib.util.spec_from_file_location('setup_config_files', ROOT / 'scripts/config_files.py')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+from config_helpers import read_config
+from setup_helpers import ROOT, helpers
 
 
 def test_deep_merge_preserves_user_values_and_whole_lists():

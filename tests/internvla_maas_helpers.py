@@ -1,12 +1,15 @@
 """Fixtures at the remote service boundary; no model or hardware dependencies."""
 import copy
+import importlib
 import json
-from pathlib import Path
-import sys
 import queue
+import sys
 import threading
 import time
 from contextlib import contextmanager
+from pathlib import Path
+
+from policy_v2_helpers import initialize_policy
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / 'policy/internvla_maas/src'
@@ -32,11 +35,11 @@ def configured(tmp_path, value=None):
 def model_server(*, host='127.0.0.1', hello_patch=None, reject_status=None, close_code=None,
                  hello_delay=0, ready_delay=0):
     """Real WebSocket peer using the successful diagnostic script's independent codec."""
-    from internvla_maas_reference import packb, unpackb
     import numpy as np
-    from websockets.sync.server import serve
+    from internvla_maas_reference import packb, unpackb
     from websockets.exceptions import ConnectionClosed
     from websockets.protocol import State
+    from websockets.sync.server import serve
 
     class Service:
         requests = None
@@ -147,3 +150,14 @@ def images():
     import numpy as np
     return {name: np.full((2, 3, 3), index, np.uint8)
             for index, name in enumerate(('head', 'left_wrist', 'right_wrist'), 1)}
+
+
+def policy(config, root):
+    assert (PACKAGE / 'rc_internvla_maas/runtime.py').is_file(), 'MaaS scheduling adapter missing'
+    from rc_policy_sdk.testing import example_config
+    manifest = example_config(PACKAGE.parent)
+    path = root / 'model.json'
+    path.write_text(json.dumps(config))
+    manifest['params']['model_config_path'] = str(path)
+    public = importlib.import_module('rc_internvla_maas').InternVLAPolicy
+    return initialize_policy(public(), manifest, source_id='internvla_maas', policy_root=root)

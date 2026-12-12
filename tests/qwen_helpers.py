@@ -1,10 +1,10 @@
 """Qwen test files shared by native UDS tests and real Compose containers."""
-from config_helpers import read_config
-from project_templates import template_path, copy_templates
 import json
-from pathlib import Path
 import shutil
-import time
+from pathlib import Path
+
+from config_helpers import read_config
+from project_templates import template_path
 
 ROOT = Path(__file__).resolve().parents[1]
 IDENTITIES = ('qwen35_single', 'qwen35_twostage')
@@ -83,14 +83,9 @@ def events(directory, phase=None):
     return [row for row in rows if phase is None or row['phase'] == phase]
 
 
-def wait(predicate, timeout=15):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        result = predicate()
-        if result:
-            return result
-        time.sleep(.01)
-    raise AssertionError('Qwen integration condition timed out')
+def settings(timeout=2):
+    return {'model': {'workflow': 'single'}, 'runtime': {'instruction': 'task'},
+            'execution': {'inference_timeout_s': timeout}}
 
 
 if __name__ == '__main__':

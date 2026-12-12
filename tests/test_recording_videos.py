@@ -1,27 +1,16 @@
 """Exercise the offline archive script against disposable logs and real FFmpeg."""
 import json
 import os
-from pathlib import Path
 import shutil
-import struct
 import subprocess
 import sys
 import tempfile
 import unittest
-import zlib
+from pathlib import Path
 
+from recording_data_helpers import png
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/recording_videos.py'
-
-
-def png(color, width=8, height=6):
-    def chunk(kind, data):
-        return (struct.pack('>I', len(data)) + kind + data
-                + struct.pack('>I', zlib.crc32(kind + data)))
-    pixels = b''.join(b'\0' + bytes(color) * width for _ in range(height))
-    return (b'\x89PNG\r\n\x1a\n'
-            + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))
-            + chunk(b'IDAT', zlib.compress(pixels)) + chunk(b'IEND', b''))
 
 
 @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg required')

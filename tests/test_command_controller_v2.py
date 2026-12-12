@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from test_controller import setup_controller, until
+from controller_helpers import until
 
 
 def test_rc_config_draft_does_not_change_runtime_or_disk(setup_controller):

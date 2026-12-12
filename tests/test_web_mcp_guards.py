@@ -1,8 +1,8 @@
 """Web-discovered writes keep admission and dispatch generation checks."""
 import pytest
 
-from test_controller import setup_controller, ready
-from test_example_controller import example_rc, example_mcp, command
+from controller_helpers import ready
+from example_helpers import command
 from robot_control.mcp_server import MCPService
 
 

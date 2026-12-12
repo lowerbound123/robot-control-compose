@@ -2,7 +2,6 @@
 import pytest
 
 from robot_control.mcp_server import create_server
-from test_example_controller import example_rc
 
 
 @pytest.mark.asyncio

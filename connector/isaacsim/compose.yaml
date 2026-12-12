@@ -1,0 +1,8 @@
+services:
+  connector:
+    image: robot-control-compose-isaacsim-connector:local
+    build:
+      context: ../..
+      dockerfile: connector/isaacsim/Dockerfile
+      target: runtime
+    restart: "no"

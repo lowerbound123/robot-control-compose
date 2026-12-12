@@ -126,6 +126,8 @@ class HumanCommandSupport:
             raise ValueError('not a read command')
         if parsed.kind == 'connector' and parsed.args == ('list',):
             return self.connector_profiles.list()
+        if parsed.kind in ('help', 'policy_help', 'policy_list'):
+            return self._query_parsed(parsed)
         with self._lock:
             return self._query_parsed(parsed)
 
@@ -152,12 +154,12 @@ class HumanCommandSupport:
             from .help_document import help_payload
             value = builtin_help(parsed.args)
             if not parsed.args:
-                capabilities = self.policy_capabilities()
-                for policy in capabilities['policies']:
-                    if policy['loaded']:
-                        identity = policy['instance_id']
+                _, states = self._active_capability_snapshot()
+                for member, loaded, _ in states:
+                    if loaded:
+                        identity = member.instance_id
                         value['commands'].append({'group': '已加载策略实例', 'command': 'policy help ' + identity,
-                            'summary': f"来源 {policy['source_id']}；查看命令、参数与示例。"})
+                            'summary': f"来源 {member.source_id}；查看命令、参数与示例。"})
             return help_payload(value)
         if kind == 'rc_config_show':
             draft = getattr(self, '_rc_config_draft', self.config)

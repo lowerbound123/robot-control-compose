@@ -1,7 +1,7 @@
 """Connector queries must produce visible terminal completion, including failures."""
-from test_connector_switch import profile
-from test_example_controller import command, example_rc
-from test_controller import until
+from connector_control_helpers import profile
+from controller_helpers import until
+from example_helpers import command
 
 
 def test_connector_list_prints_profile_details_and_validation_errors(example_rc):

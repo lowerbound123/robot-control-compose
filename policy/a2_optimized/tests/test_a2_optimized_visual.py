@@ -1,18 +1,16 @@
 """Compare A2's CPU input path and packed attention with the history policy."""
-import importlib
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from test_a2_runtime import entrypoint
-from model_fixtures import patch_module
+from model_fixtures import patch_module as patch_module
 
 
 def load_a2(monkeypatch, visual, processor):
     from rc_a2_optimized.backend import HistoryBackend
-    entrypoint()
-    backend = importlib.import_module('_a2_test.backend').OptimizedBackend(
+    from rc_a2_optimized.a2.backend import OptimizedBackend
+    backend = OptimizedBackend(
         {'model': {'checkpoint': '/unused'}, 'inference': {'generate_language': ['Subtask']}})
     backend.model = SimpleNamespace(qwen=SimpleNamespace(model=SimpleNamespace(visual=visual)))
     backend.processor = processor

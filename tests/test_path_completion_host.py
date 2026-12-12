@@ -81,7 +81,7 @@ def running_host(tmp_path, identity='example-0'):
     folder = tmp_path / 'example'
     folder.mkdir(exist_ok=True)
     (folder / 'main.py').write_text(SOURCE)
-    from test_host_transport import write_fixture_bundle
+    from source_helpers import write_fixture_bundle
     write_fixture_bundle(folder)
     if not (folder / 'models').exists(): tree(folder)
     settings = {'schema_version': 3, 'id': identity, 'execution': {'mode': 'sync', 'control_mode': 'qpos', 'call_every_actions': 1},

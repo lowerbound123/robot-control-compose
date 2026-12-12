@@ -37,6 +37,7 @@ def parse_batch(text):
 class Batch:
     identity: str
     steps: list
+    admission_order: int
     index: int = 0
     child: str | None = None
     started: bool = False
@@ -62,7 +63,10 @@ class TerminalBatches:
             raise RuntimeError('text batch queue is full')
         identity = self.rc.operations.create('tui_command', observer=self.rc._mcp_operation_logger(
             'tui_command', {'lines': len(lines)}))
-        batch = Batch(identity, [{'line': number, 'command': line, 'status': 'queued'} for number, line in lines])
+        # A later row still belongs to the user's original submission. Rows
+        # following a pause in this same batch retain their FIFO semantics.
+        batch = Batch(identity, [{'line': number, 'command': line, 'status': 'queued'} for number, line in lines],
+                      next(self.rc._admission_order))
         self.batches[identity] = batch
         self.queue.append(identity)
         self.rc._wake.set()
@@ -76,6 +80,10 @@ class TerminalBatches:
         self.rc.operations.update(batch.identity, 'running', result=self._result(batch), reason=batch.cancel_reason)
 
     def _finish(self, batch, status, error=None):
+        if batch.child is not None:
+            self.queued_children.pop(batch.child, None)
+            self.rc.operations.release_batch_child()
+            batch.child = None
         for row in batch.steps:
             if row['status'] not in TERMINAL:
                 row.update(status='cancelled', reason=batch.cancel_reason or 'previous command did not succeed')
@@ -129,7 +137,13 @@ class TerminalBatches:
 
     def _collect(self, batch):
         row = batch.steps[batch.index]
-        receipt = self.rc.get_operation(batch.child)
+        try:
+            receipt = self.rc.get_operation(batch.child)
+        except ValueError as exc:
+            # Unknown outcome: never replay the child, even during shutdown.
+            row.update(status='failed', error=str(exc))
+            self._finish(batch, 'failed', str(exc))
+            return True
         changed = row['status'] != receipt['status']
         row['status'] = receipt['status']
         if receipt['status'] not in TERMINAL:
@@ -138,6 +152,7 @@ class TerminalBatches:
             return False
         row.update({key: receipt[key] for key in ('result', 'error', 'reason') if key in receipt})
         self.queued_children.pop(batch.child, None)
+        self.rc.operations.release_batch_child()
         batch.child = None
         batch.index += 1
         if batch.cancel_reason:

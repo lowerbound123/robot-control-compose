@@ -1,9 +1,9 @@
 import json
 import threading
 import time
-import pytest
 
-from test_runtime_manager import manager, spec
+import pytest
+from runtime_helpers import manager, spec
 
 
 @pytest.mark.parametrize('source,level,expected', [('acone', 'DEBUG', True), ('lift2', 'TRACE', True),

@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from test_controller import setup_controller as setup_controller, ready
+from controller_helpers import ready
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'policy/llm_direction/src'))
@@ -37,7 +37,7 @@ def test_direct_key_schema(tmp_path):
 
 
 def test_public_configuration_and_pending_status_hide_keys_but_save_preserves_them(setup_controller):
-    from test_controller import ready
+    from controller_helpers import ready
     controller, _, _ = setup_controller
     ready(controller)
     record = controller.registry.get(controller._identity)

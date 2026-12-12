@@ -42,9 +42,9 @@ robot:
 
 `connector switch` 对当前策略或链中的每个运行实例调用一次 `reset()`。运行实例保留原容器、执行进程、Policy 对象、context 绑定、配置版本和已加载的模型。策略须在回调返回前结束旧推理、丢弃旧动作和观测历史。此回调仅清理策略任务状态，机器人保持新连接反馈的当前位置（生命周期合同见 [策略作者规范](policy-authoring.md#生命周期与能力)）。
 
-从 ACOne 切换到 LIFT2 也遵循同一规则。切换完成后保持暂停。要更换模型对应的策略，显式执行 `policy switch <策略名>`，例如 `policy switch qwen35_history_lift2`。继续使用当前策略时可直接执行 `resume`。
+从 ACOne 切换到 LIFT2 也遵循同一规则。切换完成后保持暂停。要更换模型对应的策略，显式执行 `policy switch <策略名>`，例如 `policy switch a2_optimized_lift2`。继续使用当前策略时可直接执行 `resume`。
 
-RC 加载旧 schema 3 配置时会忽略 `execution.on_connector_switch` 的两个旧值及其补全提示和热改白名单项。旧值 `reinitialize_policy` 也会走上述 reset 流程。保存策略配置或运行 `./setup.sh --config-only` 会清除这些旧项。
+RC 加载旧 schema 3 配置时会忽略 `execution.on_backend_switch`、`execution.on_connector_switch` 的两个旧值及其补全提示和热改白名单项。旧值 `reinitialize_policy` 也会走上述 reset 流程。保存策略配置或运行 `./setup.sh --config-only` 会清除这些旧项。
 
 ## 操作、状态和恢复
 

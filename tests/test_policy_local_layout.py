@@ -34,7 +34,6 @@ def test_all_executable_sources_have_a_bundle():
 def test_only_public_sdks_remain_in_packages():
     assert {p.name for p in (ROOT/'packages').iterdir() if p.is_dir()} == {'policy-sdk','connector-sdk'}
     assert not (ROOT/'vendor/qwen35').exists()
-    assert not (ROOT/'vendor/qwen35_history').exists()
 
 
 @pytest.mark.parametrize('identity,module', MODULES.items())
@@ -107,16 +106,16 @@ def test_copied_variants_have_distinct_modules_and_local_provider_helpers(monkey
         monkeypatch.syspath_prepend(str(ROOT/'policy'/identity/'src'))
     from rc_qwen35_policy.runtime import AsyncQwenPolicy
     from rc_qwen35_twostage.runtime import AsyncQwenPolicy as TwoStagePolicy
-    from rc_qwen35_history.runtime import HistoryPolicy
-    from rc_qwen35_history_lift2.runtime import HistoryPolicy as Lift2Policy
+    from rc_a2_optimized import A2OptimizedPolicy
+    from rc_a2_optimized_lift2 import A2OptimizedLift2Policy
     from rc_llm_direction.provider_config import load_provider_config as direction_reader
     from rc_llm_failure.provider_config import load_provider_config as failure_reader
-    assert AsyncQwenPolicy is not TwoStagePolicy and HistoryPolicy is not Lift2Policy
+    assert AsyncQwenPolicy is not TwoStagePolicy and A2OptimizedPolicy is not A2OptimizedLift2Policy
     assert direction_reader is not failure_reader
 
 
 @pytest.mark.parametrize('identity', ['qwen35_single', 'qwen35_twostage',
-                                     'qwen35_history', 'qwen35_history_lift2'])
+                                     'a2_optimized', 'a2_optimized_lift2'])
 def test_owned_vendor_provenance_references_local_files(identity):
     vendor = ROOT / 'policy' / identity / 'vendor'
     manifest = json.loads((vendor / 'SOURCE_MANIFEST.json').read_text())
@@ -131,7 +130,7 @@ def test_owned_vendor_provenance_references_local_files(identity):
 
 @pytest.mark.parametrize('identities', [pytest.param(('openwam_maas_acone', 'openwam_maas_lift2'), id='openwam-maas'),
                                      ('qwen35_single', 'qwen35_twostage'),
-                                      ('qwen35_history', 'qwen35_history_lift2')])
+                                      ('a2_optimized', 'a2_optimized_lift2')])
 def test_final_images_are_distinct_and_share_locked_dependencies(identities):
     left, right = [ROOT / 'policy' / identity for identity in identities]
     a, b = [load_yaml_config(folder / 'compose.yaml')['services']['policy'] for folder in (left, right)]
@@ -148,7 +147,7 @@ def test_policy_specific_scripts_and_documentation_are_owned():
         assert (ROOT/'policy'/identity/'scripts/check_patches.py').is_file()
         assert (ROOT/'policy'/identity/'README.md').is_file()
     assert (ROOT/'policy/llm_failure/scripts/migrate_prompts.py').is_file()
-    for name in ('pi05','internvla_maas','llm_direction','llm_failure','qwen35_history','qwen35_history_lift2'):
+    for name in ('pi05','internvla_maas','llm_direction','llm_failure','a2_optimized','a2_optimized_lift2'):
         assert (ROOT/'policy'/name/'README.md').is_file()
 
 
@@ -165,3 +164,15 @@ def test_scope_propagates_policy_owned_sources_to_worker_processes(monkeypatch, 
     monkeypatch.setattr(scope.os,'execve',lambda executable,args,env: calls.append(env))
     scope.main()
     assert str(ROOT/'policy'/identity/'src') in calls[0]['PYTHONPATH'].split(os.pathsep)
+
+
+@pytest.mark.parametrize('selection', ['pi05', 'pi05_lift2', 'pi05,pi05_lift2'])
+def test_shared_pi05_collection_respects_exact_sources(selection):
+    target = 'tests/test_pi05_task_controls.py::test_task_command_validates_without_mutating_running_context'
+    env = dict(os.environ, RC_TEST_POLICY_FILTER=selection, PYTEST_ADDOPTS='')
+    result = subprocess.run([sys.executable, '-m', 'pytest', '-p', 'no:cacheprovider', '-q',
+                             '--collect-only', target], cwd=ROOT, env=env, text=True,
+                            capture_output=True, timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert {line for line in result.stdout.splitlines() if line.startswith(target)} == {
+        f'{target}[{source}]' for source in selection.split(',')}

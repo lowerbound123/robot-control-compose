@@ -4,17 +4,9 @@ import asyncio
 import pytest
 from textual import events
 from textual.widgets import Input
+from tui_helpers import FakeController, settle
 
 from robot_control.tui import CommandInput, RobotControlApp
-from test_tui import FakeController
-from test_controller import setup_controller
-
-
-async def settle(pilot, predicate, timeout=3):
-    deadline = asyncio.get_running_loop().time() + timeout
-    while not predicate():
-        assert asyncio.get_running_loop().time() < deadline, 'input assistance condition timed out'
-        await pilot.pause(.03)
 
 
 @pytest.mark.asyncio
@@ -230,7 +222,7 @@ async def test_candidate_metadata_control_bytes_are_literal_and_insertion_stays_
 
 @pytest.mark.asyncio
 async def test_candidate_and_ghost_acceptance_do_not_interrupt_real_waiting_batch(setup_controller):
-    from test_controller import ready
+    from controller_helpers import ready
     controller, _, _ = setup_controller
     ready(controller)
     app = RobotControlApp(controller, start_controller=False)
@@ -328,7 +320,7 @@ async def test_right_does_not_accept_ghost_from_an_obsolete_history_revision(tmp
 @pytest.mark.asyncio
 @pytest.mark.parametrize('line', ['made-up-command', 'switch example', 'global set api_key "DO-NOT-ECHO"'])
 async def test_invalid_real_submission_interrupts_waiting_batch_without_entering_history(setup_controller, line):
-    from test_controller import ready
+    from controller_helpers import ready
     controller, _, _ = setup_controller
     ready(controller)
     app = RobotControlApp(controller, start_controller=False)

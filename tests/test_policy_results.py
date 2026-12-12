@@ -3,10 +3,7 @@ import copy
 import threading
 
 import pytest
-
-from test_controller import setup_controller as setup_controller, ready, until
-from test_control_ownership import call
-from test_runtime_pause_controller import finish as respond
+from controller_helpers import call, finish as respond, ready, report, until
 
 
 def begin(controller):
@@ -14,11 +11,6 @@ def begin(controller):
     identity = controller.submit_policy_wait()
     until(lambda: controller.status()['state'] == 'running')
     return identity
-
-
-def report(worker, *, outcome='completed', message='任务结果', request=None, **extra):
-    respond(worker, pause=False, request=request, control_requests=[
-        {'type': 'finish', 'outcome': outcome, 'message': message}], **extra)
 
 
 @pytest.mark.parametrize('mode', ['qpos', 'epos', 'mixed'])

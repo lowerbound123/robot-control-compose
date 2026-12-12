@@ -2,10 +2,8 @@ import sys
 import time
 
 import pytest
-
 from host_helpers import LocalPolicyProcess as PolicyProcess
-from test_controller import setup_controller
-from test_policy_monitor_worker import SOURCE, wait_until
+from worker_helpers import SOURCE, wait_until
 
 
 def test_sampling_ignores_control_frequency_and_tracks_lifecycle(setup_controller):

@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import MonitorView from '@/views/MonitorView.vue'
-import PoseView from '@/views/PoseView.vue'
+const PoseView = () => import('@/views/PoseView.vue')
 export const router = createRouter({
   history: createWebHistory(),
   routes: [

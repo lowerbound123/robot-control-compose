@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 
-ARMS = ("left", "right")
+from rc_connector_sdk.actions import ARMS, validate_arm_targets
 
 
 def arm_targets(values, mode="qpos"):
@@ -12,20 +12,6 @@ def arm_targets(values, mode="qpos"):
     array = finite_qpos(values)
     return {arm: {"mode": mode, "values": array[index * 7:index * 7 + 7].tolist()}
             for index, arm in enumerate(ARMS)}
-
-
-def validate_arm_targets(targets):
-    if not isinstance(targets, dict) or not targets or set(targets) - set(ARMS):
-        raise ValueError("targets must select left and/or right")
-    result = {}
-    for arm, target in targets.items():
-        if not isinstance(target, dict) or target.get("mode") not in ("qpos", "epos"):
-            raise ValueError("target mode must be qpos or epos")
-        values = np.asarray(target.get("values"), dtype=float)
-        if values.shape != (7,) or not np.isfinite(values).all():
-            raise ValueError("arm target requires 7 finite values")
-        result[arm] = {"mode": target["mode"], "values": values.tolist()}
-    return result
 
 
 def rotation_gap(start, goal):

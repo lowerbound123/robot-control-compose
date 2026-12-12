@@ -3,17 +3,9 @@ import threading
 import time
 from types import SimpleNamespace
 
+from worker_helpers import completion_ready as until
+
 from robot_control.completion_service import CompletionService
-
-
-def until(predicate, timeout=2):
-    end = time.monotonic() + timeout
-    while time.monotonic() < end:
-        value = predicate()
-        if value:
-            return value
-        time.sleep(.005)
-    raise AssertionError('completion condition timed out')
 
 
 class Worker:

@@ -18,6 +18,7 @@ from .lifecycle_types import ConnectorPrepare, ConnectorDisconnect, ConnectorCon
 
 class ConnectorLifecycle:
     def _init_connector(self, robot):
+        self._last_rejection = self._rejection_drain = None
         directory = self.config.get('robot_profiles_directory', 'robots')
         self.connector_profiles = ConnectorProfiles(self.root / directory)
         self._initial_robot_config = copy.deepcopy(self.config)
@@ -56,6 +57,8 @@ class ConnectorLifecycle:
 
     def connector_status(self):
         return dict(profile=self._connector_profile, target_profile=self._connector_target,
+                    last_rejection=copy.deepcopy(self._last_rejection),
+                    rejection_draining=self._rejection_drain is not None,
                     generation=self.robot.generation, connected=self._connected,
                     phase=self._connector_phase, error=self._connector_error,
                     retry_available=self._connector_retry_available,
@@ -70,6 +73,7 @@ class ConnectorLifecycle:
             # The switch already fenced this binding and is draining its receipts.
             return
         self._cancel_direct('connector lost')
+        self._rejection_drain = None
         self._pause('connector_fault', cancel_wait=False)
         self._fail_policy_wait(error)
         self.direct.targets.clear()
@@ -185,6 +189,7 @@ class ConnectorLifecycle:
             self._published_targets.clear()
             self._connector_phase = 'reconnecting' if job.get('recovering') else 'connecting'
         elif isinstance(intent, ConnectorConnect):
+            self._last_rejection = self._rejection_drain = None
             # This is the only publication point for the new sensor epoch.
             settings = self._connection_motion_settings(intent.robot, {'qpos': intent.qpos})
             self._pool.clear_latest()
@@ -289,8 +294,12 @@ class ConnectorLifecycle:
             config = candidate.config
         attempts = self._reconnect_limit if recovering else 1
         interval = config.get('reconnect_interval_s', 1.)
+        close_s = config.get('close_timeout_s', 5)
+        previous_config = getattr(self.robot.raw, 'config', None) or {}
+        if previous_config.get('simulation', {}).get('mode') == 'managed':
+            close_s = max(close_s, previous_config.get('close_timeout_s', 5))
         job['deadline'] = time.monotonic() + (config.get('connect_timeout_s', 10) +
-            config.get('close_timeout_s', 5) + self.config.get('timeouts', {}).get('release_s', 30) * 2 +
+            close_s + self.config.get('timeouts', {}).get('release_s', 30) * 2 +
             max((w.inference_timeout_s for w in workers.values()), default=1) +
             sum(w.inference_timeout_s for w in workers.values()))
         if recovering:
@@ -327,7 +336,7 @@ class ConnectorLifecycle:
                     cancel.wait(min(.01, self._connector_remaining(job)))
                 self._connector_stop_recording(job)
                 self._deployment_stage(job, ConnectorDisconnect())
-                close_deadline = min(job['deadline'], time.monotonic() + config.get('close_timeout_s', 5),
+                close_deadline = min(job['deadline'], time.monotonic() + close_s,
                                      self._shutdown_deadline or float('inf'))
                 self._close_connectors(deadline=close_deadline, recovering=recovering)
                 self._connector_remaining(job)

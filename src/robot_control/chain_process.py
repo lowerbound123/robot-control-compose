@@ -3,6 +3,7 @@ from collections import deque
 import copy
 import threading
 import time
+from .lifecycle_service import deadline_lock
 from rc_policy_sdk.performance import KEY as PERFORMANCE_KEY, MAX_POINTS, trace
 import numpy as np
 
@@ -110,18 +111,18 @@ class ChainProcess:
     @property
     def has_readers(self):
         with self._condition:
-            return any(getattr(w, 'has_readers', w.alive) for w in self._workers.values())
+            return any(w.has_readers for w in self._workers.values())
 
     @property
     def cleanup_confirmed(self):
         with self._condition:
-            return all(getattr(w, 'cleanup_confirmed', not w.alive) for w in self._workers.values())
+            return all(w.cleanup_confirmed for w in self._workers.values())
 
     @property
     def runnable(self):
         with self._condition:
             return (self._ready and self.reloading_member is None and not self._failure and not self._connector_transition and not self._connector_blocked
-                    and all(getattr(w, 'runnable', w.alive) for w in self._workers.values()))
+                    and all(w.runnable for w in self._workers.values()))
 
     def member_workers(self):
         with self._condition:
@@ -295,7 +296,7 @@ class ChainProcess:
     def install_member(self, identity, worker, record):
         with self._condition:
             if (self.reloading_member != identity or identity in self._workers or self._failure
-                    or any(not getattr(w, 'runnable', w.alive) for w in self._workers.values())):
+                    or any(not w.runnable for w in self._workers.values())):
                 raise RuntimeError(self._failure or 'stale member replacement')
             members = {**self._workers, identity: worker}
             self._workers = {m.instance_id: members[m.instance_id] for m in record.members}
@@ -486,7 +487,7 @@ class ChainProcess:
                 try:
                     for identity, worker in self._workers.items():
                         if (not self._connector_transition and identity not in self._connector_blocked
-                                and identity != self.reloading_member and not getattr(worker, 'runnable', worker.alive)):
+                                and identity != self.reloading_member and not worker.runnable):
                             self._failure = self._failure or f'chain {identity}: worker exited'
                     while self._drive_inference():
                         pass
@@ -648,10 +649,10 @@ class ChainProcess:
                     return {**message, 'member_id': identity, 'config_version': self.config_version}
             return None
 
-    def accept_exit_proof(self, proof):
+    def accept_exit_proof(self, proof, *, deadline=None):
         worker = self._workers.get(proof.policy_id)
         if worker is not None:
-            worker.accept_exit_proof(proof)
+            worker.accept_exit_proof(proof, deadline=deadline)
 
     def close(self, *, deadline=None):
         deadline = deadline if deadline is not None else time.monotonic() + self.release_timeout_s + 6
@@ -663,7 +664,7 @@ class ChainProcess:
                                        'reason': 'chain closing'}, cell=self._request['index'] + 1)
                 self._request['trace_cancelled'] = True
             self._notify_state()
-        with self._close_lock:
+        with deadline_lock(self._close_lock, deadline):
             if self._closed:
                 return self._forced
             errors = []
@@ -677,9 +678,9 @@ class ChainProcess:
                 if hasattr(worker, 'close_group'):
                     forced = worker.close_group([w for _, w in group], deadline=deadline)
                 else:
-                    forced = any([w.close() for _, w in group])
+                    forced = any([w.close(deadline=deadline) for _, w in group])
                 for name,w in group:
-                    if getattr(w, 'has_readers', w.alive):
+                    if w.has_readers:
                         raise RuntimeError(f'{name}: readers remain')
                 return forced, next((f'{name}: {w.release_error}' for name,w in group if w.release_error), None)
             if groups:
@@ -696,9 +697,11 @@ class ChainProcess:
                 finally:
                     executor.shutdown(wait=False,cancel_futures=True)
             if self._thread is not None and self._thread is not threading.current_thread():
-                self._thread.join(1)
+                self._thread.join(max(0., deadline - time.monotonic()))
                 if self._thread.is_alive():
                     errors.append('chain coordinator did not exit')
+            if time.monotonic() > deadline:
+                errors.append('chain cleanup deadline exceeded')
             if errors:
                 self.release_error = '; '.join(errors)
                 raise RuntimeError(self.release_error)

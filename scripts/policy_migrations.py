@@ -73,6 +73,7 @@ def prepare_migration(directory, *, runner, image, bundle_directory=None):
     from robot_control.image_catalog import runtime_bundle
     from config_files import read_json
     from robot_control.yaml_config import load_yaml_config
+    from robot_control.policy_catalog import load_policy_config
     from robot_control.policy_sources import checked_directory
     checked_directory(directory)
     marker = directory / 'config-state.json'
@@ -97,6 +98,8 @@ def prepare_migration(directory, *, runner, image, bundle_directory=None):
             raise ValueError(f'{path}: escaping or symlink configuration input')
         name = path.relative_to(directory).as_posix()
         read = read_json if path.suffix == '.json' else load_yaml_config
+        if name == 'policy.yaml':
+            read = load_policy_config
         expected[name] = digest(path)
         if expected[name] is not None:
             docs[name] = read(path)
@@ -112,7 +115,8 @@ def prepare_migration(directory, *, runner, image, bundle_directory=None):
             raise ValueError(f'{directory.name}: a retired configuration file reappeared')
         # Policy has approved this schema; defaults already migrated. Missing private
         # documents are still initialized from their templates by setup.
-        return {directory / k:v for k,v in docs.items()}, {directory / k for k in retired}, {}, []
+        policy_stamps = {directory / 'policy.yaml': expected['policy.yaml']} if 'policy.yaml' in expected else {}
+        return {directory / k:v for k,v in docs.items()}, {directory / k for k in retired}, policy_stamps, []
     request = MigrationInput(version, wanted, docs, expected, templates)
     if docs:
         if runner is None:

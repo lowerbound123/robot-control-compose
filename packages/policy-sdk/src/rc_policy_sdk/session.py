@@ -9,7 +9,7 @@ from .configuration import ConfigureCallback, apply_candidate, same_config, vali
 from .context import PolicyCall
 from .image_data import PolicyImages
 from .loader import validate_policy_class
-from .policy import BasePolicy
+from .policy import BasePolicy, _initialization_scope
 from .results import validate_result
 from .services import UnsupportedCapabilityError
 
@@ -39,8 +39,9 @@ class PolicySession:
             self._close_due = True
             from .commands import command_specs, resolve_handlers
             resolve_handlers(self.policy, command_specs(self.config)).clear()
-            self.validate_config(self.config)
-            result = self.policy.initialize(self.config, services=self.services)
+            with _initialization_scope(self.policy):
+                self.validate_config(self.config)
+                result = self.policy.initialize(self.config, services=self.services)
             if result is not None:
                 raise TypeError('initialize must return None, not a separate context')
             if (getattr(self.policy, 'policy_config', None) is not self.config

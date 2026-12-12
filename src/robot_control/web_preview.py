@@ -168,6 +168,17 @@ class WebPreview:
                 sample = self.source().get(camera)
                 now = time.monotonic()
                 with self.condition:
+                    self._refresh_source()
+                    if self.closed or channel['generation'] != generation or not channel['readers']:
+                        continue
+                    if sample is not None and not sample.get('valid', True):
+                        # A failed refresh may retain the last pixels for display.
+                        # Do not hand those pixels to a new subscriber as live.
+                        channel['frame'] = None
+                        channel['error'] = sample.get('error') or 'invalid camera frame'
+                        last_key = None
+                        self.condition.wait(.05)
+                        continue
                     if sample is not None:
                         sequence, received = sample['sequence'], sample['received']
                         if sequence != channel['sequence'] or received != channel['received']:

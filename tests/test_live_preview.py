@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image
 import pytest
 
-from test_controller import until
+from controller_helpers import until
 
 
 def frame(sequence=1, received=None):
@@ -34,6 +34,8 @@ def test_preview_deduplicates_frames_and_updates_connection_without_encoding():
         assert len(calls) == 1 and calls[0][1] != threading.get_ident()
         assert preview.connected("head", 10.999)
         assert not preview.connected("head", 11.)
+        samples["head"] = dict(samples["head"], valid=False, error="missing camera frame")
+        until(lambda: not rendered() and not preview.connected("head", 10.5))
         samples["head"] = frame(2, 11.1)
         until(rendered)
         assert len(calls) == 2 and preview.connected("head", 11.2)

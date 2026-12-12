@@ -8,6 +8,10 @@ export const activityLabels = {
 export const activityTitles: Record<string, string> = {
   backend_response: '后台分析请求',
   robot_status: '查询机器人状态', mcp_catalog: '查询工具目录', change_task: '修改策略任务', take: '接管控制',
+  status: '运行状态', state: '设备反馈', policies: '策略列表', props: '设备参数', record: 'RC 录制',
+  policy_config: '策略配置', policy_commands: '策略能力', show: '读取配置', help: '命令帮助',
+  connector_profiles: '连接配置', switch_connector: '切换连接', get_policy_result: '查询任务结果',
+  return_and_wait: '归还控制并等待任务', get_operation: '查询回执',
   return: '归还控制', camera_snapshot: '查看相机画面', policy_command: '执行策略命令', command: '执行控制指令',
 }
 export type ActivityState = keyof typeof activityLabels

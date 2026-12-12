@@ -2,6 +2,26 @@
 import numpy as np
 
 ARMS = ('left', 'right')
+REJECTION_CODES = ('unreachable', 'joint_limit', 'gripper_limit')
+
+
+class TargetRejected(ValueError):
+    """Only raise before writing ANY actuator. Never use for transport faults."""
+
+    def __init__(self, code, arm, reason):
+        if code not in REJECTION_CODES or arm not in ARMS or not reason:
+            raise ValueError("invalid target rejection")
+        super().__init__(reason)
+        self.detail = dict(code=code, arm=arm)
+
+
+def valid_rejection(response, targets):
+    detail = response.get('rejection')
+    return (response.get('success') is False and isinstance(detail, dict)
+            and detail.get('code') in REJECTION_CODES and detail.get('arm') in tuple(targets)
+            and isinstance(response.get('error'), str) and bool(response['error'])
+            and response.get('events') == []
+            and response.get('arms') == {arm: 'not_published' for arm in targets})
 
 
 def validate_qpos(value):

@@ -1,11 +1,12 @@
 import type { ChartResult } from './types'
 import type { Channel } from './window'
 
-const timeLabel = (at: number) => new Date(at).toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })
+const clock = new Intl.DateTimeFormat('zh-CN', { hour12: false, timeStyle: 'medium' })
+const timeLabel = (at: number) => clock.format(at)
 const axisValue = (value: number) => Math.abs(value) === Math.PI ? (value < 0 ? '−π' : 'π') : String(Number(value.toFixed(2)))
 export type PlotColors = { grid: string; axis: string; line: string; reference: string }
 
-export function drawChart(canvas: HTMLCanvasElement, chart: ChartResult, channel: Channel, current: number | undefined, colors: PlotColors) {
+export function drawChart(canvas: HTMLCanvasElement, chart: ChartResult, channel: Channel, current: number | undefined, colors: PlotColors, pinned = false) {
   const size = canvas.clientWidth, dpr = window.devicePixelRatio || 1
   if (!size) return
   const resolution = Math.round(size * dpr)
@@ -33,9 +34,11 @@ export function drawChart(canvas: HTMLCanvasElement, chart: ChartResult, channel
   context.save()
   context.beginPath(); context.rect(left, top - 1, right - left, bottom - top + 2); context.clip()
   if (current !== undefined) {
-    context.strokeStyle = colors.reference; context.lineWidth = 1
+    if (pinned) context.setLineDash([4, 3])
+    context.strokeStyle = pinned ? colors.axis : colors.reference; context.lineWidth = 1
     context.beginPath(); context.moveTo(left, y(current)); context.lineTo(right, y(current)); context.stroke()
   }
+  if (pinned) context.setLineDash([])
   context.strokeStyle = colors.line; context.lineWidth = 1.5; context.lineJoin = 'round'
   context.beginPath()
   for (let index = 0; index < chart.points.length; index++) {
